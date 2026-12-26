@@ -47,7 +47,9 @@ def test_parallel_partition(workers):
         shard.pytest_collection_modifyitems(Mock(), items)
         for item in items:
             shard.pytest_runtest_logreport(
-                SimpleNamespace(when="call", passed=True, nodeid=item.nodeid)
+                SimpleNamespace(
+                    when="call", passed=True, skipped=False, nodeid=item.nodeid
+                )
             )
         if index == -1:
             assert shard.passed == serial
@@ -55,6 +57,32 @@ def test_parallel_partition(workers):
             assert set(shard.passed).intersection(review) == set(review[index::workers])
             results.append((shard.inventory, shard.passed))
     runner["verify"](inventory, serial, results)
+
+
+@pytest.mark.parametrize("phase", ["collection", "teardown"])
+def test_worker_rejects_skips_even_when_pytest_returns_zero(
+    monkeypatch, tmp_path, phase
+):
+    def skipped(args, plugins):
+        (shard,) = plugins
+        shard.inventory = ["test_ok"]
+        shard.passed = ["test_ok"]
+        if phase == "collection":
+            shard.pytest_collectreport(
+                SimpleNamespace(skipped=True, nodeid="test_module.py")
+            )
+        else:
+            shard.pytest_runtest_logreport(
+                SimpleNamespace(skipped=True, when=phase, nodeid="test_ok")
+            )
+        return 0
+
+    output = tmp_path / "results.json"
+    monkeypatch.setattr("sys.argv", ["worker", "-1", "2", str(output)])
+    monkeypatch.setattr(pytest, "main", skipped)
+    with pytest.raises(SystemExit, match="Skipped"):
+        runner["worker"]()
+    assert not output.exists()
 
 
 @pytest.mark.parametrize(

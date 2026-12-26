@@ -35,6 +35,7 @@ class Shard:
         self.index = index
         self.workers = workers
         self.passed = []
+        self.skipped = []
 
     def pytest_collection_modifyitems(self, config, items):
         self.inventory = [item.nodeid for item in items]
@@ -52,8 +53,14 @@ class Shard:
         items[:] = selected
         config.hook.pytest_deselected(items=deselected)
 
+    def pytest_collectreport(self, report):
+        if report.skipped:
+            self.skipped.append(report.nodeid)
+
     def pytest_runtest_logreport(self, report):
-        if report.when == "call" and report.passed:
+        if report.skipped:
+            self.skipped.append(report.nodeid)
+        elif report.when == "call" and report.passed:
             self.passed.append(report.nodeid)
 
 
@@ -154,6 +161,8 @@ def worker():
     status = pytest.main(["-q", "--tb=short"], plugins=[shard])
     if status:
         raise SystemExit(status)
+    if shard.skipped:
+        raise SystemExit(f"Skipped during collection or execution: {shard.skipped}")
     Path(output).write_text(json.dumps([shard.inventory, shard.passed]))
 
 
