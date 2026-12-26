@@ -257,12 +257,13 @@ else:
                     break
                 assert proc.poll() is None
                 time.sleep(0.1)
-            assert identity
+            assert len(identity) == 64
             proc.terminate()
             proc.wait(timeout=15)
-            assert subprocess.run(
-                ["docker", "inspect", identity], capture_output=True
-            ).returncode
+            remaining = subprocess.check_output(
+                ["docker", "ps", "-aq", "--no-trunc"], text=True, timeout=5
+            )
+            assert identity not in remaining.splitlines()
         finally:
             if proc.poll() is None:
                 proc.kill()

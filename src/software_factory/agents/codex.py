@@ -6,8 +6,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from ..models import Proposal, Request
-from .base import implementation_prompt
+from .base import StructuredImplementation
 
 
 def codex_usage(events):
@@ -104,7 +103,7 @@ class CodexSession:
                 ) from exc
 
 
-class Codex(CodexSession):
+class Codex(CodexSession, StructuredImplementation):
     @property
     def version(self):
         return subprocess.check_output(
@@ -115,8 +114,3 @@ class Codex(CodexSession):
             text=True,
             timeout=10,
         ).strip()
-
-    def propose(self, request: Request, timeout: int) -> Proposal:
-        return Proposal.model_validate_json(
-            self.invoke(implementation_prompt(request), Proposal, timeout)
-        )

@@ -154,13 +154,62 @@ def test_interrupted_upgrade_restores_previous_tool(tmp_path, monkeypatch):
     backup = tmp_path / ".tools-software-factory-offline/pending"
     (backup / "tool/bin").mkdir(parents=True)
     (backup / "tool/bin/factory").write_text("original")
-    (backup / "plan.json").write_text(json.dumps({"old": "1.0.0", "missing": []}))
+    skills = tmp_path / ".agents/skills"
+    skills.mkdir(parents=True)
+    existing = skills / "factory-review"
+    existing.symlink_to(tool / "skills" / existing.name)
+    created = skills / "factory-run"
+    created.symlink_to(tool / "skills" / created.name)
+    custom = skills / "factory-triage"
+    custom.symlink_to(tmp_path / "user-skill")
+    (backup / "plan.json").write_text(
+        json.dumps({"old": "1.0.0", "missing": [created.name, custom.name]})
+    )
     tool.mkdir(parents=True)
     (tool / "partial").touch()
     monkeypatch.setattr(dist, "installed", lambda t: "1.0.0")
     dist.change("rollback", None, tool, tmp_path / "factory")
     assert (tmp_path / "factory").read_text() == "original"
     assert not backup.exists() and not (tool / "partial").exists()
+    assert existing.readlink() == tool / "skills" / existing.name
+    assert custom.readlink() == tmp_path / "user-skill"
+    assert not created.is_symlink()
+
+
+def test_install_upgrade_and_rollback_do_not_manage_skills(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tool = tmp_path / "tools" / dist.NAME
+    command = tmp_path / "factory"
+    entry = tool / "bin/factory"
+    skills = tmp_path / ".agents/skills"
+    bundle = dict(version="1.0.0", platform="linux-amd64", skills=["factory-run"])
+    monkeypatch.setattr(dist, "verify", lambda _: bundle)
+    monkeypatch.setattr(dist, "installed", lambda _: entry.read_text())
+    monkeypatch.setattr(dist.subprocess, "check_output", lambda *a, **kw: "python")
+
+    def uv(*args):
+        if args[:2] == ("tool", "install"):
+            entry.parent.mkdir(parents=True)
+            entry.write_text(bundle["version"])
+            command.symlink_to(entry)
+        else:
+            assert args[:2] == ("pip", "check")
+
+    def validate(args, **kwargs):
+        assert args == [entry, "--help"]
+
+    monkeypatch.setattr(dist, "uv", uv)
+    monkeypatch.setattr(dist.subprocess, "run", validate)
+    for mode in ("install", "verify", "install"):
+        dist.change(mode, tmp_path, tool, command)
+        assert not skills.parent.exists()
+    bundle["version"] = "2.0.0"
+    dist.change("upgrade", tmp_path, tool, command)
+    assert command.read_text() == "2.0.0" and not skills.parent.exists()
+    plan = tmp_path / ".tools-software-factory-offline/previous/plan.json"
+    assert json.loads(plan.read_text())["missing"] == []
+    dist.change("rollback", None, tool, command)
+    assert command.read_text() == "1.0.0" and not skills.parent.exists()
 
 
 @pytest.mark.parametrize("value", ["arch", "python"])

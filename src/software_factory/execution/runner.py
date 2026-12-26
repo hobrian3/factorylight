@@ -89,6 +89,73 @@ def propose(run, agent, request, repair_of):
         )
 
 
+def check_baseline(run, root, spec, tests, image, mapping, policy):
+    """Require a reproducible failure before spending an implementation attempt."""
+    report = run.report
+    workspace.prepare_source(root)
+    run.event("checking_baseline")
+    if isinstance(spec, Harness):
+        baseline = harness.verify(root, spec, run.path, run.path / "baseline")
+        acceptance = [
+            c for c in baseline["project_checks"] if c["name"] in ("browser", "data")
+        ]
+        if not mapping and any(c["exit_code"] == 124 for c in acceptance):
+            raise RuntimeError("Check baseline runtime dependencies and timeout limits")
+        already_passes = all(c["status"] == "passed" for c in acceptance)
+    else:
+        suite = root.parent / "test_acceptance.py"
+        suite.write_bytes(tests.read_bytes())
+        baseline = verification.verify(root, spec, suite, image, spec.timeout_seconds)
+        already_passes = baseline["status"] == "passed"
+    path = run.path / "baseline.json"
+    write(path, baseline)
+    if baseline["status"] == "timeout":
+        raise RuntimeError("Baseline verification timed out")
+    report["baseline"] = {k: v for k, v in baseline.items() if k != "output"}
+    if mapping:
+        if any(
+            c["exit_code"] == 124 and c["required"] for c in baseline["project_checks"]
+        ):
+            raise RuntimeError("Required baseline check timed out")
+        already_passes = not reproduced(mapping, baseline)
+    if mapping or policy:
+        report["baseline_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    if already_passes:
+        run.finish(
+            "failed",
+            failure_class="terminal",
+            error="Baseline must reproduce the mapped failures and pass all controls and mandatory checks."
+            if mapping
+            else "Acceptance checks already pass on the base commit. Submit a task with a check that demonstrates the missing behavior.",
+        )
+        return False
+    run.save()
+    return True
+
+
+def test_warnings(root, base, changed_files, integrity):
+    warnings = {}
+    for name in changed_files:
+        if not name.endswith(".py") or not test_path(name):
+            continue
+        entry = workspace.git(root, "ls-tree", "-l", base, "--", name)
+        baseline = None
+        if entry:
+            blob, size = entry.split(maxsplit=4)[2:4]
+            if size.isdigit() and int(size) <= 128_000:
+                baseline = workspace.git(root, "cat-file", "blob", blob.decode())
+        issues = flags(
+            (root / name).read_text(), integrity=integrity, baseline=baseline
+        )
+        if entry:
+            issues.append("existing_verification_changed")
+            if baseline is None:
+                issues.append("assertion_comparison_unavailable")
+        if issues:
+            warnings[name] = issues
+    return warnings
+
+
 def deliver(
     run: Run,
     repo: Path,
@@ -154,52 +221,8 @@ def deliver(
         if task.kind == "functional" and (
             "baseline" not in report or (mapping and "baseline_sha256" not in report)
         ):
-            workspace.prepare_source(root)
-            run.event("checking_baseline")
-            if isinstance(spec, Harness):
-                baseline = harness.verify(root, spec, run.path, run.path / "baseline")
-                acceptance = [
-                    c
-                    for c in baseline["project_checks"]
-                    if c["name"] in ("browser", "data")
-                ]
-                if not mapping and any(c["exit_code"] == 124 for c in acceptance):
-                    raise RuntimeError(
-                        "Check baseline runtime dependencies and timeout limits"
-                    )
-                already_passes = all(c["status"] == "passed" for c in acceptance)
-            else:
-                suite = Path(tmp) / "test_acceptance.py"
-                suite.write_bytes(tests.read_bytes())
-                baseline = verification.verify(
-                    root, spec, suite, image, spec.timeout_seconds
-                )
-                already_passes = baseline["status"] == "passed"
-            write(run.path / "baseline.json", baseline)
-            if baseline["status"] == "timeout":
-                raise RuntimeError("Baseline verification timed out")
-            report["baseline"] = {k: v for k, v in baseline.items() if k != "output"}
-            if mapping:
-                if any(
-                    c["exit_code"] == 124 and c["required"]
-                    for c in baseline["project_checks"]
-                ):
-                    raise RuntimeError("Required baseline check timed out")
-                already_passes = not reproduced(mapping, baseline)
-            if mapping or policy:
-                report["baseline_sha256"] = hashlib.sha256(
-                    (run.path / "baseline.json").read_bytes()
-                ).hexdigest()
-            if already_passes:
-                run.finish(
-                    "failed",
-                    failure_class="terminal",
-                    error="Baseline must reproduce the mapped failures and pass all controls and mandatory checks."
-                    if mapping
-                    else "Acceptance checks already pass on the base commit. Submit a task with a check that demonstrates the missing behavior.",
-                )
+            if not check_baseline(run, root, spec, tests, image, mapping, policy):
                 return
-            run.save()
         if policy:
             baseline = json.loads(
                 replay.read_checked(
@@ -339,28 +362,7 @@ def deliver(
 
                 report["architecture_impact"] = scope(changed_files, patch)
                 docs_only = all(map(is_documentation, changed_files))
-                warnings = {}
-                for name in changed_files:
-                    if test_path(name) and name.endswith(".py"):
-                        entry = workspace.git(root, "ls-tree", "-l", base, "--", name)
-                        baseline = None
-                        if entry:
-                            blob, size = entry.split(maxsplit=4)[2:4]
-                            if size.isdigit() and int(size) <= 128_000:
-                                baseline = workspace.git(
-                                    root, "cat-file", "blob", blob.decode()
-                                )
-                        issues = flags(
-                            (root / name).read_text(),
-                            integrity=bool(policy),
-                            baseline=baseline,
-                        )
-                        if entry:
-                            issues.append("existing_verification_changed")
-                            if baseline is None:
-                                issues.append("assertion_comparison_unavailable")
-                        if issues:
-                            warnings[name] = issues
+                warnings = test_warnings(root, base, changed_files, bool(policy))
                 if (
                     task.kind == "functional"
                     and not docs_only

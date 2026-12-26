@@ -20,7 +20,7 @@ Historical samples remain in SQLite unchanged. Reports preserve diagnostic value
 
 | Scenario | Work |
 | --- | --- |
-| A | Three event deliveries, including a linked worktree. Stable, default, explicit one and two. Separate serial cProfile attribution runs. |
+| A | Three event deliveries, including a linked worktree. Stable, default (one slot) and two slots. Separate serial cProfile attribution runs. |
 | B | Eight tasks across four repositories. Default, two and four slots. |
 | C | Eight disjoint tasks in one repository. Default and two or four slots with a per-repository cap of two. A separate bounded FIFO barrier verifies overlap and prerequisite ordering. |
 | D | Four linked-worktree tasks with shared writes, context reads and an unrelated task. Separate scheduler probes use a fake image lookup and invalid proposals. |
@@ -31,6 +31,8 @@ Historical samples remain in SQLite unchanged. Reports preserve diagnostic value
 | I | Discovery, event and metrics tasks on one committed Factory clone. Stable and candidate harnesses are installed outside it. |
 
 All deliveries use scripted proposals. Full mode shuffles each round with seed 10 and runs one warm-up per pair, then ten measured A iterations and five for other scenarios. Quick mode runs one of each. cProfile has one warm-up and one measured diagnostic per serial binary. Warm cache only. Compare equal scenarios and outcomes. Probe times include setup and assertions and are excluded from speedup calculations. Four slots per repository are unsupported. Capacity checks use CPU affinity and available host memory.
+
+Historical A sessions also timed `--jobs 1`. The worker uses one slot by default, so new runs omit this duplicate. Reports still read `one` rows. Regenerate each old session separately if the workload signature differs. Start a new baseline before comparing changed workloads.
 
 ## Reading the measurements
 

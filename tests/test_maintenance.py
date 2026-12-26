@@ -1,3 +1,4 @@
+import ast
 import hashlib
 import json
 import sqlite3
@@ -107,6 +108,56 @@ def test_static_examples():
     }
     with pytest.raises(ValueError):
         rules.Policy(version=1, enforce=["PY_BRANCH"])
+
+
+def copy_issue(rule, path, line, symbol, retained, value):
+    shape = ast.dump(ast.parse(f"assert {value}"))
+    return dict(
+        rule=rule,
+        path=path,
+        line=line,
+        symbol=symbol,
+        severity="advisory",
+        action=rules.ACTIONS[rule],
+        retained=retained,
+        after=hashlib.sha256(shape.encode()).hexdigest(),
+    )
+
+
+@pytest.mark.parametrize("version,limit", [(1, 200), (2, 2000)])
+def test_copy_finding_limit(version, limit):
+    files = {"a.py": "".join(f"def test_{i}(): assert 1\n" for i in range(limit + 2))}
+    gaps = set()
+    issues, *_ = rules.analyze(
+        files, gaps, rules.Policy(version=1, suggestions=True), version
+    )
+    assert gaps == {"finding_limit"}
+    assert list(issues.values()) == [
+        copy_issue("TEST_COPY", "a.py", i + 1, f"test_{i}", "test_0", 1)
+        for i in range(1, limit + 1)
+    ]
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_copy_index_limit(version):
+    files = {
+        "z.py": "".join(f"def test_{i}(): assert {i}\n" for i in range(10001)),
+        "a.py": "def test_last(): assert 9999\ndef test_copy(): assert 9999\ndef test_over(): assert 10000\n",
+    }
+    gaps = set()
+    issues, *_ = rules.analyze(
+        files, gaps, rules.Policy(version=1, suggestions=True), version
+    )
+    expected = [copy_issue("TEST_COPY", "a.py", 2, "test_copy", "test_last", 9999)]
+    if version == 2:
+        expected.insert(
+            0,
+            copy_issue(
+                "TEST_COPY_CROSS", "a.py", 1, "test_last", "z.py:10000 test_9999", 9999
+            ),
+        )
+    assert gaps == ({"test_index_limit"} if version == 2 else set())
+    assert list(issues.values()) == expected
 
 
 def grant():

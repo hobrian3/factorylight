@@ -2,6 +2,10 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.18.0 — Architecture simplification and consolidation
+
+- Make global skill links explicit. Select evaluation modes separately from providers. Deprecate restricted Pi review for new policies without rerouting existing work. Fix improvement command help exits. [Release notes](.github/releases/v0.18.0.md)
+
 ## v0.17.0 — Requirement traceability and signed evidence
 
 - Trace requirements to named checks. Evaluate project evidence against a verified candidate and report readiness across approved stages. Signed build and deployment evidence requires OpenSSH.

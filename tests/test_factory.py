@@ -100,6 +100,45 @@ def test_codex_contract(example, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("status", ["passed", "timeout", "failed"])
+def test_baseline_controls_generation(status, repo, example, tmp_path, monkeypatch):
+    run = Run(tmp_path / "out")
+    agent = ScriptedAgent(example / "fixtures")
+    monkeypatch.setattr(runner, "image_id", lambda image: "test")
+    monkeypatch.setattr(
+        runner.verification,
+        "verify",
+        lambda *args: {"status": status, "output": "private diagnostic"},
+    )
+    monkeypatch.setattr(
+        runner.harness,
+        "verify_candidate",
+        lambda *args: {"status": "failed", "output": "retry"},
+    )
+    args = (
+        run,
+        repo,
+        Task.load(example / "task.toml"),
+        Verification.load(example / "verification.toml"),
+        example / "task.toml",
+        agent,
+        0,
+    )
+    if status == "timeout":
+        with pytest.raises(RuntimeError, match="Baseline verification timed out"):
+            runner.deliver(*args)
+        assert "baseline" not in run.report
+    else:
+        runner.deliver(*args)
+        assert run.report["baseline"] == {"status": status}
+        assert run.report["status"] == "failed"
+        if status == "passed":
+            assert "already pass" in run.report["error"]
+    assert len(run.report.get("agent_calls", [])) == int(status == "failed")
+    assert len(run.report["attempts"]) == int(status == "failed")
+    assert json.loads((run.path / "baseline.json").read_text())["status"] == status
+
+
 def test_repair_context_and_repeat_stop(repo, example, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "image_id", lambda image: "test")
     monkeypatch.setattr(

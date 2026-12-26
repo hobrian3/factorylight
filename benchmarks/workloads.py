@@ -11,14 +11,14 @@ import time
 MODES = {
     "stable": (),
     "default": (),
-    "one": ("--jobs", "1"),
+    "one": ("--jobs", "1"),  # Historical sessions only. The default is one slot.
     "two": ("--jobs", "2"),
     "four": ("--jobs", "4"),
     "two-shared": ("--jobs", "2", "--per-repo", "2"),
     "four-shared": ("--jobs", "4", "--per-repo", "2"),
 }
 MATRIX = {
-    "A": ["stable", "default", "one", "two"],
+    "A": ["stable", "default", "two"],
     "B": ["default", "two", "four"],
     "C": ["default", "two-shared", "four-shared"],
     "D": ["default", "four-shared"],

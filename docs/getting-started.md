@@ -202,7 +202,7 @@ Expect exit 0 for valid historical inspection and replay, even when the retained
 
 For real use, select a private absolute `FACTORY_HOME` outside every checkout, owned by the trusted operator or CI with mode `0700`. Use an OS identity separate from candidates and agents. Independently authenticate the producer, current subject, artifact provenance and active deployment.
 
-Install the reviewed `policy.toml`, `RECEIPT_ID.json` and `current-TARGET=STAGE.sha256` under `$FACTORY_HOME/evidence`. Protect the directory with mode `0700` and files with mode `0600`. Do not use links. Atomically update the current pointer with the SHA-256 digest of the exact receipt bytes. The evidence input can use any absolute path. Follow the [receipt preparation steps](reference.md#prepare-a-receipt) for report, manifest and exact-byte digest sources. An absent or mismatched current pointer blocks evaluation, even after a historical pass.
+Install the reviewed `policy.toml`, `RECEIPT_ID.json` and `current-TARGET=STAGE.sha256` under `$FACTORY_HOME/evidence`. Protect the directory with mode `0700` and files with mode `0600`. Do not use links. Atomically update the current pointer with the SHA-256 digest of the exact receipt bytes. Use an absolute path for the evidence input. It can reside outside the approval directory, subject to the [file and size limits](reference.md#protected-approval-and-ownership). Follow the [receipt preparation steps](reference.md#prepare-a-receipt) for report, manifest and exact-byte digest sources. An absent or mismatched current pointer blocks evaluation, even after a historical pass.
 
 ```sh
 factory evidence evaluate RUN_ID --policy ABS_PATH --stage STAGE \

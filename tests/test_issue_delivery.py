@@ -11,6 +11,12 @@ from software_factory import issue_delivery as delivery
 from software_factory.workspace import git
 
 
+@pytest.fixture
+def installed_providers(monkeypatch):
+    paths = {name: name for name in ("codex", "copilot")}
+    monkeypatch.setattr(delivery, "shutil", SimpleNamespace(which=paths.get))
+
+
 class Remote:
     def __init__(self, repo):
         self.repo = repo
@@ -184,6 +190,7 @@ class Remote:
         )
     ],
 )
+@pytest.mark.usefixtures("installed_providers")
 def test_issue_cycle(factory, repo, tmp_path, monkeypatch, loss, agents):
     extra = {}
     paths = ["processor.py"]
@@ -322,7 +329,6 @@ def test_issue_cycle(factory, repo, tmp_path, monkeypatch, loss, agents):
 
     monkeypatch.setattr(CopilotAgent, "version", property(lambda self: "fixture"))
     monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "fixture-only")
-    monkeypatch.setattr(delivery, "shutil", SimpleNamespace(which=lambda name: name))
     from software_factory.agents import Codex
 
     monkeypatch.setattr(Codex, "version", property(lambda self: "fixture"))
@@ -1342,6 +1348,19 @@ def grant(**settings):
     )
 
 
+@pytest.mark.parametrize("role", ["planner", "implementer", "reviewer"])
+def test_one_role_does_not_grant_other_roles(role, monkeypatch):
+    monkeypatch.setitem(delivery.ROLES[role], "limited", object)
+    binding = {"agent": "limited"}
+    policy = grant(issue_agents={"81": {role: binding}})
+    assert getattr(delivery.resolve(policy, 81), role).agent == "limited"
+    assert delivery.resolve(policy, 82) == delivery.Roles()
+    assert not policy.execute and not policy.publish and not policy.merge
+    for other in delivery.ROLES.keys() - {role}:
+        with pytest.raises(ValueError, match="Unsupported issue role"):
+            grant(agents={other: binding})
+
+
 def test_resolve_agents():
     assert delivery.resolve(grant(), 81) == delivery.Roles()
     assert all(
@@ -1387,13 +1406,13 @@ def test_invalid_issue_agents(settings):
     "failure",
     ["missing", "timeout", "malformed", "scope", "changed", "unavailable", "override"],
 )
+@pytest.mark.usefixtures("installed_providers")
 def test_planning_hold_survives_restart(factory, repo, tmp_path, monkeypatch, failure):
     git(repo, "remote", "add", "origin", "https://github.com/sample/project")
     remote = Remote(repo)
     monkeypatch.setattr(delivery.github, "api", remote.api)
     monkeypatch.setattr(delivery.updates, "offline", lambda: False)
     monkeypatch.setattr(delivery, "fetch", lambda *_: None)
-    monkeypatch.setattr(delivery, "shutil", SimpleNamespace(which=lambda name: name))
     monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
     profile = tmp_path / "verify.toml"
     profile.write_text(

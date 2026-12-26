@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from test_cleanup import APP, pilot, private  # noqa: F401
+from test_cleanup import APP, cleanup_sources, pilot, private  # noqa: F401
 
 from software_factory.maintenance import comparison
 from software_factory.maintenance.architecture import SECTIONS

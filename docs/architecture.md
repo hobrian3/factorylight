@@ -70,7 +70,7 @@ At submission, `factory run` pins the target's committed `HEAD` and copies the t
 
 The task lists editable files in `allowed_paths` and extra read-only inputs in `context`. The agent proposes whole-file replacements. Only the factory writes them, after validating the paths and proposal.
 
-The optional [requirements mapping](reference.md#requirement-mapping) binds committed Markdown to named external data cases. Submission hashes both approval files with the other private inputs. The data harness records each comparison under the data check, so a suite total alone cannot satisfy a requirement. Only the task and approved source context reach the coding agent. Every retry and authorized repair follows the same candidate gate. The manifest binds the historical baseline, mapping, spec, cases and verified patch. Replay compares individual outcomes as well as the overall verdict.
+The optional [requirements mapping](reference.md#requirement-mapping) binds committed Markdown to named external data cases. Submission hashes both approval files with the other private inputs. The data harness records each comparison under the data check, so a suite total alone cannot satisfy a requirement. The initial proposal uses the task and approved source context. Retries can include bounded failure feedback. Every retry and authorized repair follows the same candidate gate. The manifest binds the historical baseline, mapping, spec, cases and verified patch. Replay compares individual outcomes as well as the overall verdict.
 
 ## Verification
 
@@ -177,7 +177,7 @@ Each run keeps events, a report, and per-attempt diagnostics. Functional runs al
 
 `factory replay RUN_ID` reconstructs the saved candidate and repeats its checks. It skips generation, repair, the baseline, and model review. A repeated failure can be reproducible and still return a failing exit code.
 
-Keep the original repository path and reachable commit, saved state, matching Python patch version, platform, Git, verifier and dependencies, and cached image IDs. Versioned profiles also pin the harness source fingerprint. A change to that fingerprint requires the original Factory build for that replay. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
+Keep the original repository path and reachable commit, saved state, matching Python patch version, platform, Git, verifier and dependencies, and cached image IDs. Versioned profiles also pin the harness source fingerprint. Use the original Factory build when the fingerprint changes, except for the explicitly qualified resolver transition in `replay.matching_harness`. Package compatibility alone never waives the fingerprint check. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
 
 For a delivery with independent review probes, replay also runs the retained checks bound to the recorded attempt. It verifies each linked manifest digest, records the comparison in `review_checks` and includes the result in `matches`. Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
@@ -215,8 +215,10 @@ the standalone installer share the same standard-library installation code.
 Managed commands hold a shared lock in the uv tools directory. Updates require
 exclusive access and check older worker and verification locks. The installer
 records a pending change, moves the existing tool aside, installs at its original
-path and checks dependencies, CLI startup and skills. Keeping the original path
-preserves skill links and executable paths. On success the pending environment
+path and checks dependencies and CLI startup. Keeping the original path
+preserves skill links and executable paths. Packaging still validates the skill
+inventory. Only explicit `factory skills install` and `factory skills sync`
+create links. A compatibility hook lets older updaters finish without linking. On success the pending environment
 becomes the one rollback copy beside the uv tools directory (by default
 `.tools-software-factory-offline`). Failure restores the old tool. A subsequent installer invocation
 recovers an interrupted transaction. No migration touches the execution database,
@@ -253,7 +255,7 @@ Factory fetches an exact base into a private repository and retains old commit r
 
 ### Portable agent roles
 
-Issue plans, implementation proposals and reviews use separate capability maps. The scheduler owns budgets and workspaces. Approval pins the entire role selection. The optional [plain Pi reviewer](reference.md#local-issue-review-with-pi) has a private runtime binding and no publication capability. Editor integrations can invoke verification without entering this pipeline.
+Issue plans, implementation proposals and reviews use separate capability maps. The scheduler owns budgets and workspaces. Approval pins the entire role selection. The deprecated [plain Pi reviewer](reference.md#local-issue-review-with-pi) has a private runtime binding and no publication capability. Editor integrations can invoke verification without entering this pipeline.
 
 ## Repository maintenance
 
@@ -309,6 +311,8 @@ template. Keep these level-two headings in a durable Markdown record.
 Approve design changes separately. Preserve old decisions and link a superseding
 record. A digest and section check establish identity and structure only.
 Use [maintenance rules](maintenance.md#architecture-conformance) to catch drift.
+
+The [v0.18 simplification proposal](decisions/002-harness-boundaries.md) compares role selection, installation and benchmarks before and after the change. It preserves the separate delivery and production approval boundaries.
 
 ### Local alternatives
 

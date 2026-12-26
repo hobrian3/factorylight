@@ -177,7 +177,7 @@ GitHub reads without executing providers. Inspect `planner_agent`, `planner_mode
 `agent`, `agent_model`, `review_agent` and `review_model` with `factory inspect`.
 A null model requests the default. The served model can differ from the request. Older runs may have no planner evidence.
 
-For optional [local Pi review](reference.md#local-issue-review-with-pi), keep publication and merging disabled.
+[Local Pi review](reference.md#local-issue-review-with-pi) is deprecated for new policies. Keep publication and merging disabled for existing Pi policies.
 
 Planning, implementation and independent review use separate sessions.
 Repairs retain the implementer. There is no automatic fallback. Inspect

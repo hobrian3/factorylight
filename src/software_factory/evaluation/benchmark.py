@@ -1,38 +1,35 @@
-"""Matched provider runs. The hidden oracle executes only after delivery has stopped."""
+"""Matched delivery modes. The hidden oracle runs only after delivery stops."""
 
-import os
 import shutil
 from contextlib import closing
 
+from ..agents import LIVE_AGENTS
+from ..agents.base import missing_credential
+from ..agents.reviewer import DEFAULT_REVIEWER, LIVE_REVIEWERS
 from ..artifacts import connect, write
 from ..metrics import measurements
 from . import delivery, holdout, ratio, select, setup
 from .corpus import BASE
 
-# One-shot adapter baselines still use the common sandbox and external scorer.
-CONFIGS = {
-    "A": ("codex", None),
-    "B": ("copilot", None),
-    "C": ("codex", None),
-    "D": ("copilot", None),
-    "E": ("codex", "codex"),
-    "F": ("copilot", "copilot"),
-    "G": ("codex", "copilot"),
-    "H": ("copilot", "codex"),
-}
+CONFIGS = ("one-shot", "repair", "review")
 
 
-def plan(configs, count, retries, models):
-    if (
-        not configs
-        or len(set(configs)) != len(configs)
-        or not set(configs) <= CONFIGS.keys()
-    ):
-        raise ValueError("Select distinct configurations A through H")
+def plan(configs, count, retries, demo, agent, agent_model, review_agent, review_model):
+    keys = configs.split(",")
+    if len(set(keys)) != len(keys) or not set(keys).issubset(CONFIGS):
+        raise ValueError("Select distinct configurations from " + ",".join(CONFIGS))
+    if "review" not in keys and (review_agent is not None or review_model is not None):
+        raise ValueError("Reviewer options require the review configuration")
+    if not retries and {"one-shot", "repair"}.issubset(keys):
+        raise ValueError(
+            "With zero retries, select one-shot instead of both one-shot and repair"
+        )
+    if demo:
+        agent = review_agent = "scripted"
     rows = []
-    for key in configs:
-        agent, reviewer = CONFIGS[key]
-        standalone = key in "AB"
+    for key in keys:
+        reviewer = (review_agent or DEFAULT_REVIEWER) if key == "review" else None
+        standalone = key == "one-shot"
         limit = 0 if standalone else retries
         calls = count * (1 + limit)
         rows.append(
@@ -40,9 +37,9 @@ def plan(configs, count, retries, models):
                 config=key,
                 mode="standalone" if standalone else "factory",
                 agent=agent,
-                agent_model=models.get(agent),
+                agent_model=agent_model,
                 review_agent=reviewer,
-                review_model=models.get(reviewer),
+                review_model=review_model if reviewer else None,
                 review_mode="enforced" if reviewer else "off",
                 max_retries=limit,
                 implementation_calls_max=calls,
@@ -86,10 +83,10 @@ def trial(directory, db, repo, case, config, demo):
         for k in ("agent", "agent_model", "review_agent", "review_model", "review_mode")
     }
     if demo:
-        settings.update(
-            agent="scripted",
-            proposals=[BASE.replace("return None", "return False"), case.render(False)],
-        )
+        settings["proposals"] = [
+            BASE.replace("return None", "return False"),
+            case.render(False),
+        ]
     run = delivery(directory, db, repo, case, retries=config["max_retries"], **settings)
     r = run.report
     attempts = r["attempts"]
@@ -124,14 +121,50 @@ def trial(directory, db, repo, case, config, demo):
     )
 
 
-def compare(out, suite, configs, retries, live, demo, max_calls, models):
+def preflight(matrix, budget, max_calls):
+    if not max_calls or budget > max_calls:
+        raise ValueError(f"Live benchmark requires --max-calls of at least {budget}")
+    providers = sorted(
+        {c[k] for c in matrix for k in ("agent", "review_agent") if c[k]}
+    )
+    for provider in providers:
+        if not shutil.which(provider):
+            raise ValueError(f"{provider} is unavailable on PATH")
+    for provider in providers:
+        if variable := missing_credential(provider):
+            raise ValueError(f"Missing {variable}")
+
+
+def compare(
+    out,
+    suite,
+    configs,
+    retries,
+    live,
+    demo,
+    max_calls,
+    *,
+    agent=None,
+    agent_model=None,
+    review_agent=None,
+    review_model=None,
+):
     cases = select(suite)
-    matrix = plan(configs, len(cases), retries, models)
-    budget = sum(c["implementation_calls_max"] + c["review_calls_max"] for c in matrix)
-    if live and demo or not live and (max_calls or any(models.values()) and demo):
+    options = (agent, agent_model, review_agent, review_model)
+    if (demo and (live or any(v is not None for v in options))) or (
+        not live and max_calls
+    ):
         raise ValueError("Live and scripted settings cannot be combined")
+    if (
+        live or agent is not None or agent_model is not None
+    ) and agent not in LIVE_AGENTS:
+        raise ValueError("Choose --agent from " + ", ".join(LIVE_AGENTS))
+    if review_agent is not None and review_agent not in LIVE_REVIEWERS:
+        raise ValueError("Choose --review-agent from " + ", ".join(LIVE_REVIEWERS))
+    matrix = plan(configs, len(cases), retries, demo, *options)
+    budget = sum(c["implementation_calls_max"] + c["review_calls_max"] for c in matrix)
     report = dict(
-        version=1,
+        version=2,
         execution_type="live" if live else "scripted" if demo else "plan",
         suite=suite,
         configurations=matrix,
@@ -141,16 +174,7 @@ def compare(out, suite, configs, retries, live, demo, max_calls, models):
     if not live and not demo:
         return report
     if live:
-        if not max_calls or budget > max_calls:
-            raise ValueError(
-                f"Live benchmark requires --max-calls of at least {budget}"
-            )
-        providers = {c[k] for c in matrix for k in ("agent", "review_agent") if c[k]}
-        for provider in sorted(providers):
-            if not shutil.which(provider):
-                raise ValueError(f"{provider} is unavailable on PATH")
-        if "copilot" in providers and not os.getenv("COPILOT_GITHUB_TOKEN"):
-            raise ValueError("Missing COPILOT_GITHUB_TOKEN")
+        preflight(matrix, budget, max_calls)
     directory, repo = setup(out)
     report.update(directory=str(directory), rows=[], metrics={})
     with closing(connect(directory)) as db:

@@ -75,16 +75,20 @@ def private(path, text):
 
 
 @pytest.fixture
-def pilot(repo, tmp_path, factory):
+def cleanup_sources(repo):
     mapping = repo / ".factory/maintenance.toml"
     mapping.parent.mkdir(exist_ok=True)
     mapping.write_text("version=1\nsuggestions=true\n")
-    (repo / "test_events.py").write_text(MODULE)
-    (repo / "processor.py").write_text(APP)
     (repo / "_legacy.py").write_text("def _preview(x): return x\n")
     (repo / "Guide.md").write_text(
         "Keep the first valid event.\n\nRun preview first.\n\nKeep the first valid event.\n"
     )
+
+
+@pytest.fixture
+def pilot(repo, tmp_path, factory, cleanup_sources):
+    (repo / "test_events.py").write_text(MODULE)
+    (repo / "processor.py").write_text(APP)
     commit(repo)
     private(tmp_path / "verification.toml", PROFILE)
     cases = [
@@ -351,7 +355,8 @@ def test_cleanup_grants(pilot, repo, tmp_path, factory, change):
         assert path.stat().st_mtime_ns == previous
 
 
-def test_dynamic_reference_and_link(pilot, repo):
+@pytest.mark.usefixtures("cleanup_sources")
+def test_dynamic_reference_and_link(repo):
     import tomllib
 
     from software_factory.maintenance.operations import Plan, derive
@@ -369,7 +374,7 @@ def test_dynamic_reference_and_link(pilot, repo):
 
     with pytest.raises(ValueError, match="Dynamic use"):
         check(DELETE)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="Paragraph evidence changed"):
         check(GUIDE.replace("Run preview first.", "Just edit cosmetics."))
 
 
@@ -572,6 +577,43 @@ def test_unavailable_runtime_is_separate(pilot, monkeypatch):
     assert "Unsupported or protected path" in pilot[1](
         DELETE.replace("_legacy.py", "../bad.py"), code=2
     )
+
+
+def test_move_authority_recheck(tmp_path, monkeypatch):
+    from software_factory.maintenance import cleanup, links
+
+    raw = 'operation="repair_link"\nrepository="test"\npath="Guide.md"\nbranch="main"\nlimit=1'
+    policy = tmp_path / "move.toml"
+    policy.write_text(raw)
+    monkeypatch.setattr(cleanup, "private", lambda repo, path: path.read_text())
+    monkeypatch.setattr(links, "revision", lambda repo: "head")
+    trees = {
+        "parent": b"100644 blob abc\told.md\0",
+        "head": b"100644 blob abc\tnew.md\0",
+    }
+
+    def git_output(repo, command, *args):
+        return b"head parent" if command == "rev-list" else trees[args[-1]]
+
+    monkeypatch.setattr(links, "git", git_output)
+    data = dict(
+        move_policy=str(policy),
+        move_digest=cleanup.digest(raw),
+        owner="test",
+        finding=dict(
+            rule="DOC_LINK", symbol="old.md", path="Guide.md", revision="head"
+        ),
+    )
+    plan = links.plan_for(tmp_path, raw, data["owner"], data["finding"])
+    assert plan.links == {"old.md": "new.md"}
+    data["plan"] = plan.model_dump()
+    policy.write_text(raw + "\n# same settings")
+    with pytest.raises(ValueError, match="Link authority changed"):
+        cleanup.recheck(None, tmp_path, data)
+    policy.write_text(raw)
+    trees["head"] = b""
+    with pytest.raises(ValueError, match="one exact tracked move"):
+        cleanup.recheck(None, tmp_path, data)
 
 
 @pytest.mark.docker

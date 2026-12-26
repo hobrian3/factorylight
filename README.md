@@ -1,23 +1,23 @@
 # Software Factory
 
-**Delegate implementation. Retain control. Verify every change.**
-
-Software Factory is a local-first engineering automation platform that turns
-requirements and GitHub issues into independently verified, reviewable code
-changes.
+A patch can pass its own tests and still charge a customer the wrong fee.
+Software Factory checks changes against **your independent acceptance criteria**.
+Keep coding in Piccolo, Codex or another editor. Factory runs locally.
 
 [Try one business rule](docs/getting-started.md) · [Explore working examples](examples/README.md) · [Documentation](docs/README.md)
 
 ## Why Software Factory?
 
-AI has made generating code easier. Knowing whether that code delivers the
-intended business outcome is still hard. A coding agent can misunderstand
-a requirement, implement the wrong behavior and write passing tests that
-repeat the same mistake.
+Choose the workflow that matches your next decision:
 
-Keep editing in Codex, Claude Code, Copilot or Pi. For managed work,
-**you define success**. The agent proposes a change. Factory checks it against
-your acceptance criteria and enforces your delivery policy.
+- **Check existing edits.** In a [configured project](docs/getting-started.md), run
+  `factory verify --repo . --json`. This needs no coding agent or model login.
+  It does not start queued work or authorize delivery.
+- **Delegate a task.** Use [managed execution](docs/reference.md#run-commands)
+  for a bounded repair cycle or [approve an issue](docs/github-delivery.md).
+  An agent proposes changes. Factory enforces scope, verification and review.
+- **Assess a deployment.** Use [evidence evaluation](docs/reference.md#generalized-evidence-assessment)
+  to check signed observations against your policy. CI still owns deployment and rollback.
 
 ## What this enables
 
@@ -89,7 +89,15 @@ engineers setting standards across repositories.
 
 ## Use your own repository
 
-[Check local edits](docs/reference.md#portable-verification) without a model.
+To run a [separate acceptance profile](docs/reference.md#portable-verification),
+set `PROFILE` to its trusted absolute path outside the repository.
+Run both commands when you need both results:
+
+```sh
+factory verify --repo . --json
+factory verify --repo . --verification "$PROFILE" --json
+```
+
 When delegating, [map requirements to independent cases](examples/spans/README.md).
 
 ## GitHub issue delivery
@@ -116,6 +124,7 @@ Live providers receive selected context and may incur costs.
 
 [Install from source](docs/getting-started.md#1-install-and-prepare-the-check-image)
 or use a [released offline bundle](docs/reference.md#offline-installation).
+[Shared skills](docs/reference.md#optional-shared-skills) are optional. Install them explicitly with `factory skills install`.
 
 <a id="quickstart"></a>
 

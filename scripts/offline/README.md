@@ -1,7 +1,7 @@
 # Software Factory offline installation and upgrades
 
-This archive installs the user-level `factory` command and synchronizes six packaged
-Codex skills. It contains all Python runtime dependencies. Docker images, application
+This archive installs the user-level `factory` command. It includes six optional
+skills and all Python runtime dependencies. Docker images, application
 dependencies and model providers are separate. No administrator access is required.
 
 ## Before disconnecting
@@ -27,9 +27,14 @@ from `software-factory-offline`.
 ```
 
 Add the directory printed by `uv tool dir --bin` to PATH if necessary. The script
-uses only local wheels and ignores the package cache. It leaves custom skill entries
-in place. Check `factory skills list` for conflicts. Repeating installation verifies
-the existing version and restores missing skill links.
+uses only local wheels and ignores the package cache. Repeating installation verifies
+the existing version. Installation, upgrades and rollback do not create shared links.
+Existing links still point to the same tool path.
+
+Factory works without shared skills. To opt in, run `factory skills install`.
+Check `factory skills list` for conflicts in `~/.agents/skills`. Run `factory skills sync`
+to create missing links without replacing custom entries. Run `factory skills uninstall`
+to remove only direct links to this installation before moving or removing the tool.
 
 ## Upgrade and recovery
 

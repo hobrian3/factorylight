@@ -280,6 +280,43 @@ def analyze(files, gaps, config, version=VERSION):
             **values,
         )
 
+    def index_test(path, node, seen):
+        shape = ast.dump(ast.Module(node.body, []))
+        if shape in seen:
+            finding(
+                "TEST_COPY",
+                path,
+                node.lineno,
+                node.name,
+                retained=seen[shape],
+                after=hashlib.sha256(shape.encode()).hexdigest(),
+            )
+            return
+        seen[shape] = node.name
+        args = node.args
+        if (
+            version < 2
+            or args.posonlyargs
+            or args.kwonlyargs
+            or args.vararg
+            or args.kwarg
+        ):
+            return
+        key = hashlib.sha256(shape.encode()).hexdigest()
+        if key in bodies:
+            finding(
+                "TEST_COPY_CROSS",
+                path,
+                node.lineno,
+                node.name,
+                retained=bodies[key],
+                after=key,
+            )
+        elif len(bodies) < 10000:
+            bodies[key] = f"{path}:{node.lineno} {node.name}"
+        else:
+            gaps.add("test_index_limit")
+
     if config.boundaries:
         architecture.check(files, config.boundaries, finding, gaps)
     elif set(config.enforce) & {"ARCH_IMPORT", "ARCH_DESIGN"}:
@@ -328,41 +365,7 @@ def analyze(files, gaps, config, version=VERSION):
             for node in tree.body:
                 if isinstance(node, ast.FunctionDef) and not node.decorator_list:
                     if node.name.startswith("test_") and not node.args.args:
-                        shape = ast.dump(ast.Module(node.body, []))
-                        if shape in seen:
-                            finding(
-                                "TEST_COPY",
-                                path,
-                                node.lineno,
-                                node.name,
-                                retained=seen[shape],
-                                after=hashlib.sha256(shape.encode()).hexdigest(),
-                            )
-                        if (
-                            version >= 2
-                            and shape not in seen
-                            and not (
-                                node.args.posonlyargs
-                                or node.args.kwonlyargs
-                                or node.args.vararg
-                                or node.args.kwarg
-                            )
-                        ):
-                            key = hashlib.sha256(shape.encode()).hexdigest()
-                            if key in bodies:
-                                finding(
-                                    "TEST_COPY_CROSS",
-                                    path,
-                                    node.lineno,
-                                    node.name,
-                                    retained=bodies[key],
-                                    after=key,
-                                )
-                            elif len(bodies) < 10000:
-                                bodies[key] = f"{path}:{node.lineno} {node.name}"
-                            else:
-                                gaps.add("test_index_limit")
-                        seen.setdefault(shape, node.name)
+                        index_test(path, node, seen)
                     elif (
                         node.name.startswith("_")
                         and not node.name.startswith("__")

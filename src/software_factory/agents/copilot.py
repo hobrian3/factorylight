@@ -7,8 +7,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
-from ..models import Proposal, Request
-from .base import ProviderUnavailable, implementation_prompt
+from .base import ProviderUnavailable, StructuredImplementation
 
 
 def usage(path):
@@ -134,7 +133,7 @@ class CopilotSession:
             return response(output, token)
 
 
-class CopilotAgent(CopilotSession):
+class CopilotAgent(CopilotSession, StructuredImplementation):
     @property
     def version(self):
         with TemporaryDirectory() as tmp:
@@ -150,8 +149,3 @@ class CopilotAgent(CopilotSession):
         if not match:
             raise RuntimeError("Unrecognized GitHub Copilot CLI version")
         return match[0].decode()
-
-    def propose(self, request: Request, timeout: int) -> Proposal:
-        return Proposal.model_validate_json(
-            self.invoke(implementation_prompt(request), Proposal, timeout)
-        )

@@ -1,3 +1,4 @@
+import os
 from typing import Protocol
 
 from ..models import Proposal, Request
@@ -7,10 +8,23 @@ class ProviderUnavailable(RuntimeError):
     """A required input was missing before generation could start."""
 
 
+def missing_credential(provider: str) -> str | None:
+    if provider == "copilot" and not os.getenv("COPILOT_GITHUB_TOKEN"):
+        return "COPILOT_GITHUB_TOKEN"
+    return None
+
+
 class Agent(Protocol):
     version: str
 
     def propose(self, request: Request, timeout: int) -> Proposal: ...
+
+
+class StructuredImplementation:
+    def propose(self, request: Request, timeout: int) -> Proposal:
+        return Proposal.model_validate_json(
+            self.invoke(implementation_prompt(request), Proposal, timeout)
+        )
 
 
 def implementation_prompt(request: Request) -> str:
