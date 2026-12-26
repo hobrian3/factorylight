@@ -282,6 +282,7 @@ _VERIFIED_FORWARD_PAIRS = frozenset(
                 "0.15.1",
                 "0.16.0",
                 "0.16.1",
+                "0.17.0",
             ),
             2,
         ),
