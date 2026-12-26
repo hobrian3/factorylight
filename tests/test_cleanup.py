@@ -355,7 +355,8 @@ def test_cleanup_grants(pilot, repo, tmp_path, factory, change):
         assert path.stat().st_mtime_ns == previous
 
 
-def test_dynamic_reference_and_link(cleanup_sources, repo):
+@pytest.mark.usefixtures("cleanup_sources")
+def test_dynamic_reference_and_link(repo):
     import tomllib
 
     from software_factory.maintenance.operations import Plan, derive
@@ -578,7 +579,6 @@ def test_unavailable_runtime_is_separate(pilot, monkeypatch):
     )
 
 
-@pytest.mark.docker
 def test_move_authority_recheck(tmp_path, monkeypatch):
     from software_factory.maintenance import cleanup, links
 
@@ -616,6 +616,7 @@ def test_move_authority_recheck(tmp_path, monkeypatch):
         cleanup.recheck(None, tmp_path, data)
 
 
+@pytest.mark.docker
 def test_verified_rename_draft(pilot, repo, tmp_path, factory, monkeypatch):
     from test_drafts import TARGET, GitHub
 

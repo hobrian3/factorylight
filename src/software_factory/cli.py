@@ -623,7 +623,10 @@ def compare_evaluations(
     review_agent: str | None = None,
     review_model: str | None = None,
 ):
-    """Print a budget plan. Execute only with --demo or --live --max-calls N."""
+    """Print a budget plan. Execute only with --demo or --live --agent NAME --max-calls N.
+
+    Live review defaults to Codex even for other implementers. Set --review-agent to override it.
+    """
     with operation("Benchmark"):
         report = compare(
             out,

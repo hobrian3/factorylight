@@ -531,7 +531,7 @@ The default three modes allow up to five implementation calls and two reviews pe
 
 **Migration from v0.17:** Version 1 reports retain their letters, configurations and rows. Version 2 accepts comma-separated mode names instead of letters. Old A/B map to `one-shot` with Codex/Copilot respectively. C/D map to `repair`. E/F map to `review` with the same agent in both roles. G is the example above. Reverse the roles for H. Replace `--codex-model` and `--copilot-model` with `--agent-model` and `--review-model` according to each role. These letters are unrelated to worker benchmark workloads.
 
-Experiments keep separate queues and `evaluation.json` under `FACTORY_HOME/evaluations/ID`. Missing usage and undefined rates are `null`.
+Executed experiments keep separate queues under `FACTORY_HOME/evaluations/ID`. `eval compare` writes `comparison.json` and other executed evaluations write `evaluation.json`. A plan writes neither file. Missing usage and undefined rates are `null`.
 
 ## Offline verification
 

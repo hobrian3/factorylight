@@ -190,9 +190,8 @@ class Remote:
         )
     ],
 )
-def test_issue_cycle(
-    factory, repo, tmp_path, monkeypatch, installed_providers, loss, agents
-):
+@pytest.mark.usefixtures("installed_providers")
+def test_issue_cycle(factory, repo, tmp_path, monkeypatch, loss, agents):
     extra = {}
     paths = ["processor.py"]
     if loss in ("guide", "unapproved"):
@@ -1407,9 +1406,8 @@ def test_invalid_issue_agents(settings):
     "failure",
     ["missing", "timeout", "malformed", "scope", "changed", "unavailable", "override"],
 )
-def test_planning_hold_survives_restart(
-    factory, repo, tmp_path, monkeypatch, installed_providers, failure
-):
+@pytest.mark.usefixtures("installed_providers")
+def test_planning_hold_survives_restart(factory, repo, tmp_path, monkeypatch, failure):
     git(repo, "remote", "add", "origin", "https://github.com/sample/project")
     remote = Remote(repo)
     monkeypatch.setattr(delivery.github, "api", remote.api)

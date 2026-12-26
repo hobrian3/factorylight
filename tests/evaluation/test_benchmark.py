@@ -62,6 +62,11 @@ def test_budget_without_execution(factory, tmp_path):
     assert first["agent"] == reviewed["agent"] == reviewed["review_agent"] == "copilot"
     assert first["agent_model"] == reviewed["agent_model"] == "implementation"
     assert reviewed["review_model"] == "independent"
+    default = json.loads(
+        factory("eval", "compare", "--configs", "review", "--agent", "copilot")
+    )
+    (pair,) = default["configurations"]
+    assert (pair["agent"], pair["review_agent"]) == ("copilot", "codex")
     full = json.loads(factory("eval", "compare", "--suite", "regression"))
     assert full["max_calls"] == 7 * len(CASES)
     assert not (tmp_path / "state").exists()
