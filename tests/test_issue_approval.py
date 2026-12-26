@@ -1,8 +1,10 @@
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -16,31 +18,12 @@ DEST = "github.com/demo/target"
 def issues(factory, repo, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("FACTORY_OFFLINE", raising=False)
-    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    # Keep the executable on the read-only source mount, not noexec /tmp.
+    stub = Path(__file__).parent / "gh-stub"
+    monkeypatch.setenv("GH_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("PATH", str(stub), prepend=os.pathsep)
+    assert shutil.which("gh") == str(stub / "gh")
     git(repo, "remote", "add", "origin", "git@github.com:demo/target.git")
-    gh = tmp_path / "gh"
-    gh.write_text("""#!/usr/bin/env python3
-import json,sys
-from pathlib import Path
-root=Path(__file__).parent
-mode=(root/'mode').read_text()
-endpoint=sys.argv[4]
-if endpoint=='user':
-    print('{}')
-elif endpoint=='repos/demo/target':
-    print(json.dumps(dict(id=2 if mode=='changed' else 1, default_branch='main',
-        full_name='demo/target',has_issues=mode!='disabled', permissions=dict(push=mode=='push'))))
-elif endpoint=='repos/demo/target/issues' and 'POST' in sys.argv:
-    with (root/'posts').open('a') as f:
-        print(json.dumps(json.load(sys.stdin)),file=f)
-    if mode=='lost':
-        sys.exit(1)
-    print('{"number":71}')
-else:
-    (root/'unexpected').touch()
-    sys.exit(1)
-""")
-    gh.chmod(0o700)
     mode = tmp_path / "mode"
     mode.write_text("reader")
     return ("onboard", "--repo", repo), mode

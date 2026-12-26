@@ -55,7 +55,13 @@ For locked Python, npm or mixed repositories see [managed dependencies](managed-
 
 Commit approved project settings for local verification. Pull or build trusted images with dependencies ahead of time. Verification never pulls missing images.
 
-For Software Factory itself, run `sh scripts/build-self-image.sh` from the reviewed checkout. The committed profile runs Ruff and the non-Docker suite with Git, package metadata and Tini to reap subprocesses within the PID limit. Run Docker integration tests separately as described in [development checks](../AGENTS.md#development-checks).
+For Software Factory itself, run `sh scripts/build-self-image.sh` from the reviewed checkout. The committed profile runs Ruff and the non-Docker suite with Git, OpenSSH, package metadata and Tini to reap subprocesses within the PID limit. Run Docker integration tests separately as described in [development checks](../AGENTS.md#development-checks).
+
+### Changed Python tests
+
+For permitted edits to existing Python tests, inspect `test_quality_flags` in each managed attempt. `assertion_removed_or_changed` means a Python `assert` expression from the pinned base no longer appears as often in the same test function or method. Reordering assertions and editing failure messages do not trigger it. A stronger replacement can also trigger it. Review the diff. This advisory neither proves weakening nor changes acceptance.
+
+`assertion_comparison_unavailable` indicates an unreadable, invalid or oversized base file (over 128,000 bytes). The comparison does not cover helper behavior or assertion methods such as `assertEqual`. Protected tests remain off limits.
 
 ### Pytest integrity
 
@@ -132,9 +138,29 @@ For opt-in functional delivery, add `--requirements PATH` to `factory run`. See 
 3. Supply an external [profile](../examples/spans/verification.toml) with a [JSON array](../examples/spans/cases.json) of 2–32 objects containing exactly `check_id`, `input` and `expected`. Map every case once. Use distinct inputs and keep private values out of the task and target. Each invocation receives only its own input. Factory compares the entire JSON output outside the container. All cases share the data timeout.
 4. A valid JSON mismatch from a successful process establishes a behavioral failure. The intended defects must reproduce, controls must pass and unrelated required checks must pass. Missing results, malformed output and timeouts cannot establish reproduction. Each candidate must pass every mapped check on the same patch.
 
+If Factory rejects the mapping, compare spec headings and case IDs with the mapping locally. Check both directions for missing IDs. Check for duplicate IDs and collisions with runtime names too.
+
 The terminal and `factory inspect RUN_ID` show the latest coverage. Each completed attempt also records its own `coverage`, including the patch SHA-256, check IDs, baseline and candidate outcomes, and evidence references. Follow a run-relative file path and JSON Pointer after `#`. An absent result is `unverified`. Coverage counts passed requirements independently of the overall delivery verdict.
 
 Keep the original approval files unchanged for resume. Changes to the mapping, spec, profile or data cases require a new submission. Replay uses pinned copies and rechecks only the candidate, with references into the separate replay JSON. The baseline and review stay historical. Runs without requirements have no coverage section.
+
+### Trace saved observations
+
+Use `factory trace RUN_ID --requirements PATH [--out STATE] [--json]` to link several requirements to the same check or several checks to one requirement. This report does not replace the approved mapping above. Use a passed run and its final verified candidate digest from the private manifest. For example, replace the placeholders with the run ID and digest and use names recorded by that run:
+
+```toml
+version = 1
+run_id = "<32 lowercase hex digits>"
+candidate_sha256 = "<64 lowercase hex digits>"
+[[requirements]]
+id = "R1"
+checks = ["data/distinct-spans", "data/parent-link"]
+[[requirements]]
+id = "R2"
+checks = ["data/parent-link"]
+```
+
+Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping supports up to 128 requirements with up to 128 links each, within 64,000 bytes. An aggregate project check such as `lint` remains `unverified` even when its command exits 0. The report shows evidence locations and labels each requirement `supported`, `failed` or `unverified`. Exit 0 means Factory produced a report, not that acceptance passed. Exit 2 indicates invalid inputs, unknown names or unusable evidence. No command runs against the candidate. The mapping changes no approval or saved result.
 
 ## Check configuration
 
@@ -255,6 +281,145 @@ This example uses temporary state. For [durable findings and correction links](f
 | `factory resume RUN_ID` | Continue a blocked task after restoring prerequisites. |
 
 `run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Preserve the original commit, images, and provider configuration for recovery.
+
+### Generalized evidence assessment
+
+This optional local assessment compares observations with an operator-approved policy for one candidate, artifact or deployment stage. It does not replace verification.
+
+```sh
+factory evidence evaluate RUN_ID --policy ABS_PATH --stage STAGE \
+  --receipt RECEIPT_ID --input ABS_PATH --json
+factory evidence inspect DECISION_ID --json
+factory evidence replay DECISION_ID --json
+```
+
+Use a completed passing local run with intact manifest and verification artifacts in the selected state home. Assessment preserves its original check classification. Project checks do not become independent acceptance.
+
+Use absolute paths for `--policy` and `--input`. The evidence input can be outside the private approval directory. Select the same state home with `--out PATH` or `FACTORY_HOME`. Add `--fixture` to use the separate simulated namespace. Scripted runs require `--fixture` and a receipt with `simulated: true`. Real assessments require `simulated: false`.
+
+| Evaluation result | Exit | Meaning |
+| --- | --- | --- |
+| `PASS` | 0 | All required checks pass. |
+| `FAIL` | 1 | At least one conclusive required check fails. |
+| `BLOCKED` | 2 | A prerequisite or structural validation fails. Invalid prerequisites prevent decision storage. |
+| `INCONCLUSIVE` | 3 | No required check fails conclusively, but required evidence is incomplete. |
+
+A conclusive required failure takes precedence over incomplete required evidence. Optional checks cannot determine the overall result. Missing, skipped, errored, unavailable, stale or insufficient observations cannot pass a required check. Samples and observation windows must meet the policy limits. Measurements must match the approved metric, unit and value type.
+
+Inspect and replay return exit 0 for a valid historical decision, including historical `FAIL` and `INCONCLUSIVE` results. Replay checks retained decision inputs. It does not authenticate the current producer, artifact or deployment. A historical pass grants no current permission.
+
+#### Protected approval and ownership
+
+Use an absolute, owner-controlled `FACTORY_HOME` outside every checkout. Set its mode to `0700`. The trusted approved operator or CI must use an OS identity separate from candidates and agents. Candidate and agent identities must not write the approval files or state.
+
+The trusted identity must independently authenticate the producer, current subject, artifact provenance and active deployment. Factory cannot establish these facts from submitted JSON. Hashes bind bytes. They are not signatures or proof of producer identity.
+
+Install the following protected files before evaluation.
+
+```text
+$FACTORY_HOME/evidence/                  mode 0700
+  policy.toml                           mode 0600
+  RECEIPT_ID.json                        mode 0600
+  current-TARGET=STAGE.sha256             mode 0600
+```
+
+For `--fixture`, use `evidence-fixtures` instead of `evidence`. Simulated receipts belong only in that namespace. Do not use symbolic or hard links for approval or input files. Limit policy and evidence input files to 256 KiB each. Limit each receipt to 16 KiB.
+
+`--policy` selects the approved protected `policy.toml`. The current pointer contains the lowercase SHA-256 hex digest of the exact receipt bytes. Install reviewed policy and receipt files through the trusted identity. Update the current pointer atomically after approval. Revoke the approval when its subject, provenance or deployment changes. Reauthenticate before installing replacement files. Use a new receipt ID when receipt bytes change. An imported receipt ID cannot identify different bytes.
+
+An absent, revoked or mismatched current pointer blocks evaluation. Neither an unapproved receipt nor historical `PASS` can substitute for that pointer.
+
+Evaluate fresh evidence and recheck current state for every designated stage. Assessment records stay in private SQLite history. They do not change delivery, publication, merge or deployment authority. See the [trust boundary and decision](architecture.md#generalized-evidence-boundary).
+
+#### Policy and input records
+
+All records require integer `version = 1`, not a string or boolean. `target`, `stage`, stage `id` and `receipt_id` use `[A-Za-z0-9][A-Za-z0-9_.-]{0,95}`. Other identifiers use `[A-Za-z0-9][A-Za-z0-9_.:/@+-]*` with a maximum of 128 characters. `run_id` uses 32 lowercase hexadecimal characters. SHA-256 values use 64 lowercase hexadecimal characters. Timestamps use UTC with a trailing `Z` and at most six fractional-second digits. `simulated` requires a JSON boolean.
+
+The TOML policy contains `version`, `target` and a `stages` list. Each stage contains `id`, `scope`, `producer`, `max_age_seconds` and `checks`. Scope is `candidate`, `artifact` or `deployment`. Stage IDs and check IDs must be unique within their lists. Each stage needs at least one required check. A policy supports 1–64 stages and 1–256 checks per stage. `max_age_seconds` must be nonnegative.
+
+Each check contains `id`, `metric`, `operator`, `threshold`, `unit` and boolean `required`. Operators are `eq`, `lte` and `gte`. Boolean thresholds permit only `eq`. Numeric thresholds support all three operators. `min_samples` defaults to 1 and must be positive. `min_window_seconds` defaults to 0 and must be nonnegative. Numeric values must be finite.
+
+```toml
+version = 1
+target = "shipping"
+
+[[stages]]
+id = "candidate"
+scope = "candidate"
+producer = "trusted-ci"
+max_age_seconds = 300
+
+[[stages.checks]]
+id = "boundary"
+metric = "boundary-correct"
+operator = "eq"
+threshold = true
+unit = "boolean"
+required = true
+```
+
+The JSON receipt binds `version`, `receipt_id`, `repository_id`, `target`, `stage`, `producer`, `subject_id`, `run_id`, `attempt`, `manifest_sha256`, `candidate_sha256`, `policy_sha256`, `evidence_sha256` and `simulated`.
+
+| Scope | Additional receipt fields |
+| --- | --- |
+| `candidate` | None. |
+| `artifact` | `artifact_sha256`, `build_ref`. |
+| `deployment` | Artifact fields plus `environment`, `deployment_id`, `running_sha256`, `deployment_start`. |
+
+For deployment evidence, `running_sha256` must equal `artifact_sha256`. Observation windows must not precede `deployment_start` or extend into the future. Do not add artifact or deployment fields to a narrower scope.
+
+The evidence JSON contains `version`, `target`, `stage`, `producer`, `subject_id` and `observations`. These identities must match the approved receipt and policy.
+
+A measured observation contains `check_id`, `metric`, `status: "measured"`, `value`, `unit`, `samples`, `window_start` and `window_end`. A non-measured observation contains only `check_id`, `metric` and a status of `skipped`, `errored` or `unavailable`. An evidence record supports at most 256 observations with unique check IDs. `samples` must be nonnegative. Zero samples cannot satisfy a required check.
+
+#### Prepare a receipt
+
+Use the trusted identity after authenticating the producer and current subject. Select the run's original state home.
+
+```sh
+factory inspect RUN_ID --out "$FACTORY_HOME"
+```
+
+1. Copy `run_id`, `repository_id` and `manifest_sha256` from the JSON report. Read `$FACTORY_HOME/RUN_ID/manifest.json` and confirm its exact-byte SHA-256 matches the report.
+2. Copy `attempt` and `candidate_sha256` from that manifest. Use the completed final passing attempt, not an earlier proposal.
+3. Hash the exact installed policy bytes for `policy_sha256`. Hash the exact evidence input bytes for `evidence_sha256`. Do not hash parsed or reformatted records.
+4. Set the matching `target`, `stage`, `producer` and `subject_id`. Add the scope fields from independently authenticated build and deployment records. Do not substitute the candidate digest for the artifact digest.
+5. Set `version` to 1 and assign a new `receipt_id`. Set `simulated` to false for real approval. Serialize and install the protected JSON receipt.
+6. Hash the exact installed receipt bytes. Atomically replace `current-TARGET=STAGE.sha256` with that digest through a protected temporary file in the same directory.
+7. Recheck current subject and deployment state, then evaluate. Revoke the pointer if these facts change.
+
+Use an approved local SHA-256 tool, such as `sha256sum`, for exact-byte hashes. Keep all approval files mode `0600`. A digest proves byte identity only, not producer authenticity.
+
+#### Signed build and deployment evidence
+
+For a real `artifact` or `deployment` stage, the producer must sign the exact receipt bytes before independent approval. The receipt includes the hash of the evidence, the verified candidate and the build identity. Use OpenSSH with Ed25519 and the namespace below. Run this command at the producer, never in the candidate checkout. Factory needs only the public key.
+
+```sh
+ssh-keygen -Y sign -f "$PRODUCER_KEY" -n software-factory-evidence-v1 "$RECEIPT_ID.json"
+```
+
+The operator must obtain the public key independently. Compute the lowercase SHA-256 hex digest of the UTF-8 `producer` name without a newline. Install one OpenSSH public key as `evidence/producer-<digest>.pub` and the detached signature as `evidence/<receipt_id>.json.sig`. Verify the binding and install the receipt unchanged. Approve the current pointer last. Factory uses `ssh-keygen -Y verify`. Missing tools, signatures or pins block signed checks. Candidate-only assessments and `--fixture` do not require signatures. The signature authenticates a statement, not the running software. Revoke affected pointers before key rotation and approve new receipts independently. Historical replay does not need the original key.
+
+#### Release readiness
+
+```sh
+factory evidence readiness "$RUN_ID" --policy "$POLICY" \
+  --decision "$BUILD_DECISION" --decision "$DEPLOY_DECISION" --json
+```
+
+Supply one evaluation decision ID per stage in the protected policy. Repeat `--decision` for additional stages. Use the same `--out` and `--fixture` selection as evaluation. A real policy must include an artifact or deployment stage. Factory checks the final run, exact policy, current receipts, pinned signatures and common artifact digest and build reference. It evaluates all observations again at one current clock. The report does not import evidence, save decisions or authorize publication.
+
+An invalid binding, duplicate stage or revoked approval blocks the report (2). A required failure (1) takes precedence over missing stages or insufficient fresh evidence (3). All stages must pass for exit 0. Supply at least one decision. Obtain fresh evidence and evaluate the affected stages again after changes.
+
+#### Recovery and limits
+
+If evaluation blocks, check file ownership, modes, sizes, links, exact digests and the current pointer through the trusted identity. Restore missing prerequisites without editing historical records. Obtain new authenticated evidence for a changed subject or deployment. Then evaluate again.
+
+For inconclusive evidence, restore the producer or collect sufficient fresh samples and a complete observation window. For a failed threshold, investigate the measured failure. Never lower acceptance thresholds solely to obtain a pass.
+
+Keep the selected state home for inspection and replay. A historical replay does not renew approval or replace a fresh stage evaluation. The [synthetic walkthrough](getting-started.md#optional-assess-generalized-evidence) uses no live producer or deployment.
+
+In `factory metrics`, run summaries count each passed or failed run with multiple attempts once in `repaired_runs`. `repair_success_rate` is the fraction of those runs that passed, or `null` if none completed. `repair_attempts` counts individual retries, including those on unresolved runs. Review-specific metrics use separate review outcomes.
 
 ### Parallel execution
 
@@ -737,8 +902,9 @@ Compare the attempt's candidate digest and test integrity decision with the matc
 Each group name is also a command. The index excludes hidden and framework options.
 
 ```text
-. update run draft status findings note-finding link-finding metrics inspect review replay resume worker onboard diff verify verify-image prepare doctor
+. update run draft status findings note-finding link-finding metrics inspect review replay resume worker onboard diff verify verify-image prepare doctor trace
 skills install list uninstall sync
+evidence evaluate readiness inspect replay
 improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
 issues sync list draft watch run setup retry reconcile
 eval list run compare review

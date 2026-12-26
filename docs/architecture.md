@@ -92,6 +92,34 @@ Project commands can test, lint, or build the candidate. Required commands must 
 
 `factory verify` checks a disposable snapshot of local edits without calling an agent. It uses the working-tree contents even when the index holds a different version. See [local inputs](reference.md#local-verification) and [profiles](reference.md#project-setup).
 
+## Generalized evidence boundary
+
+The optional [evidence assessment](reference.md#generalized-evidence-assessment) evaluates one approved stage without changing existing verification or action permissions. Stages cover candidates, artifacts and deployments.
+
+The trusted operator or CI owns policy, receipt approval and current pointers under a private state home outside checkouts. Its OS identity must differ from candidate and agent identities. The trusted identity independently authenticates the producer, current subject, artifact provenance and active deployment before installing approval files. Candidates and agents supply no approval authority.
+
+Factory validates protected files and receipt bindings, then evaluates observations. It retains decisions and inputs in private SQLite history. Invalid prerequisites block before decision storage. Fixture records occupy a separate simulated namespace. Scripted runs cannot produce real approvals. An absent or mismatched current pointer blocks assessment. Hashes bind exact bytes but provide no signatures or independent identity authentication.
+
+Each designated stage needs fresh evaluation and a current-state recheck. Revocation or a changed deployment invalidates continued reliance on the earlier approval. Historical inspection and replay establish only the retained decision. They grant no delivery, publication, merge or deployment permission.
+
+### Decision: local opt-in assessment
+
+This decision uses the [architecture decision template](#architecture-decisions).
+
+| Section | Decision |
+| --- | --- |
+| Problem and justification | Assess externally produced observations against explicit thresholds without granting agents new authority. |
+| Current architecture | Independent verification and separately authorized external actions retain their existing gates. |
+| Proposed architecture | Require a producer signature on each real artifact or deployment receipt in addition to protected operator approval. Compare all stages against one verified run and build in a read-only readiness report. |
+| Alternatives | A digest alone does not authenticate an issuer. Reuse OpenSSH instead of introducing a signing service or a release controller. |
+| Dependencies | Evidence rules validate records and thresholds. Evidence storage binds runs, protected files and history. Signed assessments need system `ssh-keygen -Y verify` and an independently pinned Ed25519 public key. |
+| Invariants | No candidate-written approvals, cross-namespace fixture use, historical permissions or replacement of independent verification. |
+| Verification | Check wrong signers, altered receipts, mismatched builds, missing or expired stages, revocation, precedence and replay without live inputs. |
+| Compatibility and rollback | Existing workflows remain opt-in and unchanged. Stop evaluation and revoke protected current pointers. Preserve historical records. |
+| Limitations | The trusted identity must authenticate real-world provenance and deployment state. Digests and historical replay cannot establish current truth. |
+
+A conclusive required failure overrides incomplete required evidence. Optional observations never determine the result. Missing or insufficient required measurements remain inconclusive. Structural or trust prerequisites block evaluation. Concurrent subject changes require another current-state check, not reliance on an earlier pass.
+
 ## Independent review
 
 Delivery review runs only after deterministic checks pass. The factory verifies the patch and candidate digests, then starts a fresh reviewer session. A reviewer cannot override failed checks or authorize a merge.

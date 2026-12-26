@@ -34,6 +34,7 @@ def summarize(reports):
     failures = Counter()
     started = 0
     first_passes = repairs = timed = duration = 0
+    repaired_runs = repair_passes = 0
 
     for report in reports:
         status = report["status"]
@@ -43,6 +44,9 @@ def summarize(reports):
 
         attempts = report.get("attempts", [])
         repairs += max(0, len(attempts) - 1)
+        if status in {"passed", "failed"} and len(attempts) > 1:
+            repaired_runs += 1
+            repair_passes += status == "passed"
         if status == "passed" and len(attempts) == 1:
             first_passes += 1
         for attempt in attempts:
@@ -80,6 +84,8 @@ def summarize(reports):
         "failure_rate": failed / completed if completed else None,
         "first_attempt_success_rate": first_passes / completed if completed else None,
         "repair_attempts": repairs,
+        "repaired_runs": repaired_runs,
+        "repair_success_rate": repair_passes / repaired_runs if repaired_runs else None,
         "blocked_runs": blocked,
         "blocked_rate": blocked / started if started else None,
         "failure_categories": dict(failures),

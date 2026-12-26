@@ -107,6 +107,7 @@ maintainers = ["approved-maintainer"]
 execute = false
 publish = false
 merge = false
+revalidate_stale = false
 paused = false
 jobs = 2
 batch = 2
@@ -142,8 +143,9 @@ Set `batch` and `jobs` above one to admit and run independent issues together.
 The worker serializes overlapping writes and conflicting reads, including
 repository guidance. Integration runs serially. After a merge, Factory fetches
 the updated default branch into private storage. A peer verified on the old
-base needs human revalidation. An unclear plan or missing acceptance requires
-operator clarification.
+base needs human revalidation by default. The optional [stale-base recheck](#stale-base-recheck)
+records new local evidence without changing the PR. An unclear plan or missing
+acceptance requires operator clarification.
 
 ## Issue agents
 
@@ -203,6 +205,47 @@ Merge queues, unsupported rules, missing approval,
 sensitive changes and changed bases require human handling. Inspect the
 recorded reason and original run. Changes to policy or acceptance evidence
 invalidate the earlier grant. A stale PR needs fresh verification and review.
+
+## Stale-base recheck
+
+Set `revalidate_stale = true` in the private policy **before** reserving issues.
+The default is `false`. Changing this option changes the grant digest.
+It cannot retroactively authorize an existing delivery under another grant.
+
+For an eligible passing delivery, one automatic attempt applies the exact saved
+patch to the refreshed base in a disposable checkout. The existing isolated
+verification engine uses the original pinned image and protected checks.
+No planner, implementer or reviewer runs. The original run, patch, base and
+review records stay unchanged. Earlier reviews do not approve the refreshed tree.
+
+Factory reserves `issue-revalidation.json` in the original private run directory
+before fetching or checking the new base. The receipt records both bases, the
+patch and manifest digests, the grant digest and the verification outcome.
+A restart cannot repeat an attempt, including an interrupted reservation.
+The delivery stays held even when checks pass. Factory does not update the PR,
+publish a new commit or merge. Inspect the receipt and obtain fresh human review
+before any manual integration. Do not delete the receipt to request another attempt.
+
+A conflict, rewritten base, changed issue approval, changed policy or acceptance
+inputs, a held or changed PR, unavailable environment, failed checks or another base advance blocks
+reliance on the result. Held and uncertain deliveries do not qualify.
+Requirements mapping, maintenance evidence, pytest integrity and retained review
+probes depend on their original baseline or review and require human revalidation instead. No existing storage
+schema, review policy or publication permission changes.
+
+### Decision: bounded deterministic evidence only
+
+| Section | Decision |
+| --- | --- |
+| Problem and justification | Record refreshed-base checks without new agent calls or inherited approvals. |
+| Current architecture | Stale deliveries require human handling. Original verification and review stay bound to their base. |
+| Proposed architecture | An opt-in, exclusive private receipt reserves one deterministic recheck through the existing isolated engine. |
+| Alternatives | Keep the default human handoff. Do not regenerate, resolve conflicts, update PRs or merge automatically. |
+| Dependencies | Original verified artifacts, pinned verification environment and current issue authorization. |
+| Invariants | Preserve the original run and independent checks. Never grant refreshed-tree publication or review authority. |
+| Verification | Synthetic tests exercise patch reconstruction, one-shot reservation, failure holds and unchanged publication identities. A Docker fixture uses real policy loading and isolated acceptance. GitHub reads and original review approval remain mocked. |
+| Compatibility and rollback | Omit the option to retain existing behavior. Stop polling before changing policy. Keep original runs and receipts. |
+| Limitations | Baseline-bound evidence and rewritten history require human handling. Passing checks do not replace fresh review. |
 
 ## Protected merging
 

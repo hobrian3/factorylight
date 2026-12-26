@@ -92,9 +92,77 @@ def test_weak_checks(source, flag):
     assert flag in flags(source)
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        ("assert value == 2", "assert value", True),
+        ("assert value; assert count", "assert count", True),
+        ("assert value; assert value", "assert value", True),
+        ("assert value", "assert (value), 'message'; assert count", False),
+        ("assert value; assert count", "assert count; assert value", False),
+    ],
+)
+def test_assertion_advice(before, after, expected):
+    def source(body):
+        return (
+            f"class TestA:\n    async def test_result(self): {body}\n"
+            "class TestB:\n    def test_result(self): assert value\n"
+        )
+
+    advice = flags(source(after), baseline=source(before))
+    assert ("assertion_removed_or_changed" in advice) is expected
+
+
+def test_conditional_assertion_change():
+    base = """try:
+    import optional
+except ImportError:
+    if enabled:
+        def test_fallback():
+            assert value == 2
+"""
+    assert flags(base.replace(" == 2", ""), baseline=base) == [
+        "assertion_removed_or_changed"
+    ]
+
+
+def test_nested_assertion_change():
+    base = """class TestOuter:
+    class TestInner:
+        def test_value(self):
+            value = 1
+            assert value == 2
+"""
+    assert flags(base.replace(" == 2", ""), baseline=base) == [
+        "assertion_removed_or_changed"
+    ]
+
+
+@pytest.mark.parametrize("baseline", [b"def test_invalid(", b"\xff"])
+def test_unreadable_assertion_baseline_is_advisory(baseline):
+    assert flags("def test_ok(): assert value", baseline=baseline) == [
+        "assertion_comparison_unavailable"
+    ]
+
+
 @pytest.mark.docker
 def test_tests_only_patch_and_erased_assertion(factory, repo, example, tmp_path):
-    (repo / "test_api.py").write_text("def test_api(): assert process([]) == []")
+    check_erasure(
+        factory, repo, example, tmp_path, 128_000, "assertion_removed_or_changed"
+    )
+
+
+@pytest.mark.docker
+def test_oversized_assertion_baseline(factory, repo, example, tmp_path):
+    check_erasure(
+        factory, repo, example, tmp_path, 128_001, "assertion_comparison_unavailable"
+    )
+
+
+def check_erasure(factory, repo, example, tmp_path, size, warning):
+    (repo / "test_api.py").write_text(
+        "def test_api(): assert process([]) == []\n#".ljust(size, "x")
+    )
     git(repo, "add", "test_api.py")
     git(
         repo,
@@ -140,6 +208,7 @@ def test_tests_only_patch_and_erased_assertion(factory, repo, example, tmp_path)
     assert attempt["status"] == "rejected"
     assert set(attempt["test_quality_flags"]["test_api.py"]) == {
         "existing_verification_changed",
+        warning,
         "no_meaningful_assertion",
     }
     assert "assert" in (repo / "test_api.py").read_text()

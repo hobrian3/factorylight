@@ -1,6 +1,7 @@
 """Advisory checks. Only the external acceptance suite can establish behavior."""
 
 import ast
+from collections import Counter
 from pathlib import Path
 
 
@@ -14,12 +15,41 @@ def test_path(name):
     )
 
 
-def flags(source, *, integrity=False):
+def _assertions(tree):
+    """Compare expressions within each test, ignoring layout and failure messages."""
+    expressions = Counter()
+    scopes = [("", tree)]
+    while scopes:
+        scope, parent = scopes.pop()
+        for child in ast.iter_child_nodes(parent):
+            if isinstance(child, ast.ClassDef):
+                scopes.append((scope + child.name + ".", child))
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if child.name.startswith("test"):
+                    expressions.update(
+                        (scope + child.name, ast.dump(node.test))
+                        for node in ast.walk(child)
+                        if isinstance(node, ast.Assert)
+                    )
+            else:
+                scopes.append((scope, child))
+    return expressions
+
+
+def flags(source, *, integrity=False, baseline=None):
     try:
         tree = ast.parse(source)
     except (SyntaxError, RecursionError, ValueError):
         return ["invalid_test_source"]
     warnings = set()
+    if baseline is not None:
+        try:
+            if isinstance(baseline, bytes):
+                baseline = baseline.decode("utf-8")
+            if _assertions(ast.parse(baseline)) - _assertions(tree):
+                warnings.add("assertion_removed_or_changed")
+        except (SyntaxError, RecursionError, ValueError):
+            warnings.add("assertion_comparison_unavailable")
     tests = [
         n
         for n in ast.walk(tree)

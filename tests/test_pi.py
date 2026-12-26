@@ -190,11 +190,14 @@ def pi_endpoint(tmp_path, monkeypatch):
         (package / "package.json").write_text(
             json.dumps(dict(name=pi.PACKAGE, version=pi.VERSION))
         )
-        (package / "dist/bundle/cli.js").touch()
-        node = tmp_path / "node"
-        node.write_text(
-            f"#!{sys.executable}\n"
-            + """import sys,json,os,urllib.request
+        # Workers inherit PATH, not process-local mocks. Keep the launcher off /tmp.
+        stub = Path(__file__).parent / "pi-stub"
+        monkeypatch.setenv("PATH", str(stub), prepend=os.pathsep)
+        assert shutil.which("node") == str(stub / "node")
+        wire = package / "dist/bundle/cli.js"
+        wire.with_suffix(".js.python").write_text(sys.executable + "\n")
+        wire.write_text(
+            """import sys,json,os,urllib.request
 assert '--no-tools' in sys.argv and '--no-session' in sys.argv and '--no-extensions' in sys.argv
 model=sys.argv[sys.argv.index('--model')+1]
 payload=json.dumps(dict(model=model,messages=[sys.stdin.read()])).encode()
@@ -206,8 +209,6 @@ with urllib.request.urlopen(os.environ["FACTORY_COMPLETION"],data=payload,timeou
             + __import__("inspect").getsource(stream)
             + "\nfor e in stream(model,text):print(json.dumps(e))\n"
         )
-        node.chmod(0o700)
-        monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     try:
         yield calls
     finally:

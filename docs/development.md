@@ -14,7 +14,8 @@ verification profile. Keep unreviewed changes inside isolated verification.
 
 ## Set up a laptop
 
-Use Git, uv and Python 3.12 on a POSIX machine. On a managed laptop follow
+Use Git, uv and Python 3.12 on a POSIX machine. The signed evidence tests
+also require OpenSSH `ssh-keygen` with Ed25519 and `-Y sign` and `-Y verify` support. On a managed laptop follow
 your organization's package, proxy and certificate policies. Run the first
 sync beside `pyproject.toml` and `uv.lock` with approved package access or
 a populated cache. uv manages the local `.venv` without activation.
@@ -43,7 +44,10 @@ Factory needs the Docker CLI and a compatible local Linux daemon. Check
 mounts, engine selection and resource limits before using a desktop VM.
 
 For Factory itself, prepare the matching image from trusted source with
-`sh scripts/build-self-image.sh`. Use a separately installed trusted CLI
+`sh scripts/build-self-image.sh`. The default build installs `openssh-client`.
+If you set `FACTORY_SELF_BASE`, the trusted preloaded image must already include
+`ssh-keygen`, Git, Tini and the locked dependencies. Rebuild without this variable
+if the image lacks a prerequisite. Use a separately installed trusted CLI
 in the target checkout. Run `factory doctor --repo .` and check
 `verification_ready` before `factory verify --repo . --json`. The
 repository profile runs the non-Docker subset **inside** the container.

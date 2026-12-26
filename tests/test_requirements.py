@@ -83,10 +83,23 @@ def test_unmapped_spec(factory, delivery):
     spec = repo / "specs/span-export/spec.md"
     spec.write_text(spec.read_text() + "\n## R3 — Another behavior\n")
     commit(repo)
-    assert "unique spec ID" in factory(*delivery, code=2)
+    output = " ".join(factory(*delivery, code=2).replace("│", " ").split())
+    assert "unique spec ID" in output
+    assert "Compare spec headings and case IDs with the mapping" in output
     spec.write_text(spec.read_text().replace("R3", "R2"))
     commit(repo)
-    assert "unique spec ID" in factory(*delivery, code=2)
+    output = " ".join(factory(*delivery, code=2).replace("│", " ").split())
+    assert "unique spec ID" in output
+    assert "missing or duplicate IDs" in output
+
+
+def test_missing_mapping_diagnostics(factory, delivery):
+    path = delivery[-1]
+    path.write_text(path.read_text().replace("parent-link", "private-check"))
+    output = factory(*delivery, code=2)
+    assert "unique spec ID" in output
+    assert "private-check" not in output and "parent-link" not in output
+    assert not json.loads(factory("status", "--json"))
 
 
 @pytest.mark.docker
