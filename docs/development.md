@@ -36,6 +36,29 @@ Preserve the lockfile. No model login is required. These commands execute
 code on the laptop. The uv offline flag limits package fetching. The pytest
 marker selects tests and does not provide isolation.
 
+## Run the full suite in parallel (optional)
+
+Use a clean, trusted, committed checkout. Complete the [development checks](../AGENTS.md#development-checks)
+image preparation first. Reserve the local Docker daemon for the run. The workers
+share its images, tags and resources. Unset `PYTEST_ADDOPTS`, `FACTORY_OFFLINE`
+and Git repository overrides such as `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`.
+
+```sh
+DOCKER_BUILDKIT=1 python3 scripts/parallel_tests.py --workers 4
+```
+
+Choose 2, 3 or 4 workers (default 4). The script clones the local commit into
+temporary directories and uses `uv run --locked --offline` in each clone.
+It runs tests that change shared Docker state first. New test files also run
+serially until reviewed. Workers then split the review cases and run the
+other approved test files. No worker shares a test checkout.
+
+Success prints the distinct pass count and commit. A failed check, skipped
+case, inconsistent collection or missing or duplicate result gives a nonzero exit.
+Temporary clones are removed on normal exit. For diagnosis, run the failing
+case directly with pytest. Use `uv run --locked --offline pytest` for local
+edits or a sequential run. This command does not change CI or Factory verification.
+
 ## Set up verification
 
 Follow [workstation checks](reference.md#workstation-checks) and the
