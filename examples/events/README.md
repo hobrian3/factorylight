@@ -39,7 +39,11 @@ The [held-out regression](../../tests/evaluation/fixtures/event_holdout.py) veri
 
 ### Optional live exercise
 
-For an authorized live exercise, use a [fresh private state directory with `--out PATH`](../../docs/reference.md#run-commands) and replace `--demo` with `--agent codex --review enforced --max-retries 1`. Inspect the final digest and review history. A repair triggers fresh verification and review. If the first candidate passes, `factory review RUN_ID --json` requests another paid review. `factory replay RUN_ID` reruns the recorded checks and any retained independent regression checks for that attempt. It calls no model.
+Approve the [provider disclosure and cost](../../docs/reference.md#live-agents) before this exercise. Set a fresh [private state directory](../../docs/reference.md#run-commands) with `export FACTORY_HOME="$(mktemp -d)"`. Keep the same shell for all commands.
+
+In the delivery command, replace `--demo` with `--agent codex --review enforced --max-retries 1 --no-draft-pr`. The last flag prevents draft publication even if the repository has standing approval.
+
+Use `factory inspect RUN_ID` to check the final digest and review history. A repair triggers fresh verification and review. `factory review RUN_ID --json` requests another paid review. `factory replay RUN_ID` reruns the recorded checks and any retained independent regression checks for that attempt. It calls no model.
 
 ## Try a data profile
 

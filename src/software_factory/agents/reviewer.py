@@ -67,18 +67,19 @@ def guidance(request):
     return GUIDANCE
 
 
-class CodexReviewer(CodexSession):
+class StructuredReview:
     def review(self, request: ReviewInput, timeout: int) -> bytes:
         return self.invoke(
             guidance(request) + request.model_dump_json(), ReviewResult, timeout
         )
 
 
-class CopilotReviewer(CopilotSession):
-    def review(self, request: ReviewInput, timeout: int) -> bytes:
-        return self.invoke(
-            guidance(request) + request.model_dump_json(), ReviewResult, timeout
-        )
+class CodexReviewer(CodexSession, StructuredReview):
+    pass
+
+
+class CopilotReviewer(CopilotSession, StructuredReview):
+    pass
 
 
 DEFAULT_REVIEWER = "codex"

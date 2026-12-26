@@ -36,24 +36,28 @@ def setup(
     if not root.is_absolute():
         raise typer.BadParameter("Use an absolute private state home")
     ctx.with_resource(errors())
-    db = ctx.with_resource(closing(connect(root.resolve())))
+    root = root.resolve()
+    db = ctx.with_resource(closing(connect(root)))
     obs.schema(db)
     db.execute(
         "CREATE TABLE IF NOT EXISTS improvement_issues_v1(id TEXT PRIMARY KEY,destination TEXT,number INTEGER)"
     )
-    ctx.obj = (db, root.resolve(), as_json)
-    obs.installations(db, root.resolve())
+    ctx.obj = (db, root, as_json)
+    obs.installations(db, root)
     if ctx.invoked_subcommand in {"analyze", "list", "metrics"}:
-        obs.replay_history(db, root.resolve())
+        obs.replay_history(db, root)
         with db:
-            obs.performance(db, root.resolve())
-    refresh(db, root.resolve())
+            obs.performance(db, root)
+    refresh(db, root)
 
 
 @contextmanager
 def errors():
     try:
         yield
+    except typer.Exit:
+        # Typer uses this RuntimeError subclass for eager subcommand help.
+        raise
     except (
         ValueError,
         OSError,

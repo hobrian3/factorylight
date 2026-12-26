@@ -527,12 +527,10 @@ def test_dead_docker_client_cleanup(repo):
         client.kill()
         client.wait(timeout=5)
     try:
-        assert (
-            subprocess.run(
-                ["docker", "inspect", identity], capture_output=True, timeout=5
-            ).returncode
-            != 0
+        remaining = subprocess.check_output(
+            ["docker", "ps", "-aq", "--no-trunc"], text=True, timeout=5
         )
+        assert identity not in remaining.splitlines()
     finally:
         subprocess.run(["docker", "rm", "-f", identity], capture_output=True, timeout=5)
 

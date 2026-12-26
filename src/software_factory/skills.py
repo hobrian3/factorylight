@@ -5,7 +5,7 @@ from pathlib import Path
 
 import typer
 
-skills = typer.Typer(help="Manage shared Codex skills in ~/.agents/skills.")
+skills = typer.Typer(help="Manage optional shared skills in ~/.agents/skills.")
 NAMES = (
     "factory-create-task",
     "factory-onboard-repo",
@@ -78,7 +78,11 @@ def uninstall():
     _manage("uninstall")
 
 
-@skills.command()
-def sync():
-    """Restore missing links and leave custom entries untouched."""
+@skills.command("sync")
+def sync_skills():
+    """Create missing links and leave custom entries untouched."""
     _manage("sync")
+
+
+def sync():
+    """Accept older installers' automatic validation hook without linking skills."""

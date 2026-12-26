@@ -99,7 +99,7 @@ def propose(repo, plan_path, verification, fixtures, reviewer, finding, repair=F
     raw = private(repo, plan_path)
     settings = tomllib.loads(raw)
     plan = (
-        plan_for(repo, raw, observations.repository_id(repo), finding)
+        plan_for(repo, settings, observations.repository_id(repo), finding)
         if repair
         else Plan.model_validate(settings)
     )

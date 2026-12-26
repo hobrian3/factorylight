@@ -14,7 +14,9 @@ For saved deliveries, follow these steps.
 3. Use `factory replay "$RUN_ID"` in the original trusted state directory when a manifest is available. For an imported archive, use `factory bundle verify PATH` and `factory replay --bundle PATH`. Require an independently trusted digest before loading an embedded image. Check both the replayed status and `matches`. Report missing inputs or environment drift. In a separate clone at `base_commit`, check applicability with `git apply --check`. Replay the exact patch there with a fresh edge case in a restricted container. Never run candidate modules on the host or alter the original checkout during review.
 4. Separate recorded evidence from replay. Mark each criterion covered, violated or unverified. Report defects by severity with file, line, input and expected versus actual behavior. Conclude **Changes needed**, **Insufficient evidence** or **Ready for human review**. Do not publish or merge.
 
-Check the attempt's test integrity summary against independent acceptance. Challenge changed assertions with a concrete wrong implementation. Separate advisory flags from demonstrated defects. Pi issue reviews remain local.
+## Challenge agent drafts
+
+Compare the [draft rubric and test proposals](../factory-create-task/SKILL.md#agent-drafts) with the approved requirements, not the reverse. Flag omitted or weakened criteria. Check the attempt's test integrity summary against independent acceptance. Challenge changed assertions with a concrete wrong implementation. Separate advisory flags from demonstrated defects. Pi issue reviews remain local.
 
 Check each changed reader action against the target's guide and approved
 revision. Test an omitted option as well as an explicit value. Compare parser
@@ -24,7 +26,6 @@ structure only. Give a reason for each `updated`, `update_required`,
 `no_update_required` or `unverified` decision. Flag contradictions and
 missing permissions. Never infer guarantees from passing examples.
 
-Compare actual imports, behavior and failure paths in the diff with the
-approved architecture. Challenge simpler alternatives, compatibility and
-measured evidence. Separate observed facts, inferences, proposals and unknowns.
-A diagram or model explanation alone cannot verify a claim.
+Trace diagram edges through actual imports, behavior and failure paths against the approved architecture. A diagram alone proves nothing.
+
+For a refactoring recommendation, cite the observed problem and affected paths. Compare the smallest change with no change. Specify behavior to preserve, regression checks, compatibility risks and evidence needed to measure improvement. Keep optional cleanup separate from acceptance defects.

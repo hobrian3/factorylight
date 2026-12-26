@@ -45,6 +45,14 @@ def test_comparison_and_warmup(bench):
     assert values["default"]["max_s"] == 13
 
 
+def test_explicit_serial_mode_is_history_only(bench):
+    assert bench.MATRIX["A"] == ["stable", "default", "two"]
+    sample = dict(seconds=5, submitted=3, completed=3, passed=3, blocked=0, errors=[])
+    rows = bench.summarize([("A", mode, 1, sample) for mode in ("default", "one")])
+    historical = next(row for row in rows if row["mode"] == "one")
+    assert historical["efficiency"] == historical["speedup_default"] == 1
+
+
 def test_private_history(bench, tmp_path):
     db = bench.history(tmp_path / "history.sqlite3")
     for key, machine in [("one", 1), ("two", 2)]:

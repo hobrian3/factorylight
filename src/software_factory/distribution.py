@@ -150,7 +150,7 @@ def installed(tool):
     ).strip()
 
 
-def validate_tool(tool, expected, *, sync):
+def validate_tool(tool, expected):
     python = tool / "bin/python"
     if installed(tool) != expected:
         raise ValueError("Installed version does not match the requested version")
@@ -158,11 +158,6 @@ def validate_tool(tool, expected, *, sync):
     subprocess.run(
         [tool / "bin/factory", "--help"], check=True, stdout=subprocess.DEVNULL
     )
-    if sync:
-        subprocess.run(
-            [python, "-IB", "-c", "from software_factory.skills import sync; sync()"],
-            check=True,
-        )
 
 
 def manage(mode, root=None, *, from_cli=False):
@@ -242,7 +237,7 @@ def change(mode, root, tool, command):
         print(f"Verified archive: {wanted} ({data['platform']})")
         if mode == "verify" or current == wanted:
             if current:
-                validate_tool(tool, current, sync=mode != "verify")
+                validate_tool(tool, current)
             return
         if current and mode != "upgrade":
             raise ValueError("Use --upgrade to replace the existing version")
@@ -270,11 +265,9 @@ def change(mode, root, tool, command):
     draft = state / "draft"
     draft.mkdir(exist_ok=True)
     names = plan["skills"] if mode == "rollback" else data["skills"]
-    missing = [n for n in names if not os.path.lexists(skills / n)]
+    # Older recovery code expects both fields. New installs create no links to undo.
     (draft / "plan.json").write_text(
-        json.dumps(
-            dict(old=current, new=wanted, mode=mode, missing=missing, skills=names)
-        )
+        json.dumps(dict(old=current, new=wanted, mode=mode, missing=[], skills=names))
     )
     draft.rename(pending)
     try:
@@ -296,7 +289,7 @@ def change(mode, root, tool, command):
                 python,
                 f"{NAME}=={wanted}",
             )
-        validate_tool(tool, wanted, sync=True)
+        validate_tool(tool, wanted)
         if previous.exists():
             shutil.rmtree(previous)
         pending.rename(previous)

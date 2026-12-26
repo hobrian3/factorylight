@@ -109,7 +109,7 @@ Use `docker info` for an environment-only check.
 
 - Changes under `.factory/`, sensitive filenames, symlink edits, and files over 4 MB are rejected.
 - Hidden edits cause exit 1. Check `git ls-files -v` for lowercase or `S` entries. Absent sparse-checkout paths keep their committed contents.
-- `--capability commands|browser|data` narrows development checks. For independent checks, supply a trusted external `--task` or `--verification`.
+- `--capability commands|browser|data` narrows development checks. Use `--verification` for a trusted external acceptance profile. Versioned profiles require data or browser acceptance for independent tasks. External commands alone are development feedback.
 
 From the Factory checkout in the demo shell, these commands check the original example. Expect `verify` to exit 1 until you fix the checkout.
 
@@ -123,7 +123,7 @@ For a failed local pytest check, the terminal may show a repository test name, a
 
 ## Task inputs
 
-Start with the [events task](../examples/events/task.toml). List exact editable UTF-8 paths in `allowed_paths`. The factory also reads `context`, the root README and pyproject, and applicable AGENTS files. Proposals can replace regular files only. The source limit is 256,000 bytes and the proposal limit is 128,000 bytes.
+Start with the [events task](../examples/events/task.toml). List exact editable UTF-8 paths in `allowed_paths`. The factory also reads `context`, the root README and pyproject, and applicable AGENTS files. Proposals can create or replace allowed regular files. The source limit is 256,000 bytes and the proposal limit is 128,000 bytes.
 
 By default, `verification.toml` lives beside the task. Use `--verification PATH` to select your own profile for a third-party task. Keep trusted assertions, expected results, and baselines outside the target.
 
@@ -241,9 +241,11 @@ The factory checks the base, candidate, patch and evidence digests. A completed 
 
 `--max-review-repairs` defaults to two within `--max-retries` and is fixed at authorization. Inspect `review_assessments`, `review_probes`, `review_repairs` and `repair_budget` for evidence and remaining limits. Restore missing prerequisites before resuming. If a repair provider times out or terminates with uncertain completion, inspect the run. Resume will not repeat that dispatch or charge a completed repair.
 
-## Codex skills
+<a id="codex-skills"></a>
 
-Run `factory skills install`, check `factory skills list`, then open Codex in the project. The installer links packaged skills into `~/.agents/skills` and preserves conflicting entries.
+## Optional shared skills
+
+Factory works without installed skills. Starting with v0.18, normal installation and updates do not create global links. For a client that discovers `~/.agents/skills`, run `factory skills install` explicitly. Check `factory skills list` before opening the client. Installation preserves conflicting entries and exits 1 on conflict.
 
 | Work | Skills |
 | --- | --- |
@@ -251,7 +253,7 @@ Run `factory skills install`, check `factory skills list`, then open Codex in th
 | Run and diagnose | `$factory-run`, `$factory-triage` |
 | Review or improve the factory | `$factory-review`, `$factory-self-improve` |
 
-Editing a link changes the package. Keep custom skills separate. Run `factory skills sync` after upgrades and `factory skills uninstall` before moving or removing the tool.
+Existing valid links continue to work at the same tool path. `factory skills sync` adds all missing links and skips conflicts. `factory skills uninstall` removes only direct links to this installation. Use it before moving the tool. Editing linked files changes the package. Keep custom skills separate.
 
 ## Run commands
 
@@ -513,13 +515,21 @@ Omit `--include-image` if the exact image is cached. Without `--portable`, suppl
 | `factory eval run` | Validate 11 defective/reference pairs in Docker. |
 | `factory eval run --suite identifiers --tests test_generated.py` | Probe a pytest file importing `process` from `processor` against both variants. Build the Python image first. |
 | `factory eval review --suite regression --json` | Score a scripted reviewer that passes everything. Use `--repeat 2` to measure consistency. |
-| `factory eval compare` | Preview the A–H pilot budget. Add `--demo` for scripted execution. |
+| `factory eval compare` | Preview `one-shot,repair,review` on `identifiers`. Add `--demo` for scripted execution. |
 
 Live evaluation requires `--live` and `--max-calls`. The limit is 40 adapter calls per batch. A full reviewer pass requests 22 calls. Call budgets do not cap tokens or charges.
 
 A review finding must match the annotated file, line, category, mechanism, and consequence to count as a hit. Any finding on a clean control is a false positive. Inspect ambiguous matches manually. Consistency measures agreement across repeats.
 
-In the implementation benchmark, A/B use one-shot Codex/Copilot. C/D add repair. E/F add same-provider enforced review. G/H use cross-provider review. Check `hidden_evaluated` for coverage. The default pilot allows up to 14 implementation calls and 8 reviews. The full regression matrix requires up to 242 calls across batches.
+For implementation comparisons, select one `--agent` per plan. Live comparisons require that option. The `review` mode enforces review and defaults to Codex. Preview the exact role pair before authorizing calls:
+
+```sh
+factory eval compare --configs review --agent codex --review-agent copilot
+```
+
+The default three modes allow up to five implementation calls and two reviews per case. Split the 11-case regression workload into batches below the call ceiling. With zero retries, omit `repair` when selecting `one-shot`. Check `hidden_evaluated` for coverage.
+
+**Migration from v0.17:** Version 1 reports retain their letters, configurations and rows. Version 2 accepts comma-separated mode names instead of letters. Old A/B map to `one-shot` with Codex/Copilot respectively. C/D map to `repair`. E/F map to `review` with the same agent in both roles. G is the example above. Reverse the roles for H. Replace `--codex-model` and `--copilot-model` with `--agent-model` and `--review-model` according to each role. These letters are unrelated to worker benchmark workloads.
 
 Experiments keep separate queues and `evaluation.json` under `FACTORY_HOME/evaluations/ID`. Missing usage and undefined rates are `null`.
 
@@ -657,13 +667,15 @@ cd software-factory-offline
 ```
 
 On Linux substitute `linux-amd64` and use `sha256sum -c -`. Put the directory
-printed by `uv tool dir --bin` on PATH. The installer accepts a repeat invocation,
-synchronizes missing packaged skill links and preserves custom entries.
-Check `factory skills list` for conflicts. Keep the archive for recovery.
+printed by `uv tool dir --bin` on PATH. The historical v0.6.1 installer
+synchronizes missing skill links on repeat installation. For v0.18 and later,
+use the [explicit skill commands](#optional-shared-skills). Keep the archive for recovery.
 
 ## Updates
 
 These commands start with v0.6.1. There is no automatic download or installation.
+The v0.18 installer preserves existing skill links without adding missing ones.
+Use [explicit skill commands](#optional-shared-skills) if you want those links.
 
 Update management operates on the current user's uv tool installation. The original
 installation method does not determine connectivity. No update path resolves packages
@@ -729,8 +741,8 @@ attacker controlling both the archive and checksum file could replace both.
    Keep the old wheel, interpreter, dependency constraints and runtime images.
 2. For v0.6.0 or earlier, run `./install.sh --upgrade` from the verified new
    archive. For newer uv tool installations, use an update command above. The
-   checkout workflow remains `uv tool install --force .` followed by
-   `factory skills sync` for existing shared skills.
+   checkout workflow remains `uv tool install --force .`. Use `factory skills sync`
+   only if you want to add missing shared links.
 3. Check `factory status` and replay a known run. Matching Python patch, verifier,
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
@@ -861,6 +873,8 @@ echo "$?"
 A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and named checks. No coding provider is needed. This says nothing about the editor or author. Managed delivery separately pins a commit, reconstructs the patch and applies operator acceptance and review. The six canonical instructions live under `.agents/skills`. Use the CLI directly if your client does not discover them. Skill installation does not prove client discovery. No native Cursor integration or Piccolo runtime is qualified here.
 
 ### Local issue review with Pi
+
+**Deprecated for new policies in v0.18.0.** Existing `pi` bindings still require the pinned runtime and local endpoint below. No other adapter has demonstrated equivalent loopback isolation and model confirmation. Keep that runtime for existing work. For new work, choose a reviewer only after approving its data access and credentials. Change the external policy and obtain fresh authorization. Factory never substitutes providers or promotes a previous local review. Historical verification replay needs no running reviewer.
 
 | Issue role | Adapters |
 | --- | --- |

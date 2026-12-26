@@ -60,6 +60,7 @@ def exercise(dist, old, base):
         evidence = state / "report.json"
         evidence.write_text('{"status":"passed"}')
         before = {p: p.read_bytes() for p in (custom, config, history, evidence)}
+        links = {}
         if case == "upgrade":
             (wheel,) = old.glob("*.whl")
             prior = wheel.name.split("-")[1]
@@ -77,6 +78,9 @@ def exercise(dist, old, base):
                 wheel,
             )
             assert prior in run(cli, "skills", "install")
+            (skills / "factory-run").unlink()
+            links = {p: p.readlink() for p in skills.iterdir() if p.is_symlink()}
+            assert links
             run(installer, fail=True)
             # A valid-looking but incomplete wheelhouse must restore the old CLI.
             removed = next((root / "wheels").glob("pydantic_core-*.whl"))
@@ -113,6 +117,9 @@ def exercise(dist, old, base):
         assert f"software-factory v{version}" in run("uv", "tool", "list", "--offline")
         run(cli, "update", "--offline", archive)
         assert version in run(cli, "skills", "list")
+        assert set(skills.iterdir()) == {custom, *links}
+        assert all(p.readlink() == dest and p.is_dir() for p, dest in links.items())
+        run(cli, "skills", "sync")
         for name in manifest["skills"]:
             assert (skills / name).is_symlink()
             assert (skills / name / "SKILL.md").stat().st_size
@@ -121,12 +128,15 @@ def exercise(dist, old, base):
         run(cli, "--help")
         run(cli, "skills", "install")
         (base / "hidden").rename(root)
+        run(cli, "skills", "uninstall")
+        assert list(skills.iterdir()) == [custom]
         if case == "upgrade":
             run(cli, "update", "--rollback")
             assert prior in run(cli, "skills", "list")
             run(installer, "--upgrade")
             run(installer, "--rollback")
             assert prior in run(cli, "skills", "list")
+        assert list(skills.iterdir()) == [custom]
         assert all(p.read_bytes() == contents for p, contents in before.items())
         print(f"{case} verified for {version} on {manifest['platform']}")
 

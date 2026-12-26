@@ -611,13 +611,17 @@ def validate_evaluations(
 def compare_evaluations(
     out: Output = DEFAULT,
     suite: str = "identifiers",
-    configs: str = typer.Option("ABCDEFGH", help="Letters A–H, for example DFGH."),
+    configs: str = typer.Option(
+        ",".join(CONFIGS), help="Comma-separated: one-shot,repair,review."
+    ),
     max_retries: int = typer.Option(1, min=0, max=1),
     live: bool = typer.Option(False, "--live"),
     demo: bool = typer.Option(False, "--demo"),
     max_calls: int | None = typer.Option(None, min=1, max=40),
-    codex_model: str | None = None,
-    copilot_model: str | None = None,
+    agent: str | None = None,
+    agent_model: str | None = None,
+    review_agent: str | None = None,
+    review_model: str | None = None,
 ):
     """Print a budget plan. Execute only with --demo or --live --max-calls N."""
     with operation("Benchmark"):
@@ -629,7 +633,10 @@ def compare_evaluations(
             live,
             demo,
             max_calls,
-            dict(codex=codex_model, copilot=copilot_model),
+            agent=agent,
+            agent_model=agent_model,
+            review_agent=review_agent,
+            review_model=review_model,
         )
     typer.echo(json.dumps(report, indent=2))
     if any(row["status"] == "blocked" for row in report.get("rows", [])):

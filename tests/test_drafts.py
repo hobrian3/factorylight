@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -138,6 +139,65 @@ def remote(monkeypatch, repo, example):
 
 
 OPTIONS = ["--draft-pr", TARGET, "--pr-base", "main"]
+
+
+@pytest.mark.parametrize("cleanup", [False, True], ids=["delivery", "cleanup"])
+def test_draft_state_identity(tmp_path, monkeypatch, cleanup):
+    from software_factory.maintenance import delivery
+
+    destination = dict(host="example.test", target=TARGET, repository_id=1)
+    request = dict(destination, base="main")
+    run = SimpleNamespace(
+        path=tmp_path / "run",
+        report=dict(repo=str(tmp_path), draft_pr=request, attempts=[{}], cleanup="key"),
+    )
+    run.path.mkdir()
+    data = dict(
+        destination=destination,
+        move_policy="approved",
+        plan=dict(branch="main", path="guide.md"),
+        reviewer="codex",
+    )
+    monkeypatch.setattr(drafts.updates, "offline", lambda: False)
+    monkeypatch.setattr(drafts.github, "read", lambda repo: request)
+    calls = []
+    monkeypatch.setattr(
+        drafts.github, "recheck", lambda repo, approval: calls.append("recheck")
+    )
+    monkeypatch.setattr(delivery, "active", lambda run: (data, None))
+    monkeypatch.setattr(drafts, "verified", lambda run: None)
+    tree = "original"
+    monkeypatch.setattr(
+        drafts, "candidate", lambda run, folder, **kw: (dict(live=True, tree=tree), [])
+    )
+
+    def submit(path, plan, changes, state, **kwargs):
+        assert json.loads(path.read_text()) == state
+        calls.append(state["status"])
+        state["status"] = (
+            "commit_created" if state["status"] == "pending" else "submitted"
+        )
+        drafts.write(path, state)
+
+    monkeypatch.setattr(drafts, "submit", submit)
+
+    def send():
+        if cleanup:
+            return drafts.cleanup_draft(run, "key")
+        return drafts._draft(run, send=True)
+
+    assert send()["status"] == "commit_created"
+    assert calls == ["recheck", "pending"]
+    for status in ("commit_created", "submitted"):
+        calls.clear()
+        tree = "changed"
+        with pytest.raises(ValueError, match="^Publication identity changed$"):
+            send()
+        assert calls == ["recheck"]
+        calls.clear()
+        tree = "original"
+        assert send()["status"] == "submitted"
+        assert calls == (["recheck", status] if status != "submitted" else ["recheck"])
 
 
 def test_preview_and_opt_in(factory, remote, tmp_path):

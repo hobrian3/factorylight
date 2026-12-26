@@ -282,6 +282,17 @@ def draft(run, *, send=False, preview=None):
     return state
 
 
+def _publication_state(path, plan):
+    state = (
+        json.loads(path.read_text())
+        if path.exists()
+        else dict(plan=plan, status="pending")
+    )
+    if state["plan"] != plan:
+        raise ValueError("Publication identity changed")
+    return state
+
+
 def _draft(run, *, send=False, preview=None):
     path = run.path / "draft.json"
     r = run.report
@@ -312,13 +323,7 @@ def _draft(run, *, send=False, preview=None):
         if key and publication(run.path.parent, "drafts", active(run)) != request:
             raise ValueError("Improvement authorization changed")
         github.recheck(repo, request)
-        state = (
-            json.loads(path.read_text())
-            if path.exists()
-            else dict(plan=plan, status="pending")
-        )
-        if state["plan"] != plan:
-            raise ValueError("Publication identity changed")
+        state = _publication_state(path, plan)
         if state["status"] != "submitted":
             write(path, state)
             if r["attempts"][-1].get("test_integrity"):
@@ -385,13 +390,7 @@ def cleanup_draft(run, key):
             + data["plan"]["path"]
             + "`. Independent acceptance, pytest integrity and review passed. Human integration required.",
         )
-        state = (
-            json.loads(path.read_text())
-            if path.exists()
-            else dict(plan=plan, status="pending")
-        )
-        if state["plan"] != plan:
-            raise ValueError("Publication identity changed")
+        state = _publication_state(path, plan)
         if state["status"] != "submitted":
             write(path, state)
             submit(path, plan, changes, state, authorize=authorize)

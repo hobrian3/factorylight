@@ -27,32 +27,57 @@ def test_budget_without_execution(factory, tmp_path):
     catalog = json.loads(factory("eval", "list"))
     assert len(catalog["scenarios"]) >= 10 and "boundary" in catalog["scenarios"]
     pilot = json.loads(factory("eval", "compare"))
-    assert pilot["execution_type"] == "plan" and pilot["max_calls"] == 22
-    smoke = json.loads(
-        factory("eval", "compare", "--configs", "DFGH", "--max-retries", 0)
-    )
-    assert smoke["max_calls"] == 7
-    assert [(c["agent"], c["review_agent"]) for c in smoke["configurations"]] == [
-        ("copilot", None),
-        ("copilot", "copilot"),
-        ("codex", "copilot"),
-        ("copilot", "codex"),
+    assert catalog["configs"] == ["one-shot", "repair", "review"]
+    assert pilot["version"] == 2 and pilot["execution_type"] == "plan"
+    assert pilot["max_calls"] == 7
+    assert [
+        (c["config"], c["implementation_calls_max"], c["review_calls_max"])
+        for c in pilot["configurations"]
+    ] == [
+        ("one-shot", 1, 0),
+        ("repair", 2, 0),
+        ("review", 2, 2),
     ]
+    smoke = json.loads(
+        factory(
+            "eval",
+            "compare",
+            "--configs",
+            "one-shot,review",
+            "--max-retries",
+            0,
+            "--agent",
+            "copilot",
+            "--agent-model",
+            "implementation",
+            "--review-agent",
+            "copilot",
+            "--review-model",
+            "independent",
+        )
+    )
+    assert smoke["max_calls"] == 3
+    first, reviewed = smoke["configurations"]
+    assert first["review_agent"] is first["review_model"] is None
+    assert first["agent"] == reviewed["agent"] == reviewed["review_agent"] == "copilot"
+    assert first["agent_model"] == reviewed["agent_model"] == "implementation"
+    assert reviewed["review_model"] == "independent"
     full = json.loads(factory("eval", "compare", "--suite", "regression"))
-    assert full["max_calls"] == 22 * len(CASES)
+    assert full["max_calls"] == 7 * len(CASES)
     assert not (tmp_path / "state").exists()
 
 
 @pytest.mark.parametrize(
     "args",
     [
-        ["--live"],
-        ["--live", "--max-calls", 21],
+        ["--live", "--agent", "codex"],
+        ["--live", "--agent", "codex", "--max-calls", 6],
         ["--demo", "--live"],
-        ["--configs", "AA"],
-        ["--configs", "I"],
+        ["--configs", "review,review"],
+        ["--configs", "G"],
         ["--max-calls", 7],
-        ["--demo", "--codex-model", "x"],
+        ["--demo", "--agent-model", "x"],
+        ["--demo", "--review-agent", "copilot"],
     ],
 )
 def test_budget_guards(factory, args):
@@ -66,11 +91,52 @@ def test_budget_guards(factory, args):
     assert expected in factory("eval", "compare", *args, code=2)
 
 
+@pytest.mark.parametrize(
+    ("args", "error"),
+    [
+        (["--live", "--max-calls", 7], "Choose --agent"),
+        (["--agent", "unknown"], "Choose --agent"),
+        (["--review-agent", "unknown"], "Choose --review-agent"),
+        (
+            ["--configs", "repair", "--review-model", "x"],
+            "require the review configuration",
+        ),
+        (["--max-retries", 0], "zero retries"),
+    ],
+)
+def test_invalid_selection(factory, args, error):
+    assert error in factory("eval", "compare", *args, code=2)
+
+
+def test_registered_agents_without_matrix_changes(factory, monkeypatch):
+    monkeypatch.setitem(LIVE_AGENTS, "future", ScriptedAgent)
+    monkeypatch.setitem(LIVE_REVIEWERS, "second", ScriptedReviewer)
+    plan = json.loads(
+        factory("eval", "compare", "--agent", "future", "--review-agent", "second")
+    )
+    assert [(c["agent"], c["review_agent"]) for c in plan["configurations"]] == [
+        ("future", None),
+        ("future", None),
+        ("future", "second"),
+    ]
+
+
 def test_credential_preflight(factory, monkeypatch, tmp_path):
     monkeypatch.setattr(benchmark.shutil, "which", lambda _: "stub")
     monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
     result = factory(
-        "eval", "compare", "--configs", "G", "--live", "--max-calls", 4, code=2
+        "eval",
+        "compare",
+        "--configs",
+        "review",
+        "--agent",
+        "codex",
+        "--review-agent",
+        "copilot",
+        "--live",
+        "--max-calls",
+        4,
+        code=2,
     )
     assert "COPILOT_GITHUB_TOKEN" in result
     assert not (tmp_path / "state").exists()
@@ -231,7 +297,9 @@ def test_matched_repair_has_blind_context_and_replays(factory, monkeypatch):
 
     monkeypatch.setattr(ScriptedAgent, "propose", record)
     monkeypatch.setattr(ScriptedReviewer, "review", inspect)
-    result = json.loads(factory("eval", "compare", "--configs", "AH", "--demo"))
+    result = json.loads(
+        factory("eval", "compare", "--configs", "one-shot,review", "--demo")
+    )
     assert result["execution_type"] == "scripted"
     one, repaired = result["rows"]
     assert (
@@ -241,7 +309,7 @@ def test_matched_repair_has_blind_context_and_replays(factory, monkeypatch):
     assert one["status"] == "failed" and one["hidden"] is None
     assert repaired["agent"] == repaired["review_agent"] == "scripted"
     assert repaired["hidden"] == repaired["status"] == "passed"
-    assert result["metrics"]["H"]["repair_effectiveness"] == 1
+    assert result["metrics"]["review"]["repair_effectiveness"] == 1
     assert len(requests) == 3 and requests[-1].feedback
     assert len(reviews) == 1
     for request in requests + reviews:

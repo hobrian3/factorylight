@@ -18,6 +18,7 @@ from pydantic import Field, ValidationError, model_validator
 
 from . import github, issue_intake, observations, updates, workspace
 from .agents import pi
+from .agents.base import missing_credential
 from .agents.codex import CodexSession as CodexSession
 from .agents.copilot import CopilotSession as CopilotSession
 from .agents.roles import PLANNERS, ROLES
@@ -238,8 +239,8 @@ def prerequisites(roles):
             continue
         if not shutil.which(binding.agent):
             raise Unavailable(f"Install {binding.agent} for {name} before retrying")
-        if binding.agent == "copilot" and not os.getenv("COPILOT_GITHUB_TOKEN"):
-            raise Unavailable(f"Set COPILOT_GITHUB_TOKEN for {name} before retrying")
+        if variable := missing_credential(binding.agent):
+            raise Unavailable(f"Set {variable} for {name} before retrying")
 
 
 def plan(p, issue, planner, mapping=None):

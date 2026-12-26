@@ -22,7 +22,8 @@ class Move(Model):
 
 
 def plan_for(repo, raw, owner, finding):
-    config = Move.model_validate(tomllib.loads(raw))
+    settings = raw if isinstance(raw, dict) else tomllib.loads(raw)
+    config = Move.model_validate(settings)
     head = revision(repo)
     require(
         finding

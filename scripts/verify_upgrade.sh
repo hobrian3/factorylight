@@ -17,10 +17,12 @@ factory status --json > before.json
 id=$("$python" -c 'import json; run, = json.load(open("before.json")); assert run["status"]=="passed"; print(run["run_id"])')
 find "$FACTORY_HOME" -type f -exec sha256sum {} + > state.sha
 "$bundle/install.sh" --upgrade
+test ! -e "$HOME/.agents/skills"
 sha256sum --quiet -c state.sha
 factory status --json > after.json
 cmp before.json after.json
 factory replay "$id"
 factory update --rollback
+test ! -e "$HOME/.agents/skills"
 factory status --json > rollback.json
 cmp before.json rollback.json
