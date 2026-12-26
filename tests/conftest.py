@@ -12,9 +12,11 @@ from software_factory.workspace import git
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/events"
 
 
-@pytest.fixture
-def repo(tmp_path):
-    target = shutil.copytree(EXAMPLE / "repo", tmp_path / "target")
+@pytest.fixture(scope="session")
+def _repo_template(tmp_path_factory):
+    target = shutil.copytree(
+        EXAMPLE / "repo", tmp_path_factory.mktemp("baseline") / "repo"
+    )
     git(target, "init")
     git(target, "add", ".")
     git(
@@ -27,6 +29,15 @@ def repo(tmp_path):
         "-m",
         "baseline",
     )
+    return target
+
+
+@pytest.fixture
+def repo(tmp_path, _repo_template):
+    # Copy the full .git directory too. Never share objects or refs between tests.
+    target = shutil.copytree(_repo_template, tmp_path / "target")
+    # The copied index still describes the template's inodes and timestamps.
+    git(target, "update-index", "--refresh")
     return target
 
 

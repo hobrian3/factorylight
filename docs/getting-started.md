@@ -180,6 +180,41 @@ has no approved outcome here. Agree on a rule before adding that scenario.
 For a machine-readable link between cases and patches, use the
 [mapped example](../examples/spans/README.md#read-the-evidence).
 
+## Optional: assess generalized evidence
+
+Use this separate opt-in workflow to assess observations for a candidate, artifact or deployment stage. It does not replace the shipping acceptance checks.
+
+**Reviewed Software Factory checkout.** Use a matching installed `factory`, Git and Python on PATH. Preload Docker image `python:3.12-slim` before starting. Keep the CLI outside candidate control. Run the synthetic example from the checkout root.
+
+```sh
+evidence_lab="$(mktemp -d)"
+python examples/evidence/demo.py --work "$evidence_lab/work"
+```
+
+The example retains private synthetic state under `$evidence_lab/work`. Without `--work`, it removes its temporary state. It uses no authenticated production producer or active deployment. Fixture decisions cannot approve real work. Scripted runs require this simulated namespace. Inspect the decision IDs from the example with the same state home and `--fixture`.
+
+```sh
+factory evidence inspect DECISION_ID --fixture --out "$evidence_lab/work/state" --json
+factory evidence replay DECISION_ID --fixture --out "$evidence_lab/work/state" --json
+```
+
+Expect exit 0 for valid historical inspection and replay, even when the retained assessment failed. A historical result gives no permission to act.
+
+For real use, select a private absolute `FACTORY_HOME` outside every checkout, owned by the trusted operator or CI with mode `0700`. Use an OS identity separate from candidates and agents. Independently authenticate the producer, current subject, artifact provenance and active deployment.
+
+Install the reviewed `policy.toml`, `RECEIPT_ID.json` and `current-TARGET=STAGE.sha256` under `$FACTORY_HOME/evidence`. Protect the directory with mode `0700` and files with mode `0600`. Do not use links. Atomically update the current pointer with the SHA-256 digest of the exact receipt bytes. The evidence input can use any absolute path. Follow the [receipt preparation steps](reference.md#prepare-a-receipt) for report, manifest and exact-byte digest sources. An absent or mismatched current pointer blocks evaluation, even after a historical pass.
+
+```sh
+factory evidence evaluate RUN_ID --policy ABS_PATH --stage STAGE \
+  --receipt RECEIPT_ID --input ABS_PATH --json
+```
+
+Evaluation returns `PASS` with exit 0, `FAIL` with 1, `BLOCKED` with 2 or `INCONCLUSIVE` with 3. Restore invalid prerequisites before retrying. Collect fresh evidence when required measurements are incomplete. Investigate a required failure instead of weakening its threshold.
+
+Revoke approval when the approved subject, provenance or deployment changes. Recheck current state and evaluate fresh evidence at each designated stage. Preserve private history for replay. For cleanup, remove only disposable fixture state after inspection. Do not delete production history or treat replay as renewed approval.
+
+See the [record formats and approval procedure](reference.md#generalized-evidence-assessment) and [architecture decision](architecture.md#generalized-evidence-boundary).
+
 ## Everyday workflows
 
 | Goal | From the target Git root |

@@ -1,0 +1,207 @@
+"""Read-only, candidate-bound links to saved observations, not acceptance decisions."""
+
+import hashlib
+import json as json_module
+import re
+import sqlite3
+import tomllib
+from contextlib import closing
+from pathlib import Path
+from typing import Literal
+
+import typer
+from pydantic import Field, model_validator
+
+from .artifacts import Run
+from .evidence import readonly
+from .evidence_source import read, source
+from .models import Model
+from .observations import home
+
+
+class Requirement(Model):
+    id: str = Field(pattern=r"^R[1-9][0-9]{0,8}$")
+    checks: list[str] = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def unique_checks(self):
+        if len(set(self.checks)) != len(self.checks) or any(
+            not re.fullmatch(
+                r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}(?:/[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127})?",
+                check,
+            )
+            for check in self.checks
+        ):
+            raise ValueError("Invalid or duplicate check reference")
+        return self
+
+
+class Mapping(Model):
+    version: Literal[1]
+    run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    candidate_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    requirements: list[Requirement] = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def unique_requirements(self):
+        ids = [row.id for row in self.requirements]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Duplicate requirement ID")
+        return self
+
+
+def _pointer(value):
+    return value.replace("~", "~0").replace("/", "~1")
+
+
+def observations(result, attempt):
+    """Index recorded names. Never convert an exit code or aggregate to evidence."""
+    indexed = {}
+    prefix = f"attempts/{attempt:03d}/verification.json#"
+    checks = result.get("project_checks", [])
+    if not isinstance(checks, list):
+        raise ValueError("invalid_check_results")
+    for index, check in enumerate(checks):
+        if not isinstance(check, dict):
+            raise ValueError("invalid_check_results")
+        name = check.get("name")
+        if not isinstance(name, str) or not re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}", name
+        ):
+            raise ValueError("invalid_check_results")
+        if name in indexed:
+            raise ValueError("duplicate_check_result")
+        if check.get("status") not in ("passed", "failed", "unverified"):
+            raise ValueError("invalid_check_results")
+        path = f"{prefix}/project_checks/{index}"
+        indexed[name] = dict(
+            status="unverified",
+            observed=check.get("status"),
+            evidence=path,
+            reason="aggregate_only",
+        )
+        if name not in ("browser", "data"):
+            continue
+        outcomes = check.get("checks", {})
+        if not isinstance(outcomes, dict):
+            raise ValueError("invalid_check_results")
+        if name == "data":
+            outcomes = outcomes.get("cases", {})
+            path += "/checks/cases"
+        else:
+            path += "/checks"
+        if not isinstance(outcomes, dict):
+            raise ValueError("invalid_check_results")
+        for case, value in outcomes.items():
+            if (
+                not isinstance(case, str)
+                or not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}", case)
+                or not isinstance(value, str)
+                or not re.fullmatch(r"\w{1,80}", value)
+            ):
+                raise ValueError("invalid_check_results")
+            # Browser exception names do not distinguish assertion failures from
+            # infrastructure failures. Only AssertionError supports a failure.
+            status = (
+                value
+                if value in ("passed", "failed") and name == "data"
+                else "passed"
+                if value == "passed"
+                else "failed"
+                if name == "browser" and value == "AssertionError"
+                else "unverified"
+            )
+            indexed[f"{name}/{case}"] = dict(
+                status=status,
+                observed=value,
+                evidence=f"{path}/{_pointer(case)}",
+                reason=None if status != "unverified" else "incomplete_observation",
+            )
+    return indexed
+
+
+def assess(run, raw):
+    """Validate provenance first, then describe only explicitly mapped results."""
+    mapping = Mapping.model_validate(tomllib.loads(raw.decode("utf-8")))
+    provenance = source(run)
+    if (
+        mapping.run_id != provenance["run_id"]
+        or mapping.candidate_sha256 != provenance["candidate_sha256"]
+    ):
+        raise ValueError("mapping_candidate_mismatch")
+    checks = observations(run.report["attempts"][-1], provenance["attempt"])
+    rows = []
+    for row in mapping.requirements:
+        if any(name not in checks for name in row.checks):
+            raise ValueError("unknown_check_reference")
+        linked = [dict(check=name, **checks[name]) for name in row.checks]
+        statuses = {item["status"] for item in linked}
+        rows.append(
+            dict(
+                id=row.id,
+                status=(
+                    "failed"
+                    if "failed" in statuses
+                    else "unverified"
+                    if "unverified" in statuses
+                    else "supported"
+                ),
+                checks=linked,
+            )
+        )
+    return dict(
+        version=1,
+        acceptance="not_assessed",
+        source=provenance,
+        mapping_sha256=hashlib.sha256(raw).hexdigest(),
+        requirements=rows,
+    )
+
+
+def trace(
+    run_id: str,
+    requirements: Path = typer.Option(..., help="Candidate-bound trace mapping TOML."),
+    out: Path | None = typer.Option(
+        None, help="Saved state directory. Defaults to FACTORY_HOME."
+    ),
+    json: bool = typer.Option(False, help="Emit a JSON report."),
+):
+    """Trace requirements to verified saved named checks without running checks.
+
+    Supported observations do not establish acceptance. No saved state is changed.
+    """
+    try:
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            raise ValueError("invalid_run_id")
+        state = out or home()
+        if not state.is_absolute():
+            raise ValueError("absolute_state_required")
+        with closing(readonly(state)) as db:
+            run = Run.load(state, db, run_id)
+        if run.report.get("run_id") != run_id:
+            raise ValueError("run_id_mismatch")
+        result = assess(run, read(requirements, limit=64000))
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        AttributeError,
+        RecursionError,
+        sqlite3.Error,
+    ):
+        # Do not expose paths, private diagnostics or raw validation inputs.
+        typer.echo("Invalid trace inputs or saved verification evidence.", err=True)
+        raise typer.Exit(2) from None
+    if json:
+        typer.echo(json_module.dumps(result))
+    else:
+        typer.echo(f"Candidate {result['source']['candidate_sha256']}")
+        typer.echo("Saved observations only. Acceptance: not assessed.")
+        for row in result["requirements"]:
+            typer.echo(f"{row['id']}: {row['status']}")
+            for check in row["checks"]:
+                typer.echo(
+                    f"  {check['check']}: {check['status']} ({check['evidence']})"
+                )

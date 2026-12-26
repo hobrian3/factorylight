@@ -10,6 +10,7 @@ from software_factory.metrics import summarize
 def test_empty_and_partial_usage(factory):
     empty = json.loads(factory("metrics"))["unknown"]
     assert empty["success_rate"] is None and empty["blocked_rate"] is None
+    assert empty["repaired_runs"] == 0 and empty["repair_success_rate"] is None
     assert empty["duration_seconds"] is None and empty["usage"]["input_tokens"] is None
     events = io.BytesIO(
         b'not json\n{"type":"turn.completed","usage":{"input_tokens":2,"output_tokens":3}}\n{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":4}}\n'
@@ -42,12 +43,55 @@ def test_rates_after_resume(factory, tmp_path):
     )
     assert result["first_attempt_success_rate"] == 0
     assert result["repair_attempts"] == 1 and result["timed_runs"] == 1
+    assert result["repaired_runs"] == 1 and result["repair_success_rate"] == 1
     assert result["failure_categories"] == {
         "blocked": 1,
         "failed": 1,
         "baseline_passed": 1,
     }
     assert "private" not in json.dumps(result)
+
+
+def test_repair_success_rate_counts_completed_runs_not_attempts():
+    reports = [
+        dict(status="passed", attempts=[{}, {}]),
+        dict(status="failed", attempts=[{}, {}, {}, {}]),
+        dict(status="passed", attempts=[{}]),
+        dict(status="failed", attempts=[{}]),
+        dict(status="passed"),
+        dict(status="failed", attempts=[]),
+        *[
+            dict(status=status, attempts=[{}, {}, {}])
+            for status in ("queued", "running", "blocked")
+        ],
+    ]
+    result = summarize(reports)
+    assert result["repaired_runs"] == 2
+    assert result["repair_success_rate"] == 0.5
+    assert result["repair_attempts"] == 10
+    assert result["completed"] == 6
+    assert result["success_rate"] == result["failure_rate"] == 0.5
+    assert result["first_attempt_success_rate"] == 1 / 6
+
+
+def test_repair_success_rate_without_completed_repairs():
+    result = summarize(
+        [
+            dict(status="passed", attempts=[{}]),
+            dict(status="failed"),
+            dict(status="blocked", attempts=[{}, {}]),
+        ]
+    )
+    assert result["repaired_runs"] == 0
+    assert result["repair_success_rate"] is None
+    assert result["repair_attempts"] == 1
+
+
+def test_repair_success_rate_with_only_failed_repairs():
+    result = summarize([dict(status="failed", attempts=[{}, {}, {}])])
+    assert result["repaired_runs"] == 1
+    assert result["repair_success_rate"] == 0
+    assert result["repair_attempts"] == 2
 
 
 def test_mode_separation(factory, repo, example, monkeypatch):

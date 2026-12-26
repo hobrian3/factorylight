@@ -342,11 +342,23 @@ def deliver(
                 warnings = {}
                 for name in changed_files:
                     if test_path(name) and name.endswith(".py"):
+                        entry = workspace.git(root, "ls-tree", "-l", base, "--", name)
+                        baseline = None
+                        if entry:
+                            blob, size = entry.split(maxsplit=4)[2:4]
+                            if size.isdigit() and int(size) <= 128_000:
+                                baseline = workspace.git(
+                                    root, "cat-file", "blob", blob.decode()
+                                )
                         issues = flags(
-                            (root / name).read_text(), integrity=bool(policy)
+                            (root / name).read_text(),
+                            integrity=bool(policy),
+                            baseline=baseline,
                         )
-                        if workspace.git(root, "ls-tree", "HEAD", "--", name):
+                        if entry:
                             issues.append("existing_verification_changed")
+                            if baseline is None:
+                                issues.append("assertion_comparison_unavailable")
                         if issues:
                             warnings[name] = issues
                 if (

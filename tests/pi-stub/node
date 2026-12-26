@@ -1,0 +1,6 @@
+#!/bin/sh
+# The synthetic Node invocation starts with --import ./limit.mjs <cli>.
+set -eu
+[ "$1" = --import ] && [ "$2" = ./limit.mjs ] || exit 1
+IFS= read -r python < "$3.python"
+exec "$python" "$3" "$@"

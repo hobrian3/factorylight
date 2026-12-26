@@ -19,6 +19,7 @@ import typer
 from . import (
     dependencies,
     distribution,
+    evidence,
     findings,
     github,
     improvements,
@@ -52,11 +53,14 @@ from .metrics import breakdown
 from .models import Task
 from .replay import bundle, reverify
 from .skills import skills
+from .traceability import trace
 from .verification import final_image
 from .workspace import git, revision, safe_file
 
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
+app.add_typer(evidence.app, name="evidence")
+app.command("trace")(trace)
 app.add_typer(improvements.app, name="improvements")
 app.add_typer(issue_intake.app, name="issues")
 app.add_typer(maintenance.app, name="maintenance")
@@ -89,7 +93,7 @@ def factory(ctx: typer.Context):
         protect(
             ctx,
             notify=ctx.invoked_subcommand
-            not in ("draft", "improvements", "issues", "maintenance"),
+            not in ("draft", "improvements", "issues", "maintenance", "evidence"),
         )
 
 
@@ -329,11 +333,19 @@ def run(
             except (OSError, ValueError, subprocess.SubprocessError):
                 warning = True
                 request = None
-        approval = (
-            approve(requirements, repo, base, definition, spec, files, verification)
-            if requirements
-            else {}
-        )
+        approval = {}
+        if requirements:
+            try:
+                approval = approve(
+                    requirements, repo, base, definition, spec, files, verification
+                )
+            except ValueError as exc:
+                if not str(exc).startswith("Map each unique spec ID"):
+                    raise
+                raise ValueError(
+                    f"{exc}. Compare spec headings and case IDs with the mapping. "
+                    "Check for missing or duplicate IDs and runtime name collisions."
+                ) from exc
         with closing(connect(out)) as db:
             if after:
                 if not queue_only:

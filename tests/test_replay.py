@@ -295,6 +295,18 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.15.0", "0.16.1"),
         ("0.15.1", "0.16.1"),
         ("0.16.0", "0.16.1"),
+        ("0.9.2", "0.17.0"),
+        ("0.10.0", "0.17.0"),
+        ("0.11.0", "0.17.0"),
+        ("0.11.1", "0.17.0"),
+        ("0.11.2", "0.17.0"),
+        ("0.12.0", "0.17.0"),
+        ("0.13.0", "0.17.0"),
+        ("0.14.0", "0.17.0"),
+        ("0.15.0", "0.17.0"),
+        ("0.15.1", "0.17.0"),
+        ("0.16.0", "0.17.0"),
+        ("0.16.1", "0.17.0"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):
@@ -304,6 +316,7 @@ def test_stable_version_still_checks_environment(previous, target):
     }
     new = {**old, "packages": {**old["packages"], "software-factory": target}}
     assert replay.compatible(old, new)
+    assert not replay.compatible(new, old)
     assert not replay.compatible(old, {**new, "verifier_sha256": "changed"})
     assert not replay.compatible(
         old, {**new, "packages": {**new["packages"], "pytest": "10"}}
@@ -356,3 +369,6 @@ def test_replay_pairs_are_explicit_and_directional():
     assert not replay.compatible(record("0.16.0"), record("0.15.1"))
     assert not replay.compatible(record("0.15.2"), record("0.16.0"))
     assert not replay.compatible(record("0.9.1"), record("0.16.0"))
+    assert not replay.compatible(record("0.9.1"), record("0.17.0"))
+    assert not replay.compatible(record("0.16.2"), record("0.17.0"))
+    assert not replay.compatible(record("0.17.0"), record("0.17.1"))

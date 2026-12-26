@@ -73,6 +73,7 @@ class Grant(Model):
     execute: bool = False
     publish: bool = False
     merge: bool = False
+    revalidate_stale: bool = False
     paused: bool = False
     jobs: int = Field(1, ge=1, le=4)
     retries: int = Field(1, ge=0, le=3)
@@ -676,6 +677,33 @@ def checks(p, d, pr):
     )
 
 
+def publication_plan(run, p):
+    with TemporaryDirectory() as temp:
+        request, changes = drafts.candidate(run, Path(temp))
+    require(request["live"], "Live enforced review required")
+    request.update(
+        host=p.host,
+        target=p.target,
+        base=p.base,
+        repository_id=p.repository_id,
+        approved_at=True,
+    )
+    return request, changes
+
+
+def check_pr_identity(p, d, pr, request):
+    require(
+        pr["head"]["sha"] == d["head"]
+        and pr["number"] == d["pr"]
+        and pr["head"]["ref"] == request["branch"]
+        and pr["base"]["repo"]["id"] == p.repository_id
+        and pr["head"]["repo"]["id"] == p.repository_id
+        and pr["base"]["ref"] == p.base
+        and f"Closes #{d['number']}" in (pr.get("body") or "").splitlines(),
+        "PR identity changed",
+    )
+
+
 def integrate(db, out, repo, path, p, key):
     d = status(db, key)
     if (
@@ -690,6 +718,14 @@ def integrate(db, out, repo, path, p, key):
     if r["status"] != "passed":
         if r["status"] not in ("queued", "running"):
             save(db, key, "failed", "Inspect run before any manual recovery")
+        return
+    if (run.path / "issue-revalidation.json").exists():
+        save(
+            db,
+            key,
+            "held",
+            "Revalidation reserved. Fresh human review required. PR unchanged",
+        )
         return
     prefix = f"repos/{p.target}/pulls/"
 
@@ -709,6 +745,15 @@ def integrate(db, out, repo, path, p, key):
         )
         roles = check_roles(p, d, r)
         local = roles.reviewer.agent == "pi"
+        if (
+            p.revalidate_stale
+            and d["phase"] in ("queued", "verified", "published", "pending")
+            and head(p) != d["base"]
+        ):
+            from .issue_revalidation import revalidate
+
+            revalidate(db, out, repo, path, p, d, run)
+            return
         if local or not p.publish:
             if local:
                 recheck(run)
@@ -723,16 +768,7 @@ def integrate(db, out, repo, path, p, key):
                 candidate=r["candidate_sha256"],
             )
             return
-        with TemporaryDirectory() as temp:
-            request, changes = drafts.candidate(run, Path(temp))
-        require(request["live"], "Live enforced review required")
-        request.update(
-            host=p.host,
-            target=p.target,
-            base=p.base,
-            repository_id=p.repository_id,
-            approved_at=True,
-        )
+        request, changes = publication_plan(run, p)
         if not d["pr"]:
             authorize()
             receipt = run.path / "issue-publication.json"
@@ -775,16 +811,7 @@ def integrate(db, out, repo, path, p, key):
             "Remote commit differs from reviewed candidate",
         )
         pr = github.api(prefix + str(d["pr"]), host=p.host)
-        require(
-            pr["head"]["sha"] == d["head"]
-            and pr["number"] == d["pr"]
-            and pr["head"]["ref"] == request["branch"]
-            and pr["base"]["repo"]["id"] == p.repository_id
-            and pr["head"]["repo"]["id"] == p.repository_id
-            and pr["base"]["ref"] == p.base
-            and f"Closes #{d['number']}" in (pr.get("body") or "").splitlines(),
-            "PR identity changed",
-        )
+        check_pr_identity(p, d, pr, request)
         if pr["merged"] is True:
             sha = pr["merge_commit_sha"]
             require(re.fullmatch("[0-9a-f]{40}", sha), "Missing merge commit")
