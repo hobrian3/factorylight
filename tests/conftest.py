@@ -35,7 +35,10 @@ def _repo_template(tmp_path_factory):
 @pytest.fixture
 def repo(tmp_path, _repo_template):
     # Copy the full .git directory too. Never share objects or refs between tests.
-    return shutil.copytree(_repo_template, tmp_path / "target")
+    target = shutil.copytree(_repo_template, tmp_path / "target")
+    # The copied index still describes the template's inodes and timestamps.
+    git(target, "update-index", "--refresh")
+    return target
 
 
 @pytest.fixture
