@@ -6,8 +6,14 @@ import pytest
 
 from software_factory import evaluation
 from software_factory.agents import LIVE_AGENTS, ScriptedAgent
-from software_factory.agents.reviewer import LIVE_REVIEWERS, ScriptedReviewer
+from software_factory.agents.reviewer import (
+    LIVE_REVIEWERS,
+    ReviewInput,
+    ScriptedReviewer,
+)
+from software_factory.agents.roles import ROLES
 from software_factory.evaluation import CASES, benchmark
+from software_factory.execution.review import review_once
 from software_factory.test_quality import flags
 from software_factory.workspace import git
 
@@ -113,17 +119,69 @@ def test_invalid_selection(factory, args, error):
     assert error in factory("eval", "compare", *args, code=2)
 
 
-def test_registered_agents_without_matrix_changes(factory, monkeypatch):
-    monkeypatch.setitem(LIVE_AGENTS, "future", ScriptedAgent)
-    monkeypatch.setitem(LIVE_REVIEWERS, "second", ScriptedReviewer)
+def test_registered_agents_without_matrix_changes(factory, monkeypatch, tmp_path):
+    calls = []
+
+    class SecondReviewer:
+        usage = None
+
+        def __init__(self, model):
+            self.model = model
+
+        def review(self, request, timeout):
+            calls.append((self.model, request, timeout))
+            return b'{"schema_version":1,"verdict":"passed","summary":"Checked","findings":[]}'
+
+    monkeypatch.setitem(LIVE_AGENTS, "future", LIVE_AGENTS["codex"])
+    # Static registration populates both tables before dispatch.
+    assert LIVE_REVIEWERS.items() <= ROLES["reviewer"].items()
+    monkeypatch.setitem(LIVE_REVIEWERS, "second", SecondReviewer)
+    monkeypatch.setitem(ROLES["reviewer"], "second", SecondReviewer)
     plan = json.loads(
-        factory("eval", "compare", "--agent", "future", "--review-agent", "second")
+        factory(
+            "eval",
+            "compare",
+            "--agent",
+            "future",
+            "--review-agent",
+            "second",
+            "--review-model",
+            "independent",
+        )
     )
     assert [(c["agent"], c["review_agent"]) for c in plan["configurations"]] == [
         ("future", None),
         ("future", None),
         ("future", "second"),
     ]
+    reviewed = plan["configurations"][-1]
+    request = ReviewInput(
+        task=None,
+        base_commit="a" * 40,
+        patch_sha256="b" * 64,
+        diff="-old\n+new",
+        original={"sample.txt": "old"},
+        candidate={"sample.txt": "new"},
+        verification={},
+    )
+    result = review_once(
+        tmp_path,
+        request,
+        None,
+        request.model_dump(include={"base_commit", "patch_sha256"}),
+        mode=reviewed["review_mode"],
+        provider=reviewed["review_agent"],
+        model=reviewed["review_model"],
+        fixtures=None,
+    )
+    assert calls == [("independent", request, 300)]
+    assert result["provider"] == "second" and result["verdict"] == "passed"
+    assert "second" not in ROLES["planner"]
+    assert "Choose --agent" in factory("eval", "compare", "--agent", "second", code=2)
+    for name in ("future", "pi"):
+        assert "Choose --review-agent" in factory(
+            "eval", "compare", "--review-agent", name, code=2
+        )
 
 
 def test_credential_preflight(factory, monkeypatch, tmp_path):

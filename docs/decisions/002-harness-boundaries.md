@@ -31,16 +31,22 @@ flowchart TD
   Owner[Operator] -->|explicit skills command| Links[Optional links]
   Harness[Coding harness and its subagents] -->|working tree| Verify[Verify snapshot]
   CLI --> Verify
-  Owner -->|approved task and roles| Queue[Delivery scheduler and conflict checks]
+  Owner -->|approved issue policy| Plan[Bound planner proposes a task]
+  Plan --> Scope[Validate task and role grants]
+  Owner -->|managed task| Scope
+  Scope --> Queue[Delivery scheduler and conflict checks]
   Modes[Evaluation mode and role selections] --> Contracts[Registered role contracts]
-  Queue --> Contracts
-  Contracts -->|bounded requests| Harness
-  Harness -->|proposals only| Candidate[Reconstruct candidate]
+  Contracts --> Run[Worker builds a bounded request]
+  Queue --> Run
+  Run --> Adapter[Approved implementation adapter]
+  Adapter -->|proposal only| Candidate[Reconstruct candidate]
   Candidate --> Checks[Isolated development and independent checks]
   Verify --> Checks
   Checks --> Evidence[Run records and replay]
-  Evidence --> Review[Enforce review and repair limits]
-  Review -->|authorized retry| Queue
+  Evidence -->|managed run| Review[Enforce required review and repair limits]
+  Review -->|authorized in-run retry| Run
+  Review -->|blocked| Resume[Check resume eligibility and repair authority]
+  Resume -->|explicit eligible resume| Queue
   Review -->|eligible delivery only| Gate[Recheck authorization and patch identity]
   Gate -->|explicit grants| GitHub[PR or conditional merge]
   Git[Git revisions] --> Maintenance[Architecture and documentation findings]
@@ -50,13 +56,15 @@ flowchart TD
   Assess --> Ready[Readiness report only]
 ```
 
-The harness manages exploration, planning, tools, permissions, context, model selection and its own subagents. It can draft rubrics, tests, diagrams and documentation. Project owners approve independent criteria outside the candidate. Factory schedules delivery work, not agent conversations. Its verifier needs neither a coding harness nor skills. Existing CI and release systems deploy and roll back.
+The interactive coding harness manages exploration, planning, tools, permissions, context, model selection and its own subagents. It can draft rubrics, tests, diagrams and documentation. Project owners approve independent criteria outside the candidate. Snapshot verification needs neither a coding harness nor skills. It does not enter the delivery queue.
+
+For managed delivery, Factory binds approved roles and models, limits context and requests proposals without tool use. It schedules tasks, not agent conversations. A retry within the current budget stays in the worker. A separate resume can requeue an eligible blocked task. Issue intake uses watcher reconciliation instead. Existing CI and release systems deploy and roll back.
 
 ## Alternatives
 
 - A new router would duplicate harness responsibilities. Keep explicit per-role registrations. A new adapter need not implement every role.
 - A global skill preference would add persistent state. Explicit commands leave existing links intact but require users to request missing links.
-- Retiring Pi would strand local-only policies. Deprecate it for new work. Keep the pinned runtime and observed-model checks until a replacement qualifies.
+- Retiring Pi would strand local-only policies. Deprecate it for new work. Keep the pinned runtime and observed-model checks until a replacement qualifies. The adapter assumes Pi's CLI flags and JSON events, a Node fetch guard and a loopback OpenAI-compatible chat stream. It checks the model reported by the endpoint, not the underlying model weights.
 - A provider matrix is convenient for one experiment but hard to extend. Compare one role pair per invocation. Keep old reports in their original format.
 
 ## Dependencies
