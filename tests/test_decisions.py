@@ -16,7 +16,7 @@ HASH = "c" * 64
 POLICY = b"""version=1
 [[gates]]
 action="execute"
-events={issue="maintainer",scope="operator"}
+events={scope="operator",issue="maintainer"}
 """
 
 
@@ -85,8 +85,9 @@ def test_ci_green_for_b_approval_for_a():
     gate = Gate(action="merge", events=dict(ci="host", approval="reviewer"))
     rows = order(gate, Snapshot.model_validate(s), instant(CLOCK))
     assert verdict(rows) == "human_required"
-    assert rows[1]["record"]["head"] == A and rows[1]["record"]["expected_head"] == B
-    assert B in rows[1]["next_action"]
+    row = next(r for r in rows if r["step"] == "approval")
+    assert row["record"]["head"] == A and row["record"]["expected_head"] == B
+    assert B in row["next_action"]
     s["events"]["approval"]["head"] = B
     assert verdict(order(gate, Snapshot.model_validate(s), instant(CLOCK))) == "passed"
 
@@ -160,6 +161,8 @@ def test_cli_old_decision_not_present_authority(
     old = json.loads(factory("decision", "replay", before["decision_id"], "--json"))
     assert old["matches"] and old["historical"] and not old["authorized"]
     assert old["steps"] == before["steps"]
+    plain = factory("decision", "replay", before["decision_id"])
+    assert "Historical result" in plain and CLOCK in plain
     with db:
         db.execute("UPDATE action_decisions_v1 SET payload='{}'")
     factory("decision", "replay", before["decision_id"], "--json", code=2)
@@ -233,6 +236,31 @@ def test_outcomes(private_case, repo, factory, status, code):
     )
     assert report["status"] == status and not report["authorized"]
     assert report["steps"][0]["next_action"]
+
+
+@pytest.mark.parametrize("location", ["root", "sibling", "common"])
+def test_reject_state_before_opening_database(location, repo, tmp_path, factory):
+    other = tmp_path / "linked"
+    workspace.git(repo, "worktree", "add", "--detach", str(other))
+    state = {"root": repo, "sibling": other, "common": repo / ".git"}[
+        location
+    ] / "private"
+    state.mkdir(mode=0o700)
+    database = state / "tasks.sqlite3"
+    database.touch(mode=0o600)
+    factory("decision", "check", "execute", "--repo", repo, "--out", state, code=2)
+    assert database.read_bytes() == b""
+
+
+@pytest.mark.parametrize("field", ["environment", "deployment_id", "build_ref"])
+def test_inapplicable_private_fields(private_case, factory, repo, field):
+    _, _, snapshot, save, _ = private_case
+    snapshot["binding"][field] = "PRIVATE_MARKER"
+    save()
+    output = factory(
+        "decision", "check", "execute", "--repo", repo, "--issue", 7, "--json", code=2
+    )
+    assert "PRIVATE_MARKER" not in output
 
 
 def test_private_validation_error(private_case, factory, repo):

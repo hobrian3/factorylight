@@ -18,10 +18,6 @@ NOW = "2026-12-23T12:00:00Z"
 def stages_case(release_case, repo, factory, monkeypatch):
     case = release_case
     local = case["local"]
-    local.update(
-        repository_id=observations.repository_id(repo),
-        base_commit=workspace.revision(repo),
-    )
     config = f"""version = 1
     evidence_sha256 = "{digest(case["policy"].read_bytes())}"
     [[gates]]
@@ -31,15 +27,17 @@ def stages_case(release_case, repo, factory, monkeypatch):
     action = "deployment"
     stages = ["artifact", "deployment"]
     """.encode()
-    git = workspace.git
-
-    def read_policy(root, *args):
-        if args[-2:] == ("show", f"{local['base_commit']}:.factory/decisions.toml"):
-            assert root == repo
-            return config
-        return git(root, *args)
-
-    monkeypatch.setattr(workspace, "git", read_policy)
+    rules = repo / ".factory/decisions.toml"
+    rules.parent.mkdir(exist_ok=True)
+    rules.write_bytes(config)
+    workspace.git(repo, "add", "-f", ".factory/decisions.toml")
+    workspace.git(
+        repo, "-c", "user.name=A", "-c", "user.email=x@test", "commit", "-m", "rules"
+    )
+    local.update(
+        repository_id=observations.repository_id(repo),
+        base_commit=workspace.revision(repo),
+    )
     monkeypatch.setattr(decisions, "now", lambda: NOW)
     folder = case["out"] / "decisions"
     folder.mkdir(mode=0o700)

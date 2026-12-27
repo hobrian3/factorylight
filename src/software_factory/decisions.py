@@ -56,6 +56,8 @@ def stages(out, db, policy, gate, snapshot, local, clock):
     if gate.action == "release":
         require("artifact" in scopes, "missing_artifact_stage")
     b = snapshot.binding
+    if scopes == {"candidate"}:
+        require(not b.artifact_sha256 and not b.build_ref, "unexpected_build")
     rows = []
     for name, scope in selected.items():
         key = snapshot.decisions.get(name)
@@ -108,10 +110,46 @@ def stages(out, db, policy, gate, snapshot, local, clock):
     return rows
 
 
+def recorded_refresh(db, b, action):
+    row = db.execute(
+        "SELECT evidence FROM issue_refreshes WHERE run=?", (b.run_id,)
+    ).fetchone()
+    if not row:
+        require(action != "refresh", "missing_refresh")
+        return None
+    record = json.loads(row[0])
+    head = record.get("head") if action == "merge" else record["previous"]
+    require(
+        head == b.head and record["grant_hash"] == b.grant_sha256, "refresh_changed"
+    )
+    return record
+
+
 def candidate(out, db, folder, policy, gate, snapshot, clock, refresh=None):
     b = snapshot.binding
     run, local = evidence.verified_source(out / "evidence", db, b.run_id)
     require(local["attempt"] == b.attempt, "attempt_changed")
+    if b.issue:
+        from .issue_delivery import status
+
+        key = tuple(run.report["intake"])
+        claim = status(db, key)
+        require(
+            claim
+            and key[2] == b.issue
+            and claim["run"] == b.run_id
+            and claim["revision"] == b.revision
+            and claim["grant_hash"]
+            == run.report["issue_grant"]["digest"]
+            == b.grant_sha256,
+            "grant_changed",
+        )
+        if gate.action in ("refresh", "merge"):
+            require(claim["pr"] == b.pr and claim["head"] == b.head, "pr_changed")
+            if refresh is None:
+                refresh = recorded_refresh(db, b, gate.action)
+    else:
+        require(b.repository_id == local["repository_id"], "repository_changed")
     if refresh:
         require(
             refresh["base"] == b.base
@@ -128,14 +166,6 @@ def candidate(out, db, folder, policy, gate, snapshot, clock, refresh=None):
             and local["base_commit"] == b.base,
             "candidate_changed",
         )
-    if b.issue:
-        require(
-            run.report["intake"][2] == b.issue
-            and run.report["issue_grant"]["digest"] == b.grant_sha256,
-            "grant_changed",
-        )
-    else:
-        require(b.repository_id == local["repository_id"], "repository_changed")
     require(local["execution_type"] != "scripted", "scripted_run")
     require(
         local.get("local_check_classification") != "development",
@@ -146,7 +176,17 @@ def candidate(out, db, folder, policy, gate, snapshot, clock, refresh=None):
             "verification",
             "passed",
             "refreshed_verification" if refresh else "verified_manifest",
-            source=local,
+            source=dict(
+                base_commit=b.base,
+                candidate_sha256=b.candidate_sha256,
+                tree=refresh["tree"],
+                original_manifest_sha256=local["manifest_sha256"],
+                verification_sha256=digest(
+                    json.dumps(refresh["verification"], sort_keys=True).encode()
+                ),
+            )
+            if refresh
+            else local,
         )
     ]
     if gate.action in ("create", "refresh", "merge"):
@@ -308,7 +348,11 @@ def check(
         and b.base == base,
         "binding_changed",
     )
-    require(not issue or b.revision, "missing_issue_revision")
+    require(bool(issue) == bool(b.revision), "missing_issue_revision")
+    if action != "deployment":
+        require(not b.environment and not b.deployment_id, "unexpected_deployment")
+    if action not in ("refresh", "merge"):
+        require(not b.head and not b.pr, "unexpected_pr")
     if action in ("create", "refresh", "merge"):
         require(issue and b.revision, "missing_issue")
     if action in ("refresh", "merge"):
@@ -322,11 +366,17 @@ def check(
     policy = Policy.model_validate(tomllib.loads(config.decode()))
     gate = next((g for g in policy.gates if g.action == action), None)
     require(gate, "action_not_configured")
+    if not gate.stages:
+        require(not b.artifact_sha256 and not b.build_ref, "unexpected_build")
     clock = now()
     if action == "execute":
         require(
             issue and "issue" in gate.events and "scope" in gate.events,
             "issue_and_scope_required",
+        )
+        require(
+            not b.run_id and not b.attempt and not b.candidate_sha256,
+            "unexpected_candidate",
         )
         rows = []
     else:
@@ -367,6 +417,10 @@ def output(result, as_json):
     if as_json:
         typer.echo(json.dumps(result, allow_nan=False))
     else:
+        if result["historical"]:
+            typer.echo(
+                f"Historical result at {result['evaluated_at']} · not a current check"
+            )
         typer.echo(f"{result['status']} · prerequisites only · no write authority")
         for row in result["steps"]:
             typer.echo(
@@ -395,8 +449,11 @@ def preview(
     """Record a local snapshot assessment. No remote lookup or write."""
     state = out or observations.home()
     try:
-        evidence.checked_database(state)
+        from .issue_delivery import external
+
         root = repo.resolve()
+        external(root, state)
+        evidence.checked_database(state)
         with closing(connect(state)) as db:
             expected = dict(head=head, run_id=run_id, candidate_sha256=candidate_sha256)
             result = evaluate(

@@ -6,13 +6,14 @@ from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
+from .evidence_rules import FileIdentifier as Name
+from .evidence_rules import Identifier
+from .evidence_rules import Sha256 as Digest
 from .models import Model
 from .traceability import ExpectedPlan
 
 Action = Literal["execute", "create", "refresh", "merge", "release", "deployment"]
-Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Commit = Annotated[str, Field(pattern=r"^[a-f0-9]{40}([a-f0-9]{24})?$")]
-Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$")]
 Event = Literal["issue", "scope", "authorization", "ci", "approval", "operation"]
 
 
@@ -92,9 +93,9 @@ class Binding(Model):
     head: Commit | None = None
     pr: int | None = Field(None, gt=0)
     artifact_sha256: Digest | None = None
-    build_ref: str | None = None
-    environment: str | None = None
-    deployment_id: str | None = None
+    build_ref: Identifier | None = None
+    environment: Identifier | None = None
+    deployment_id: Identifier | None = None
 
 
 class Snapshot(Model):
@@ -136,7 +137,7 @@ def order(gate, snapshot, clock):
     times = {}
     if instant(snapshot.valid_until) <= clock:
         rows.append(step("binding", "blocked", "expired_snapshot"))
-    for name, source in gate.events.items():
+    for name, source in sorted(gate.events.items()):
         event = snapshot.events.get(name)
         if not event:
             rows.append(
