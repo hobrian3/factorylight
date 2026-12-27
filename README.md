@@ -15,9 +15,8 @@
 
 </div>
 
-Software Factory is a local-first CLI that runs checks in Docker and saves a reviewable Git patch.
-Check edits from any editor or coding agent, or delegate a task with a fixed repair budget.
-You can replay the checks offline without calling a model.
+Software Factory is a local-first CLI for verifying code changes and delivering approved GitHub issues.
+Use your editor or coding agent to write the code. Factory checks the exact patch against rules you control.
 
 <a id="who-is-it-for"></a>
 <a id="from-requirements-to-verified-software"></a>
@@ -30,11 +29,28 @@ A coding agent can change both the code and its tests. If both reflect the same 
 With Factory, you can keep [acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the agent’s editable files.
 Factory runs those checks against the exact patch in Docker. Passing the project tests does not override a failed acceptance check.
 
-| What you need | What to use |
-| --- | --- |
-| **Write or debug code** | Use Codex or another coding agent to explore the repository, edit files and run tests as you work. |
-| **Check an existing change** | [Run `factory verify`](#use-your-own-repository) with your trusted profile. Inspect the patch and replay the checks without an agent or model login. |
-| **Delegate an approved issue** | Use [managed delivery](docs/github-delivery.md). The agent proposes patches. Factory enforces file limits, repair budgets and required reviews. Opening a PR and merging require separate permissions. |
+## What you can do
+
+**Check your own changes without a coding agent**
+
+- **Test uncommitted edits.** [`factory verify`](#use-your-own-repository) checks a snapshot and leaves your working tree untouched.
+- **Check application behavior.** Compare actual and expected data, run Playwright browser tests and detect screenshot changes.
+- **Reproduce a result.** Inspect the saved Git diff and replay the checks offline without a model login.
+
+**Automate delivery when you choose**
+
+- **Delegate a task.** Choose which files the agent may edit, how many repairs it may attempt and which reviews must pass.
+- **Protect existing tests.** Enforce a pytest baseline to block changes that delete or skip previously passing cases.
+- **Run tasks in parallel.** Factory runs independent tasks together and queues tasks with conflicting file access.
+- **Turn a GitHub issue into a PR.** Authorize [PR creation](docs/github-delivery.md) separately from merging. Automatic merging is off by default.
+
+**Check a release without deploying it**
+
+- **Check the repository.** Flag outdated documentation and changes that violate your architecture rules.
+- **Test the built image.** Run the container as its declared non-root user to catch permission errors before deployment.
+- **Assess release readiness.** Check signed build and deployment receipts against your policy. See which stages passed and which still need evidence.
+
+[Explore all 16 feature areas](#features), including private registries, offline installation, benchmarks and run metrics.
 
 <a id="quickstart"></a>
 <a id="prerequisites"></a>
