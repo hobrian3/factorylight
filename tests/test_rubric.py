@@ -392,6 +392,19 @@ def test_mixed_defect_and_control_need_two_inconsistent_cases():
     assert not rubric._complete_metrics(metrics, cases)
 
 
+def test_severity_and_control_mismatch_require_separate_cases():
+    cases = [SimpleNamespace(expected=True if i < 5 else None) for i in range(10)]
+    metrics = calibration("unused")["metrics"]
+    metrics.update(reviews=40, repeated_candidates=10, consistency=0.9)
+    metrics["candidate"].update(
+        tp=20, tn=19, fp=1, precision=20 / 21, false_positive_rate=0.05
+    )
+    metrics["finding"].update(tp=20, fp=1, precision=20 / 21, severity_accuracy=0.95)
+    assert not rubric._complete_metrics(metrics, cases)
+    metrics["consistency"] = 0.8
+    assert rubric._complete_metrics(metrics, cases)
+
+
 def test_consistency_uses_sorted_findings_not_first_match_severity():
     cases = [SimpleNamespace(expected=True if i < 2 else None) for i in range(4)]
     rows = []

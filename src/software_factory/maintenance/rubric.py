@@ -263,16 +263,17 @@ def _complete_metrics(metrics, cases):
             i / count for i in range(count + 1)
         }:
             return False
-    # Each mixed outcome needs a distinct inconsistent defect or control.
-    inconsistent = len(cases) - round(metrics["consistency"] * len(cases))
-    if inconsistent < int(tp % repeat != 0) + int(fp % repeat != 0):
-        return False
+    # Each consistent case consumes a full group of identical outcomes.
+    # Sorting can hide a different first matching severity only if every
+    # repeat in that group contains an extra finding.
     correct = round(f["severity_accuracy"] * tp)
-    if not inconsistent:
-        # Identical signatures repeat every finding. Sorting can hide a change
-        # in which severity matches first, but only with extra findings.
-        if f["fp"] % repeat or (correct % repeat and f["fp"] == fp):
-            return False
+    detections = (correct, tp - correct) if f["fp"] - fp < repeat else (tp,)
+    consistent = round(metrics["consistency"] * len(cases))
+    if consistent > sum(n // repeat for n in (*detections, fn, fp, c["tn"])):
+        return False
+    inconsistent = len(cases) - consistent
+    if not inconsistent and f["fp"] % repeat:
+        return False
     # Without an FP, FN or wrong severity, each review has the same signature
     # as every other correct review of that case.
     return inconsistent <= f["fp"] + fn + (tp - correct)
