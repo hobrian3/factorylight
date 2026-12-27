@@ -4,7 +4,9 @@
 
 # Software Factory
 
-**Verify code changes against your own acceptance criteria.**
+**Delegate development. Verify independently. Ship with confidence.**
+
+Software Factory turns business requirements and GitHub issues into independently verified software changes, with continuous assurance from development through production.
 
 [![Factory CI](https://github.com/hobrian3/software-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hobrian3/software-factory/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/hobrian3/software-factory?style=flat-square&label=release)](https://github.com/hobrian3/software-factory/releases/latest)
@@ -15,8 +17,7 @@
 
 </div>
 
-Software Factory is a local-first CLI for verifying code changes and delivering approved GitHub issues.
-Write code by hand or use any coding agent harness. Factory checks the resulting Git diff against rules you control.
+Write code by hand or use any coding agent harness. Factory’s local-first CLI checks the resulting Git diff against rules you control.
 Local verification needs no agent integration or model login.
 
 <a id="who-is-it-for"></a>
