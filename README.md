@@ -30,6 +30,35 @@ A coding agent can change both the code and its tests. If both reflect the same 
 With Factory, you can keep [acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the agent’s editable files.
 Factory runs those checks against the exact patch in Docker. Passing the project tests does not override a failed acceptance check.
 
+<a id="built-for-controlled-autonomy"></a>
+
+## How it works
+
+**Run Factory after you edit code and before you commit or open a PR.**
+It checks a snapshot without changing your files. An optional managed task uses the same verification engine.
+
+```mermaid
+flowchart TD
+    Edit[You or your agent edit files] -->|factory verify| Snapshot
+    Agent[Agent proposes a patch] -->|Approved task| Rebuild
+    subgraph Factory[Software Factory verification]
+        Snapshot[Snapshot local edits] --> Check[Run your checks in Docker]
+        Rebuild[Reconstruct the patch] --> Check
+        Check --> Save[Save patch and results]
+    end
+    Save -->|Local edits| You[You decide what to fix or commit]
+    Save -->|Managed task| Policy[Factory applies your review and repair rules]
+    style Factory stroke:#0d9488,stroke-width:3px
+```
+
+For local edits, choose [project checks or independent acceptance](#use-your-own-repository).
+Fix failures in your editor and run `factory verify` again.
+For managed tasks, Factory can request another patch only within the approved repair budget.
+
+> [!NOTE]
+> Live agents receive selected context and may incur costs. A reviewer cannot override a failed required check.
+> **Automatic merging is off by default.** Execution, PR creation and protected merging require separate grants.
+
 ## What you can do
 
 **Check changes from any editor or coding agent**
@@ -132,29 +161,6 @@ factory verify --repo . --verification "$PROFILE" --json
 > [!IMPORTANT]
 > The external profile selects a separate check. Run both commands when you need both results.
 > Neither command starts an agent, processes queued tasks or authorizes publication.
-
-<a id="built-for-controlled-autonomy"></a>
-
-## How it works
-
-Local edits and managed tasks use the same verification engine. For managed work,
-you choose the editable files, independent checks, review requirements and repair budget.
-
-```mermaid
-flowchart LR
-    Edits[Local edits] --> Snapshot[Snapshot working tree]
-    Task[Approved task] --> Agent[Agent proposes patch]
-    Agent --> Candidate[Reconstruct candidate]
-    Snapshot --> Verify[Verify in Docker]
-    Candidate --> Verify
-    Verify --> Record[Save patch and results]
-    Record -->|Approved task retry| Agent
-    Record --> Review[Inspect and review]
-```
-
-> [!NOTE]
-> Live agents receive selected context and may incur costs. A reviewer cannot override a failed required check.
-> **Automatic merging is off by default.** Execution, PR creation and protected merging require separate grants.
 
 <a id="what-this-enables"></a>
 <a id="github-issue-delivery"></a>
