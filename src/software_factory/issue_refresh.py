@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from . import github, observations, replay, workspace
+from . import github, maintenance, observations, replay, workspace
 from . import issue_delivery as delivery
 from .agents.reviewer import ReviewInput
 from .agents.roles import REVIEWERS
@@ -65,7 +65,8 @@ def approvals(p, d, pr, policy):
 
 @contextmanager
 def evaluate(out, p, claim, run, base, plan, guard):
-    manifest, report = portable(run)
+    selection = [p.checkout, p.maintenance_sha256] if p.maintenance_sha256 else None
+    manifest, report = portable(run, maintenance_selection=selection)
     task = delivery.Task.load(run.path / "task.toml")
     require(set(task.allowed_paths) <= set(p.allowed_paths), "Refresh scope changed")
     with TemporaryDirectory() as temp:
@@ -97,12 +98,49 @@ def evaluate(out, p, claim, run, base, plan, guard):
             == plan["tree"],
             "Original Factory ref or tree changed",
         )
+        if selection:
+            try:
+                config = maintenance.approved(source, base, p.maintenance_sha256)
+            except ValueError as exc:
+                raise delivery.Hold(
+                    "Renew refresh maintenance mapping approval"
+                ) from exc
         guard()
         result = replay.verify_snapshot(run, snapshot, run, manifest, replay=True)
         require(
             result["status"] == "passed" and result["exit_code"] == 0,
             "Refreshed acceptance failed",
         )
+        summary = dict(status="passed", exit_code=0)
+        if selection:
+            try:
+                evidence = maintenance.candidate(source, base, selection, result)
+            except RuntimeError as exc:
+                raise delivery.Hold("Refresh maintenance unavailable") from exc
+            require(
+                result["status"] == "passed"
+                and evidence["status"] == "reported"
+                and evidence["base"] == base
+                and evidence["head"] == tree
+                and [evidence["repository"], evidence["policy"]] == selection
+                and evidence["required"] == config.enforce
+                and evidence["documentation"] in ("updated", "unaffected"),
+                "Refresh maintenance failed or incomplete",
+            )
+            # The runner requires a fresh implementation rationale for these paths.
+            require(
+                not evidence["architecture"]["affected"],
+                "Refresh requires fresh design rationale",
+            )
+            summary["maintenance"] = dict(
+                documentation=evidence["documentation"],
+                reason=evidence["reason"],
+                guides=[
+                    guide
+                    for guide in evidence["guides"]
+                    if guide in before or guide in task.allowed_paths
+                ],
+            )
         request = ReviewInput(
             task=task,
             base_commit=base,
@@ -110,7 +148,7 @@ def evaluate(out, p, claim, run, base, plan, guard):
             diff=patch.decode(),
             original=before,
             candidate=workspace.context(source, task),
-            verification=dict(status="passed", exit_code=0),
+            verification=summary,
         )
         guard()
         binding = delivery.resolve(p, claim["issue"]).reviewer

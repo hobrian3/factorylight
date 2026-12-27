@@ -10,9 +10,23 @@ from . import observations, replay, workspace
 from .artifacts import write
 
 
-def portable(run):
+def portable(run, *, maintenance_selection=None):
     manifest, _ = delivery.drafts.verified(run)
     original = copy.deepcopy(run.report)
+    # Only PR refresh can replace this baseline, after rechecking the mapping.
+    if maintenance_selection is not None:
+        evidence = manifest["original"].get("maintenance")
+        delivery.require(
+            evidence
+            and original.get("maintenance_selection") == maintenance_selection
+            and [evidence["repository"], evidence["policy"]] == maintenance_selection
+            and evidence["base"] == manifest["base_commit"],
+            "Missing or changed maintenance approval",
+        )
+        # Replay must not treat the prior tree's maintenance result as portable.
+        outcome = manifest["original"].copy()
+        del outcome["maintenance"]
+        manifest = {**manifest, "original": outcome}
     # Original-baseline policies cannot be silently transplanted to a new base.
     delivery.require(
         not manifest.get("requirements")

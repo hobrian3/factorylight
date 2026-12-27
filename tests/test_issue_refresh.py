@@ -1,5 +1,6 @@
 """A08–10: real Git trees, private grants, scripted acceptance, review and GitHub."""
 
+import hashlib
 import json
 import subprocess
 from copy import deepcopy
@@ -12,14 +13,83 @@ from test_issue_revalidation import real_policy as real_policy
 
 from software_factory import issue_delivery as delivery
 from software_factory import issue_refresh as refresh
-from software_factory import replay
+from software_factory import maintenance, replay
 from software_factory.workspace import git
 
 
+def mapped_change(c, path, owner, mode, monkeypatch):
+    git(c.root, "reset", "--hard", c.old)
+    mapping = c.root / maintenance.rules.CONFIG
+    mapping.parent.mkdir()
+    mapping.write_text('version=1\nenforce=["DOC_LINK"]\n')
+    digest = hashlib.sha256(mapping.read_bytes()).hexdigest()
+    path.write_text(
+        f'maintenance_sha256 = "{digest}"\n'
+        + path.read_text().replace('["service.py"]', '["service.py", "Guide.md"]')
+    )
+    (c.root / "Details.md").write_text("# Details\n")
+    c.old = peer_commit(c.root, "approved mapping")
+    (c.root / "service.py").write_text("print(1)\n")
+    (c.root / "Guide.md").write_text("[Details](Details.md)\n")
+    git(c.root, "add", ".")
+    c.patch = git(c.root, "diff", "--cached", "--binary", "HEAD")
+    (c.saved / "change.patch").write_bytes(c.patch)
+    c.tree = git(c.root, "write-tree").decode().strip()
+    c.candidate = replay.tree_hash(c.root)
+    selection = [owner, digest]
+    original = maintenance.candidate(c.root, c.old, selection, dict(status="passed"))
+    assert original["status"] == "reported"
+    c.manifest["original"]["maintenance"] = original
+    c.manifest.update(base_commit=c.old, candidate_sha256=c.candidate)
+    c.manifest["artifacts"]["change.patch"] = hashlib.sha256(c.patch).hexdigest()
+    c.report.update(
+        maintenance_selection=selection,
+        base_commit=c.old,
+        candidate_sha256=c.candidate,
+        patch_sha256=c.manifest["artifacts"]["change.patch"],
+    )
+    c.plan.update(
+        tree=c.tree,
+        branch=f"factory/run-{c.tree[:12]}",
+        candidate=c.candidate,
+        parent=c.old,
+    )
+    c.pr["head"]["ref"] = c.plan["branch"]
+    git(c.root, "reset", "--hard", c.old)
+    (c.root / "other.txt").write_text("after\n")
+    if mode == "broken_link":
+        (c.root / "Details.md").unlink()
+    if mode == "mapping":
+        mapping.write_text("version=1\n")
+    if mode == "unavailable":
+
+        def unavailable(*args):
+            raise ValueError("incomplete analysis")
+
+        monkeypatch.setattr(maintenance.rules, "compare", unavailable)
+    c.new = peer_commit(c.root, "peer")
+    delivery.save(c.db, c.key, "published", base=c.old)
+
+    def fetch(destination, policy, base):
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        git(destination.parent, "clone", "--no-local", str(c.root), destination.name)
+
+    def verify(source, *args, **kwargs):
+        assert git(source, "rev-parse", "HEAD").decode().strip() == c.new
+        assert (source / "service.py").read_text() == "print(1)\n"
+        c.checks.append(source)
+        return dict(status="passed", exit_code=0)
+
+    monkeypatch.setattr(delivery, "fetch", fetch)
+    monkeypatch.setattr(replay.harness, "verify_candidate", verify)
+
+
 @pytest.fixture
-def remote(case, real_policy, monkeypatch):
+def remote(case, real_policy, monkeypatch, request):
     c = case
-    path, _, suite = real_policy
+    path, initial, suite = real_policy
+    if hasattr(request, "param"):
+        mapped_change(c, path, initial.checkout, request.param, monkeypatch)
     path.write_text('refresh_stale = true\nchecks = ["verify"]\n' + path.read_text())
     p, digest, *_ = delivery.load(c.root, path, c.out, 81)
     task = delivery.Task(
@@ -458,6 +528,39 @@ def test_a09_real_git_conflict_consumes_only_refresh(case, remote, monkeypatch):
     assert not remote.writes and not case.checks and not remote.requests
     assert case.db.execute("SELECT count(*) FROM issue_refreshes").fetchone() == (1,)
     assert not (case.saved / "issue-revalidation.json").exists()
+
+
+@pytest.mark.parametrize("remote", ["pass"], indirect=True)
+def test_refresh_recalculates_maintenance(case, remote):
+    original = deepcopy(case.manifest)
+    assert remote.tick()["head"] == remote.current
+    assert remote.writes == [UPDATE]
+    assert (
+        remote.requests[0].verification["maintenance"]["documentation"] == "unaffected"
+    )
+    saved = json.loads(
+        case.db.execute("SELECT evidence FROM issue_refreshes").fetchone()[0]
+    )
+    fresh = saved["verification"]["maintenance"]
+    assert (fresh["base"], fresh["head"]) == (case.new, remote.tree)
+    assert fresh["required"] == ["DOC_LINK"] and fresh["status"] == "reported"
+    assert case.manifest == original
+
+
+@pytest.mark.parametrize(
+    ("remote", "reason"),
+    [
+        ("broken_link", "Refresh maintenance failed or incomplete"),
+        ("mapping", "Renew refresh maintenance mapping approval"),
+        ("unavailable", "Refresh maintenance unavailable"),
+    ],
+    indirect=["remote"],
+)
+def test_refresh_blocks_missing_maintenance_evidence(case, remote, reason):
+    claim = remote.tick()
+    assert claim["phase"] == "held" and claim["reason"] == reason
+    assert not remote.requests and not remote.writes
+    assert case.manifest["original"]["maintenance"]["status"] == "reported"
 
 
 def test_a08_default_off():
