@@ -1,22 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
-  <title id="title">FactoryLight — a factory with a glowing beacon and a check mark between code brackets</title>
+  <title id="title">FactoryLight — a golden starburst</title>
   <defs>
-    <linearGradient id="wall" x1="0" y1="0" x2="0.75" y2="1">
-      <stop stop-color="#2858bd"/>
-      <stop offset="1" stop-color="#142953"/>
-    </linearGradient>
-    <linearGradient id="light" x2="0" y2="1">
-      <stop stop-color="#ffe378"/>
-      <stop offset="1" stop-color="#ff9d0a"/>
-    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff8bf"/>
+      <stop offset=".2" stop-color="#ffcc33" stop-opacity=".95"/>
+      <stop offset=".5" stop-color="#ff9800" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#ff8500" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="light">
+      <stop stop-color="white"/>
+      <stop offset=".12" stop-color="#fffbd1"/>
+      <stop offset=".32" stop-color="#ffcc36"/>
+      <stop offset="1" stop-color="#ff8500"/>
+    </radialGradient>
+    <path id="rays" d="M64 2C68 61 67 60 126 64 67 68 68 67 64 126 60 67 61 68 2 64 61 60 60 61 64 2Z"/>
   </defs>
-  <path fill="none" stroke="#f5a20b" stroke-width="5" stroke-linecap="round"
-        d="M99 5v7M81 12l5 5m26 0 5-5M76 29h5m36 0h6"/>
-  <path fill="url(#light)" d="M88 40V30a11 11 0 0 1 22 0v10z"/>
-  <rect fill="#528aff" x="85" y="44" width="28" height="16" rx="4"/>
-  <path fill="url(#wall)" d="M8 58q0-4 4-7l29-19q5-3 5 3v17l30-20q5-3 5 3v17h31q8 0 8 8v46q0 12-12 12H20q-12 0-12-12z"/>
-  <g fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-    <path stroke="#fff" d="M37 72 24 85l13 13m54-26 13 13-13 13"/>
-    <path stroke="#5bf4cf" d="m50 86 10 11 19-28"/>
+  <circle cx="64" cy="64" r="62" fill="url(#glow)"/>
+  <g fill="url(#light)">
+    <use href="#rays" transform="rotate(22.5 64 64) translate(32 32) scale(.5)"/>
+    <use href="#rays" transform="rotate(-22.5 64 64) translate(32 32) scale(.5)"/>
+    <use href="#rays" transform="rotate(45 64 64) translate(14 14) scale(.78125)"/>
+    <use href="#rays"/>
   </g>
+  <circle cx="64" cy="64" r="6" fill="white"/>
 </svg>
