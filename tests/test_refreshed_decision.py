@@ -24,7 +24,12 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
     run_id = "a" * 32
     key = ["github.com", 5, 6]
     run = SimpleNamespace(
-        report=dict(intake=key, issue_grant=dict(repo=str(repo), digest=grant)),
+        report=dict(
+            intake=key,
+            issue_grant=dict(
+                repo=str(repo), checkout=observations.repository_id(repo), digest=grant
+            ),
+        ),
         _saved="{}",
     )
     local = dict(
@@ -32,12 +37,16 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
         execution_type="live",
         manifest_sha256=manifest,
         candidate_sha256=before,
+        base_commit=base,
     )
     monkeypatch.setattr(decisions.evidence, "verified_source", lambda *a: (run, local))
     monkeypatch.setattr(
         drafts,
         "verified",
-        lambda run: (None, dict(execution_type="live", provider="codex")),
+        lambda run: (
+            None,
+            dict(execution_type="live", provider="codex", review_id=run_id),
+        ),
     )
     record = dict(
         base=base,
@@ -52,8 +61,15 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
     )
     with db:
         db.execute(
-            "INSERT INTO issue_deliveries (host, repository, issue, revision, grant_hash, run, head, pr) VALUES (?,?,?,?,?,?,?,7)",
-            (*key, revision, grant, run_id, head),
+            "INSERT INTO issue_deliveries (host, repository, issue, revision, grant_hash, run, head, pr, candidate) VALUES (?,?,?,?,?,?,?,7,?)",
+            (
+                *key,
+                revision,
+                grant,
+                run_id,
+                head,
+                after if action == "merge" else before,
+            ),
         )
         db.execute(
             "INSERT INTO issue_refreshes VALUES (?,?)", (run_id, json.dumps(record))
@@ -97,4 +113,17 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
     snapshot.binding.head = "d" * 40
     with pytest.raises(decisions.Blocked, match="pr_changed"):
         read()
+    snapshot.binding.head = head
+    if action == "merge":
+        with db:
+            db.execute("DELETE FROM issue_refreshes WHERE run=?", (run_id,))
+        snapshot.binding.candidate_sha256 = before
+        with pytest.raises(decisions.Blocked, match="candidate_changed"):
+            read()
+    else:
+        repo.rename(tmp_path / "displaced")
+        clone.rename(repo)
+        snapshot.binding.repository_id = observations.repository_id(repo)
+        with pytest.raises(decisions.Blocked, match="repository_changed"):
+            read()
     db.close()

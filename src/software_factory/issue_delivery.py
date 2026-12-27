@@ -1136,7 +1136,12 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                     profile,
                     files,
                     proposed,
-                    guard=dict(repo=str(repo), path=str(path), digest=signature),
+                    guard=dict(
+                        repo=str(repo),
+                        checkout=p.checkout,
+                        path=str(path),
+                        digest=signature,
+                    ),
                 )
             except (Pending, Unavailable) as exc:
                 save(db, key, "held", str(exc))

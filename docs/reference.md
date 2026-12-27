@@ -395,7 +395,10 @@ Independent events need no relative timestamps. Only merge accepts `ci` and
 `issue`, `scope`, `authorization` and `operation`.
 
 For all later bindings include `run_id`, `attempt` and `candidate_sha256` from
-the exact run. For refresh and merge include `pr` and `head`. For builds add
+the exact run. Issue decisions need the original checkout identity recorded
+at reservation. An older run without this identity cannot establish a current
+issue prerequisite. Historical inspection and legacy grants remain separate.
+For refresh and merge include `pr` and `head`. For builds add
 `artifact_sha256` and `build_ref`. For deployment add `environment` and
 `deployment_id`. Standalone checks use issue 0, omit `revision` and use the
 private approval digest as `grant_sha256`. The collector owns that approval.

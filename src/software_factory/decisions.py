@@ -146,7 +146,8 @@ def candidate(out, db, folder, policy, gate, snapshot, refresh=None):
         from .issue_delivery import status
 
         require(
-            observations.repository_id(run.report["issue_grant"]["repo"])
+            run.report["issue_grant"].get("checkout") == b.repository_id
+            and observations.repository_id(run.report["issue_grant"]["repo"])
             == b.repository_id,
             "repository_changed",
         )
@@ -164,6 +165,13 @@ def candidate(out, db, folder, policy, gate, snapshot, refresh=None):
         )
         if gate.action in ("refresh", "merge"):
             require(claim["pr"] == b.pr and claim["head"] == b.head, "pr_changed")
+            # The existing branch still contains the original candidate until dispatch.
+            expected = (
+                b.candidate_sha256
+                if gate.action == "merge"
+                else local["candidate_sha256"]
+            )
+            require(claim["candidate"] == expected, "candidate_changed")
             if refresh is None:
                 refresh = recorded_refresh(db, b, gate.action)
     else:
