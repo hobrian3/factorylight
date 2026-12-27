@@ -73,6 +73,8 @@ def load(repo, permission):
 
 
 def identity(policy, grant):
+    from ..evaluation import semantic
+
     prompts = {}
     for trigger in ("evaluation", "release", "scheduled"):
         template = request({"sample.py": "pass"}, "snapshot", policy.rubric, trigger)
@@ -80,7 +82,9 @@ def identity(policy, grant):
     adapter = "copilot.py" if grant.agent == "copilot" else "codex.py"
     return digest(
         dict(
-            version=3,
+            version=4,
+            scorer=sha(Path(semantic.__file__).read_bytes()),
+            summary=sha(Path(semantic.__file__).with_name("__init__.py").read_bytes()),
             repository=grant.repository,
             agent=grant.agent,
             model=grant.model,
@@ -119,7 +123,12 @@ def parse(raw, context, criteria):
         json.loads(raw, object_pairs_hook=unique_object)
     )
     require(result.verdict != "passed" or not result.findings, "Contradictory verdict")
-    for f in result.findings:
+    validate_findings(result.findings, context, criteria)
+    return result
+
+
+def validate_findings(findings, context, criteria):
+    for f in findings:
         rule = criteria.get(f.rule)
         lines = context.get(f.file, "").split("\n")
         require(
@@ -130,7 +139,6 @@ def parse(raw, context, criteria):
             and lines[f.line - 1].strip() == f.evidence,
             "Unsupported rule, category or source citation",
         )
-    return result
 
 
 def quality(metrics, policy, grant):
@@ -280,6 +288,8 @@ def _complete_metrics(metrics, cases):
 
 
 def calibrated(repo, policy, fingerprint, grant):
+    from ..evaluation.semantic import rescore
+
     require(
         grant.policy_sha256 == fingerprint and grant.model,
         "Pin the model and rubric policy",
@@ -297,8 +307,11 @@ def calibrated(repo, policy, fingerprint, grant):
         and receipt.get("qualification") == receipt.get("quality") == "met"
         and _complete_metrics(receipt.get("metrics"), cases)
         and grant.adjudicated_sha256
-        and grant.adjudicated_sha256 == receipt["metrics"].get("claims_sha256")
-        and quality(receipt["metrics"], policy, grant) == "met",
+        and grant.adjudicated_sha256 == receipt["metrics"].get("claims_sha256"),
         "Require operator-approved live calibration for the current review",
+    )
+    actual = rescore(repo, grant, policy, cases, key, receipt["metrics"])
+    require(
+        quality(actual, policy, grant) == "met", "Recomputed scores below threshold"
     )
     return key

@@ -283,6 +283,56 @@ def test_before_after_pr_trigger():
     assert 'maintenance check --base "$BASE_SHA" --head "$HEAD_SHA"' in workflow
 
 
+def test_maintenance_gate_summary_and_exit(repo, tmp_path):
+    import os
+    import subprocess
+    import sys
+    import textwrap
+    from pathlib import Path
+
+    workflow = (
+        Path(__file__).parents[1] / ".github/workflows/maintenance.yml"
+    ).read_text()
+    gate = workflow.split('test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"\n')[1]
+    script = textwrap.dedent(gate.split("      - name:")[0])
+    configure(repo)
+    base = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+    ).strip()
+    (repo / rules.CONFIG).write_text("version=1\n")
+    proposed = commit(repo)
+    (repo / "processor.py").write_text("def run(limit=2): pass\n")
+    failed = commit(repo)
+    # The isolated self image imports /app/src without installing entry points.
+    assert script.count(".venv/bin/factory maintenance check") == 1
+    script = script.replace(
+        ".venv/bin/factory",
+        "\"$PYTHON\" -c 'from software_factory.cli import app; app()'",
+    )
+    for head, expected in [(proposed, 0), (failed, 1), ("f" * 40, 2)]:
+        result = subprocess.run(
+            ["bash", "-e", "-c", script],
+            cwd=repo,
+            env=dict(
+                os.environ,
+                BASE_SHA=base,
+                HEAD_SHA=head,
+                PYTHON=sys.executable,
+                TMPDIR=str(tmp_path),
+                FACTORY_OFFLINE="1",
+                FACTORY_UPDATE_CHECK="0",
+            ),
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == expected, result
+        assert "Guide.md" not in result.stdout
+        if expected != 2:
+            assert "Policy changed: True" in result.stdout
+            assert "Base enforcement: ['DOC_DEFAULT']" in result.stdout
+    assert 'export FACTORY_HOME="$(mktemp -d)"' not in workflow
+
+
 def test_secondary_setup_and_retained_behavior():
     shared = "def save(repo):\n    stage(repo)\n    commit(repo)\n"
     files = {

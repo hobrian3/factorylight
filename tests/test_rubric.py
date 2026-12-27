@@ -138,6 +138,38 @@ def release(repo, factory, tmp_path, monkeypatch):
         permission = rubric.Permission.model_validate(tomllib.loads(grant.read_text()))
         config, _ = rules.policy(repo, "HEAD")
         data = calibration(rubric.identity(config, permission))
+        claims = tmp_path / "claims.json"
+        rows = []
+        for iteration in (1, 2):
+            for number, case in enumerate(json.loads(corpus.read_bytes()), 1):
+                label = case["expected"]
+                items = []
+                if label:
+                    items.append(
+                        dict(
+                            file="app.py",
+                            line=1,
+                            rule=label["rule"],
+                            severity="high",
+                            category="architecture",
+                            evidence=case["files"]["app.py"],
+                            observed="Direct print",
+                            impact="Unexpected stdout",
+                            expected="No direct print",
+                        )
+                    )
+                rows.append(
+                    dict(
+                        identity=data["identity"],
+                        iteration=iteration,
+                        case=number,
+                        verdict="changes_requested" if items else "passed",
+                        findings=items,
+                    )
+                )
+        claims.write_text(json.dumps(rows))
+        claims.chmod(0o600)
+        fields["adjudicated_sha256"] = data["metrics"]["claims_sha256"] = sha(claims)
 
         def save():
             report.write_text(json.dumps(data))
@@ -156,6 +188,7 @@ def release(repo, factory, tmp_path, monkeypatch):
             authorize=authorize,
             corpus=corpus,
             report=report,
+            claims=claims,
             data=data,
             save=save,
         )
@@ -289,6 +322,86 @@ def test_inconsistent_receipt_never_authorizes_review(release, group, change):
     case.save()
     result = case.invoke()
     assert result["review_status"] == "unverified" and not case.calls
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "missing",
+        "stale",
+        "permissions",
+        "symlink",
+        "duplicate",
+        "order",
+        "identity",
+        "duplicate_key",
+        "invalid_case",
+        "severity",
+        "mechanism",
+        "consequence",
+        "citation",
+        "category",
+        "abstention",
+        "extra_finding",
+        "contradiction",
+        "oversized",
+        "truncated",
+    ],
+)
+def test_scores_require_actual_adjudicated_claims(release, fault):
+    case = release()
+    path = case.claims
+    rows = json.loads(path.read_bytes())
+    item = rows[0]["findings"][0]
+    if fault == "missing":
+        path.unlink()
+    elif fault == "stale":
+        path.write_bytes(path.read_bytes() + b"\n")
+    elif fault == "permissions":
+        path.chmod(0o644)
+    elif fault == "symlink":
+        path.symlink_to(path.rename(path.with_suffix(".backup")))
+    else:
+        if fault == "duplicate":
+            rows[-1] = rows[0]
+        elif fault == "order":
+            rows.reverse()
+        elif fault == "identity":
+            rows[0]["identity"] = "e" * 64
+        elif fault == "invalid_case":
+            rows[0]["case"] = True
+        elif fault == "abstention":
+            rows[2]["verdict"] = "insufficient_evidence"
+        elif fault == "extra_finding":
+            rows[0]["findings"].append(item)
+        elif fault == "contradiction":
+            rows[0]["verdict"] = "passed"
+        elif fault == "truncated":
+            rows.pop()
+        elif fault not in ("duplicate_key", "oversized"):
+            item.update(
+                {
+                    "severity": {"severity": "low"},
+                    "mechanism": {"observed": "unrelated"},
+                    "consequence": {"impact": "unrelated"},
+                    "citation": {"evidence": "print(99)"},
+                    "category": {"category": "requirements"},
+                }[fault]
+            )
+        text = json.dumps(rows)
+        if fault == "duplicate_key":
+            text = text.replace('"case": 1', '"case": 2, "case": 1', 1)
+        if fault == "oversized":
+            text += " " * (8 * 1024 * 1024)
+        path.write_text(text)
+        # Even re-pinning both files cannot make incompatible claims score perfectly.
+        case.fields["adjudicated_sha256"] = case.data["metrics"]["claims_sha256"] = sha(
+            path
+        )
+        case.save()
+    result = case.invoke()
+    assert result["review_status"] == "unverified" and not case.calls
+    assert "Unexpected stdout" not in json.dumps(result)
 
 
 def finding():

@@ -136,6 +136,39 @@ def test_live_metrics_and_private_receipt(sample):
     }
 
 
+@pytest.mark.parametrize("redirect", [False, True])
+def test_private_claims_never_target_checkout(sample, repo, tmp_path, redirect):
+    out = repo / "receipts"
+    if redirect:
+        out = tmp_path / "external"
+        out.mkdir()
+        (out / "evaluations").symlink_to(repo, target_is_directory=True)
+    with pytest.raises(ValueError, match="outside all linked checkouts"):
+        semantic.experiment(**dict(sample.options, out=out))
+    assert not list(repo.rglob("claims.json"))
+    sample.provider.assert_not_called()
+
+
+def test_calibration_replays_generated_claims_without_provider(sample, repo):
+    # A complete run can legitimately exceed the small grant file limit.
+    sample.reviews[0]["findings"][0]["observed"] += "x" * 500
+    sample.call.side_effect = [json.dumps(r).encode() for r in sample.reviews] * 10
+    result = semantic.experiment(**dict(sample.options, repeat=10, max_calls=40))
+    directory = Path(result["directory"])
+    assert (directory / "claims.json").stat().st_size > 16384
+    grant = sample.grant
+    policy, _ = semantic.rubric.load(repo, "")
+    receipt = directory / "calibration.json"
+    grant.calibration = str(receipt)
+    grant.calibration_sha256 = semantic.rubric.sha(receipt.read_bytes())
+    grant.adjudicated_sha256 = result["metrics"]["claims_sha256"]
+    assert (
+        semantic.rubric.calibrated(repo, policy, grant.policy_sha256, grant)
+        == result["identity"]
+    )
+    assert sample.call.call_count == 40
+
+
 def test_live_overlap_requires_separate_adjudication_evidence(sample):
     sample.reviews[0]["findings"][0]["observed"] = "No secret mechanism"
     sample.call.side_effect = [json.dumps(r).encode() for r in sample.reviews] * 2

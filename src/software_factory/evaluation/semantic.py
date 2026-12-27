@@ -3,14 +3,40 @@
 import json
 from pathlib import Path
 from time import monotonic
+from typing import Literal
 from uuid import uuid4
 
-from .. import artifacts, updates
+from pydantic import Field
+
+from .. import artifacts, evidence_source, updates
 from ..agents.reviewer import LIVE_REVIEWERS
 from ..harness.requirements import unique_object
 from ..maintenance import rubric
 from ..maintenance.cleanup import digest, private, require
+from ..models import Model
+from ..review_result import Detail
 from . import summarize
+
+
+class ClaimFinding(Model):
+    # Only adjudication fields, never the provider summary, usage or suggestions.
+    file: Detail
+    line: int = Field(ge=1)
+    rule: Detail
+    category: Literal["architecture", "requirements"]
+    severity: Literal["critical", "high", "medium", "low"]
+    evidence: Detail
+    expected: Detail
+    observed: Detail
+    impact: Detail
+
+
+class Claim(Model):
+    identity: rubric.Hash
+    iteration: int
+    case: int
+    verdict: Literal["passed", "changes_requested"]
+    findings: list[ClaimFinding] = Field(max_length=16)
 
 
 def _score(label, result):
@@ -34,6 +60,76 @@ def _score(label, result):
     return dict(outcome="fn")
 
 
+def _row(iteration, case, result, duration=0, usage=None):
+    # Include the rule in summarize's consistency signature.
+    review = dict(
+        patch_sha256=digest(case.files),
+        verdict=result.verdict if result else None,
+        duration_seconds=duration,
+        usage=usage if isinstance(usage, dict) else None,
+        findings=[
+            dict(
+                file=f.file,
+                line=f.line,
+                category=(f.category, f.rule),
+                severity=f.severity,
+            )
+            for f in (result.findings if result else [])
+        ],
+    )
+    return dict(iteration=iteration, review=review, **_score(case.expected, result))
+
+
+def _metrics(rows):
+    metrics = summarize(rows)
+    metrics["abstentions"] = sum(
+        row["review"]["verdict"] == "insufficient_evidence" for row in rows
+    )
+    return metrics
+
+
+def rescore(repo, grant, policy, cases, identity, metrics):
+    """Reproduce every qualification input from the approved private evidence."""
+    from ..issue_delivery import external
+
+    path = Path(grant.calibration).with_name("claims.json")
+    external(repo, path)
+    raw = evidence_source.read(path, protected=True, limit=8 * 1024 * 1024)
+    require(rubric.sha(raw) == grant.adjudicated_sha256, "Claims changed")
+    claims = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
+    require(
+        isinstance(claims, list) and len(claims) == metrics["reviews"],
+        "Incomplete claims",
+    )
+    rows = []
+    for position, data in enumerate(claims):
+        iteration, index = divmod(position, len(cases))
+        claim = Claim.model_validate(data)
+        require(
+            claim.identity == identity
+            and claim.iteration == iteration + 1
+            and claim.case == index + 1
+            and (claim.verdict == "changes_requested") == bool(claim.findings),
+            "Invalid claim binding or verdict",
+        )
+        case = cases[index]
+        rubric.validate_findings(claim.findings, case.files, policy.rubric)
+        rows.append(_row(claim.iteration, case, claim))
+    actual = _metrics(rows)
+    # Time and usage are observations, not qualification inputs.
+    for key in (
+        "reviews",
+        "execution_failures",
+        "abstentions",
+        "candidate",
+        "finding",
+        "repeated_candidates",
+        "consistency",
+    ):
+        require(metrics[key] == actual[key], "Claims do not reproduce calibration")
+    return actual
+
+
 def _script(repo, responses, count):
     if responses is None:
         control = dict(
@@ -54,10 +150,18 @@ def _script(repo, responses, count):
     return [json.dumps(item).encode() for item in values]
 
 
+def _check_destination(repo, directory):
+    from ..issue_delivery import external
+
+    external(repo, directory)
+    require(directory.resolve() == directory, "Use an unlinked private state path")
+
+
 def experiment(out, repeat, live, model, max_calls, agent, approval, responses=None):
     """Return the evaluation report. Its directory is an absolute path string."""
     require(type(live) is bool and approval, "Specify maintenance evaluation approval")
     repo = Path.cwd()
+    directory = Path(out).absolute() / "evaluations" / uuid4().hex
     approval = Path(approval).absolute()
     permission = private(repo, approval)
     policy, grant = rubric.load(repo, permission)
@@ -67,6 +171,7 @@ def experiment(out, repeat, live, model, max_calls, agent, approval, responses=N
         "Require 1 to 40 reviews",
     )
     if live:
+        _check_destination(repo, directory)
         require(responses is None, "--responses conflicts with --live")
         require(
             agent == grant.agent
@@ -86,6 +191,7 @@ def experiment(out, repeat, live, model, max_calls, agent, approval, responses=N
 
         script = _script(repo, responses, len(cases))
 
+    identity = rubric.identity(policy, grant)
     rows = []
     claims = []
     for iteration in range(1, repeat + 1):
@@ -122,64 +228,36 @@ def experiment(out, repeat, live, model, max_calls, agent, approval, responses=N
                 # independent adjudication, never in the CLI output or receipt.
                 claims.append(
                     dict(
+                        identity=identity,
                         iteration=iteration,
                         case=index + 1,
+                        verdict=result.verdict if result else None,
                         findings=[
-                            f.model_dump(
-                                include={
-                                    "file",
-                                    "line",
-                                    "rule",
-                                    "expected",
-                                    "observed",
-                                    "impact",
-                                    "severity",
-                                }
-                            )
+                            f.model_dump(include=set(ClaimFinding.model_fields))
                             for f in (result.findings if result else [])
                         ],
                     )
                 )
-            # Include the rule in summarize's consistency signature. Remove private
-            # finding details and provider usage records before writing either report.
-            usage = getattr(reviewer, "usage", None)
-            review = dict(
-                patch_sha256=head,
-                verdict=result.verdict if result else None,
-                duration_seconds=duration,
-                usage=usage if isinstance(usage, dict) else None,
-                findings=[
-                    dict(
-                        file=f.file,
-                        line=f.line,
-                        category=(f.category, f.rule),
-                        severity=f.severity,
-                    )
-                    for f in (result.findings if result else [])
-                ],
-            )
             rows.append(
-                dict(
-                    iteration=iteration, review=review, **_score(case.expected, result)
+                _row(
+                    iteration, case, result, duration, getattr(reviewer, "usage", None)
                 )
             )
 
-    metrics = summarize(rows)
-    metrics["abstentions"] = sum(
-        row["review"]["verdict"] == "insufficient_evidence" for row in rows
-    )
+    metrics = _metrics(rows)
     for row in rows:
         row["review"].pop("usage")
         row["review"].pop("findings")
     quality = rubric.quality(metrics, policy, grant)
     calibration = dict(
-        identity=rubric.identity(policy, grant),
+        identity=identity,
         execution_type="live" if live else "scripted",
         quality=quality,
         qualification=quality if live else "unverified",
         metrics=metrics,
     )
-    directory = Path(out).absolute() / "evaluations" / uuid4().hex
+    if live:
+        _check_destination(repo, directory)
     directory.mkdir(mode=0o700, parents=True)
     if live:
         path = directory / "claims.json"

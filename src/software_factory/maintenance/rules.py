@@ -417,22 +417,23 @@ def analyze(files, gaps, config, version=VERSION):
     elif set(config.enforce) & {"ARCH_IMPORT", "ARCH_DESIGN"}:
         gaps.add("missing_architecture_policy")
     if version >= 3:
-        if set(config.enforce) & {"ARCH_DIAGRAM", "ARCH_RATIONALE"} and not any(
+        required = set(config.enforce)
+        if "ARCH_IMPORT" in required and not any(
+            b.forbidden for b in config.boundaries
+        ):
+            gaps.add("missing_architecture_policy")
+        if required & {"ARCH_DIAGRAM", "ARCH_RATIONALE"} and not any(
             b.diagram for b in config.boundaries
         ):
             gaps.add("missing_diagram_policy")
-        if (
-            any(
-                r in config.enforce
-                for r in (
-                    "DOC_DEFAULT",
-                    "DOC_COMMAND",
-                    "DOC_OPTION",
-                    "DOC_GUIDE",
-                    "DOC_CONFIG",
-                )
-            )
-            and not config.interfaces
+        if required & {"DOC_DEFAULT", "DOC_GUIDE"} and not config.interfaces:
+            gaps.add("missing_interface_policy")
+        if required & {"DOC_COMMAND", "DOC_OPTION"} and not any(
+            item.command for item in config.interfaces
+        ):
+            gaps.add("missing_interface_policy")
+        if "DOC_CONFIG" in required and not any(
+            item.settings for item in config.interfaces
         ):
             gaps.add("missing_interface_policy")
     if "DOC_INSTALL" in config.enforce and not config.release:

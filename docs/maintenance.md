@@ -62,8 +62,10 @@ Factory's [hosted workflow](../.github/workflows/maintenance.yml) uses
 checker and policy, then fetches the public PR ref anonymously as Git objects.
 It verifies both SHAs without checking out candidate code or using provider
 credentials. Review workflow edits separately because the PR can change the
-workflow itself. Fork runs may need approval. Resolve merge conflicts before
-expecting a run.
+workflow itself. Check `Base enforcement` and `Policy changed` in the static
+step. A policy-only change can pass without an approval. Protect the workflow
+and policy separately. Fork runs may need approval. Resolve merge conflicts
+before expecting a run.
 
 The separate advisory step runs `check --examples` against the approved base
 CLI. For local use, [prepare the image](development.md#prepare-the-optional-documentation-examples)
@@ -117,12 +119,19 @@ change. Inspect the documentation decision and reviewer evidence with
 
 ## Interpret results
 
-Report mode adds no rejection. Only after local qualification, optionally set
-`enforce = ["DOC_DEFAULT"]` before the first table, including `[review_paths]`
-and `[release]`. Renew the digest.
-A selected violation fails the candidate, missing required evidence holds it.
-Other selectable rules are DOC_GUIDE, DOC_CONFIG, DOC_COMMAND, DOC_OPTION and
-DOC_LINK and DOC_INSTALL. Branch counts, complexity over ten and nesting over four stay advisory.
+Report mode adds no rejection. Qualify rules on a disposable approved base.
+Check a clean change, a violation, its correction and missing evidence. For
+example, set `enforce = ["DOC_DEFAULT", "DOC_GUIDE"]` before the first table,
+including `[review_paths]` and `[release]`. Check both an incorrect default
+and a deleted guide. `DOC_DEFAULT` alone does not require guide presence.
+After approval, apply the tested selection on the target and renew the digest.
+Remove the selection through the same review process to return to report mode.
+
+A selected violation fails the candidate. Missing required evidence holds it.
+`DOC_COMMAND` and `DOC_OPTION` need a command mapping. `DOC_CONFIG` needs a
+settings mapping. `DOC_INSTALL` needs release metadata. `DOC_LINK` checks
+local links without an interface mapping. Branch counts, complexity over ten
+and nesting over four stay advisory.
 Only byte-identical unique moves retain complexity history. Edited moves can
 look like new functions. List generated and vendor paths explicitly in exclude.
 Check output for omitted files, gaps and inherited debt. Exit 1 indicates
@@ -365,6 +374,9 @@ Set `--max-calls` to cases × repeats (at most 40 per invocation).
 Use 2–10 repeats to measure consistency. `budget` (1–10) covers snapshot
 reviews only. `timeout` is 10–120 seconds per request.
 
+For live evaluation, use an absolute `--out` path outside all worktrees and
+Git metadata. Avoid symbolic links in the state path. Factory checks the
+destination before the first call and before it writes private evidence.
 Inspect `report.json` and `calibration.json` under the returned `directory`.
 Compare case outcomes, failures, abstentions, latency and available usage.
 Do not infer costs from missing usage. Check finding precision, candidate
@@ -384,9 +396,12 @@ A small corpus cannot establish general accuracy or provider stability.
 ### Authorize a snapshot or withdraw approval
 
 Verify the provenance of the live receipt and inspect the held-out results.
-Live evaluation retains a separate private `claims.json` with case and iteration numbers,
-locations, rules, severity, expected and observed behavior and impact. Treat it as
-sensitive. An independent reviewer must compare each claim with its case and label.
+Live evaluation saves `claims.json` beside `calibration.json`. Keep both in the
+original private directory. Claims include calibration identity, case, iteration,
+verdict, location, source line, rule, category, severity, expected and observed
+behavior and impact. Treat these as sensitive source data. The generated claims
+file has a separate 8 MiB input limit. Do not link it or edit the results.
+An independent reviewer must compare each claim with its case and label.
 Check negations, spurious matches and missed paraphrases. Withhold approval if a
 literal score misrepresents the findings. Compare `sha256sum` of that file with
 `metrics.claims_sha256`. Pin this digest as `adjudicated_sha256` only after review.
@@ -407,9 +422,15 @@ Follow [the release procedure](#prepare-a-release) for release or scheduled use.
 Inspect `semantic`, `review_status` and advisory findings separately from static
 results. History distinguishes different rubric criteria on the same source line.
 Use the full scan for individual claims about the same criterion and line.
-Missing or stale pins cannot authorize a new rubric review.
+Factory checks the private claims before it reserves a call, before dispatch
+and after the response. It checks case order and citations, then recomputes
+counts, rates and consistency against the pinned labels. A missing file, stale
+pin or score mismatch leaves review unverified. Restore the original approved
+files or obtain fresh calibration. Do not lower thresholds to clear a failure.
+A matching score does not prove intent, authorship or human approval.
+Older receipts without bound verdicts and citations remain historical only.
 Recalibrate when repository identity, agent, model, policy, rubric, corpus,
-thresholds, timeout, reviewer or adapter source, prompt or schema changes. Reassess representativeness if
+thresholds, timeout, scorer, reviewer or adapter source, prompt or schema changes. Reassess representativeness if
 scope or provider behavior changes. Use fresh held-out cases after tuning.
 
 To withdraw approval, stop the watcher and remove `maintenance_review` from
@@ -440,8 +461,8 @@ trusts the selected revision's reviewed policy. Keep mapping edits protected.
 By default the rules report drift. To require the static checks, set
 `enforce = ["ARCH_DESIGN", "ARCH_IMPORT"]` above all tables in the approved
 mapping. The first checks the record digest and section structure. The second
-matches exact module names and descendants, using literal relative or
-absolute spelling. List both forms. Dynamic loading, transitive dependencies,
+requires a nonempty `forbidden` list on at least one boundary. It matches
+exact module names and descendants, using literal relative or absolute spelling. List both forms. Dynamic loading, transitive dependencies,
 semantic contradictions and benchmark quality need independent review.
 
 For each documented boundary, map `component`, `diagram` and `relationships`
