@@ -31,8 +31,10 @@ Use `required` for a required option. Computed and container defaults need revie
 against selected class keys and literal types, label its fenced block `toml Grant`.
 Add `related = ["README.md"]` to check other guides for stale literal rows
 and flags without duplicating the table. Literal long option aliases are supported.
-Dynamic registration, short flags, custom converters, behavioral prose and unrelated
-languages need human review. Factory also [checks its public command index](reference.md#public-command-index).
+The checker ignores HTML comments in mapped guides. It does not render Markdown.
+A changed required positional parameter needs review. A function alone cannot
+prove CLI registration in a full scan. Dynamic registration, short flags, custom
+converters, behavioral prose and unrelated languages need human review. Factory also [checks its public command index](reference.md#public-command-index).
 
 ## Check a change or a revision
 

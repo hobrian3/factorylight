@@ -1,6 +1,7 @@
 """Compare approved Markdown to fixed commands. Never run the inspected tree."""
 
 import json
+import math
 import os
 import re
 import selectors
@@ -10,6 +11,7 @@ from typing import Literal
 
 from pydantic import Field, JsonValue, model_validator
 
+from ..harness.requirements import unique_object
 from ..models import Model
 from ..workspace import git
 from .architecture import _markdown
@@ -181,13 +183,25 @@ def _snippet(repo, revision, example):
     return None
 
 
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("invalid_json")
+    return value
+
+
 def _verify(example, code, output):
     if code in (125, 126, 127) or code < 0:
         return "unverified", "runtime_unavailable"
     if code:
         return "failed", "unexpected_exit"
     try:
-        value = json.loads(output)
+        value = json.loads(
+            output,
+            object_pairs_hook=unique_object,
+            parse_constant=_finite_float,
+            parse_float=_finite_float,
+        )
     except (ValueError, RecursionError):
         return "failed", "invalid_json"
     if example.identity == "empty-status":

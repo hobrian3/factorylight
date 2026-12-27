@@ -137,6 +137,82 @@ def test_removed_registration_or_renamed_command(repo, registration):
     assert ("DOC_COMMAND", "app.py", "run") in current
 
 
+def mapped_scan(source, previous=None):
+    policy = rules.Policy(
+        version=1,
+        interfaces=[
+            dict(source="app.py", symbol="run", command="demo run", guide="Guide.md")
+        ],
+    )
+    before = {"app.py": previous, "Guide.md": GUIDE} if previous else None
+    after = {"app.py": source, "Guide.md": GUIDE}
+    gaps = set()
+    prior = rules.analyze(before, gaps, policy)[2] if before else {}
+    current, _, values = rules.analyze(after, gaps, policy)
+    decisions = interfaces.impact(before, after, policy, current, gaps, prior, values)
+    return decisions[0], current, gaps
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("", "run_id: str, "),
+        ("run_id: str, ", ""),
+        ("run_id: str, ", "run_id: int, "),
+        ("a, b, ", "b, a, "),
+        ("", "run_id: str, /, "),
+    ],
+)
+def test_changed_positional_signature_needs_review(old, new):
+    row, _, gaps = mapped_scan(
+        SOURCE.replace("limit", new + "limit"), SOURCE.replace("limit", old + "limit")
+    )
+    assert row["status"] == "unverified"
+    assert "unsupported_interface" in gaps
+
+
+def test_full_scan_cannot_confirm_registration_from_function_alone():
+    plain = "def run(limit=1): pass"
+    row, _, _ = mapped_scan(plain)
+    assert row["status"] == "unverified"
+    assert row["reason"] == "unsupported_registration"
+    row, current, gaps = mapped_scan(plain.replace("pass", "return limit"), plain)
+    assert not current and not gaps and row["status"] == "no_update_required"
+
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_full_registration_enforcement(monkeypatch, enforce):
+    files = {"app.py": "def run(limit=1): pass", "Guide.md": GUIDE}
+    policy = rules.Policy(
+        version=1,
+        enforce=["DOC_COMMAND"] if enforce else [],
+        interfaces=[
+            dict(source="app.py", symbol="run", command="demo run", guide="Guide.md")
+        ],
+    )
+    monkeypatch.setattr(rules, "snapshot", lambda *_: (files, set(), []))
+    report = rules.evaluate(None, "owner", None, "head", policy, "digest")
+    if enforce:
+        assert report["status"] == "failed"
+        assert report["interfaces"][0]["status"] == "update_required"
+        assert any(
+            f["rule"] == "DOC_COMMAND" and f["severity"] == "critical"
+            for f in report["findings"]
+        )
+    else:
+        assert report["status"] == "reported" and not report["findings"]
+        assert report["documentation"] == "unverified"
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_stable_required_positional_does_not_invalidate_options(full):
+    source = SOURCE.replace("limit", "run_id: str, limit")
+    row, current, gaps = mapped_scan(
+        source.replace("pass", "return limit"), None if full else source
+    )
+    assert not current and not gaps and row["status"] == "no_update_required"
+
+
 def test_unmapped_settings_and_stale_setting_row(repo):
     decisions, current, gaps = compare(
         repo,

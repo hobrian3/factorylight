@@ -854,19 +854,17 @@ Recurrence uses observed reopenings per resolution. Timing starts at first obser
 
 [Bind a private policy to a checkout and state home](github-delivery.md#one-time-setup).
 
-This fragment shows the default limits and permissions. Set these keys at the top level of the full policy. Do not duplicate existing keys.
+This fragment shows selected default limits and permissions. Set these keys at the top level of the full policy. Do not duplicate existing keys.
 
 ```toml Grant
 jobs = 1
 batch = 2
 retries = 1
-timeout = 600
-execute = false
 publish = false
 merge = false
-revalidate_stale = false
-paused = false
 ```
+
+The timeout defaults to 600 seconds. Execution, stale PR revalidation and pausing default to `false`.
 
 ### Issue agents
 

@@ -136,6 +136,30 @@ def test_exit_and_json_are_independent(repo, monkeypatch, case, code, output, re
     assert "SYNTHETIC_SECRET" not in str(result)
 
 
+@pytest.mark.parametrize(
+    "field",
+    [
+        b'"total_runs":42',
+        b'"extra":NaN',
+        b'"extra":Infinity',
+        b'"extra":-Infinity',
+        b'"extra":1e999',
+    ],
+)
+def test_metrics_require_unambiguous_json(field):
+    group = {"total_runs": 0, "success_rate": None, "status_counts": {}, "completed": 0}
+    metrics = {
+        "live": group,
+        "scripted": group,
+        "unknown": group,
+        "replay": {"total_executions": 0, "agent_calls": 0, "matches": 0},
+    }
+    output = bytearray(json.dumps(metrics).encode())
+    assert examples._verify(METRICS, 0, output) == ("passed", "matched")
+    invalid = output.replace(b'"total_runs"', field + b',"total_runs"', 1)
+    assert examples._verify(METRICS, 0, invalid) == ("failed", "invalid_json")
+
+
 def test_prerequisite_and_timeout_are_unverified(repo, monkeypatch):
     revision = commit(repo)
     monkeypatch.setattr(examples, "_capture", lambda *_: (1, b"missing image"))

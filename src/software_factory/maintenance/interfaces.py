@@ -71,6 +71,29 @@ def _fields(node):
     }
 
 
+def _positionals(node):
+    """Compare the part of a command signature omitted by option_surface."""
+    if not isinstance(node, _FUNCTION):
+        return []
+    args = node.args
+    # option_surface does not inspect positional-only parameters or defaults.
+    result = [ast.dump(arg) for arg in args.posonlyargs]
+    offset = len(args.args) - len(args.defaults)
+    if offset < 0:
+        result.extend(ast.dump(default) for default in args.defaults[:-offset])
+    if args.posonlyargs:
+        result.append("/")
+    for arg in args.args[: max(0, offset)]:
+        if arg.annotation and any(
+            isinstance(part, ast.Call)
+            and getattr(part.func, "attr", getattr(part.func, "id", "")) == "Option"
+            for part in ast.walk(arg.annotation)
+        ):
+            continue
+        result.append(ast.dump(arg))
+    return result
+
+
 def _dynamic_options(node):
     return any(
         isinstance(part, ast.Call)
@@ -136,6 +159,7 @@ def _evidence(item, after, current, gaps, values, removed):
         if text is None:
             _record(current, gaps, "DOC_GUIDE", path, 1, item.symbol)
             continue
+        text = rules.visible_guide(text)
         for line, content in enumerate(text.splitlines(), 1):
             row = _ROW.match(content)
             if row and row[1] in keys:
@@ -233,7 +257,12 @@ def _mapped(item, before, after, previous, node, prior, values, current, gaps):
         and after.get(item.guide) is not None
         or cmd
         and isinstance(node, _FUNCTION)
-        and _dynamic_options(node)
+        and (
+            _dynamic_options(node)
+            or before is not None
+            and not removed
+            and _positionals(previous) != _positionals(node)
+        )
     )
     if unsupported:
         gaps.add("unsupported_interface")
@@ -252,6 +281,10 @@ def _mapped(item, before, after, previous, node, prior, values, current, gaps):
         status, reason = "update_required", "documentation_drift"
     elif node is None:
         status, reason = "unverified", "missing_source"
+    elif cmd and before is None and new is None:
+        # A plain mapped function may register elsewhere. A full scan has no
+        # previous decorator to prove removal or confirm the command name.
+        status, reason = "unverified", "unsupported_registration"
     elif before is not None and prior != values:
         status, reason = "updated", "guide_and_reference_match"
     else:
@@ -317,6 +350,15 @@ def impact(
             previous, node = old.get(symbol), new.get(symbol)
             item = mapped.get(key)
             if item:
+                if (
+                    before is None
+                    and not mapped_only
+                    and "DOC_COMMAND" in config.enforce
+                    and item.command
+                    and isinstance(node, _FUNCTION)
+                    and _command(node) is None
+                ):
+                    _record(current, gaps, "DOC_COMMAND", path, node.lineno, symbol)
                 result = _mapped(
                     item,
                     before,

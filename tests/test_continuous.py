@@ -345,10 +345,99 @@ def test_managed_review_scopes_architecture():
     assert summary["findings"] == doc["findings"][1:]
     assert summary["affected"] == ["selected.py"]
     assert len(doc["architecture"]["relationships"]) == 2
-    legacy = dict(affected=sources, decisions=["decision.md"], conformance="unverified")
-    assert _architecture(dict(doc, version=2, architecture=legacy), paths) == dict(
-        legacy, findings=doc["findings"]
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_managed_review_serialized_scope(version, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from software_factory.execution import review
+
+    selected = {"selected.py": "import approved\n", "shared.md": "Changed decision"}
+    files = {
+        **selected,
+        "PRIVATE_SOURCE.py": "import hidden\n",
+        "PRIVATE_DIAGRAM.md": "Diagram",
+        "PRIVATE_DECISION.md": "Decision",
+    }
+    config = rules.Policy(
+        version=1,
+        boundaries=[
+            dict(
+                source="selected.py",
+                decision=decision,
+                sha256="0" * 64,
+                diagram="PRIVATE_DIAGRAM.md",
+                component="Selected",
+                relationships={"approved": "Approved"},
+            )
+            for decision in ("shared.md", "PRIVATE_DECISION.md")
+        ]
+        + [
+            dict(
+                source="PRIVATE_SOURCE.py",
+                decision="shared.md",
+                sha256="0" * 64,
+                forbidden=["hidden"],
+            )
+        ],
     )
+    monkeypatch.setattr(rules, "snapshot", lambda *_: (files, set(), []))
+    doc = rules.evaluate(tmp_path, "repo", None, "head", config, "digest", version)
+    assert any(
+        f["path"] == "shared.md" and f["symbol"] == "PRIVATE_SOURCE.py"
+        for f in doc["findings"]
+    )
+    if version == 3:
+        rows = doc["architecture"]["relationships"]
+        assert rows[1]["decision"] == "PRIVATE_DECISION.md"
+        assert rows[0]["diagram"] == "PRIVATE_DIAGRAM.md"
+    # A mapped guide can also name a document outside the review context.
+    doc["guides"] = ["shared.md", "PRIVATE_GUIDE.md"]
+    saved = json.dumps(doc)
+    run = SimpleNamespace(
+        path=tmp_path,
+        report=dict(base_commit="base", attempts=[{}], patch_sha256="patch"),
+    )
+    manifest = dict(
+        original=dict(status="passed", maintenance=doc),
+        harness={},
+        repo=str(tmp_path),
+        base_commit="base",
+        candidate_sha256="candidate",
+        attempt=1,
+        artifacts={"change.patch": "patch", "attempts/001/verification.json": "proof"},
+    )
+    monkeypatch.setattr(
+        review.replay, "recorded_manifest", lambda _, **kwargs: manifest
+    )
+    monkeypatch.setattr(review.Task, "load", lambda _: None)
+    monkeypatch.setattr(review.workspace, "snapshot", lambda *_: None)
+    monkeypatch.setattr(review.workspace, "context", lambda *_: selected)
+    monkeypatch.setattr(review.replay, "apply_checked", lambda *_: None)
+    monkeypatch.setattr(
+        review.replay,
+        "read_checked",
+        lambda _, digest: (
+            b'{"design_proposal":"proposal"}' if digest == "proof" else b"diff"
+        ),
+    )
+    request = review.prepare(run, standalone=True)
+    payload = request.model_dump_json()
+    assert json.dumps(doc) == saved
+    assert "PRIVATE_" not in payload
+    verification = json.loads(payload)["verification"]
+    assert verification["maintenance"]["guides"] == ["shared.md"]
+    assert verification["untrusted_design_proposal"] == "proposal"
+    projection = verification["architecture"]
+    assert projection["decisions"] == ["shared.md"]
+    assert [f["symbol"] for f in projection["findings"]] == ["selected.py"]
+    if version == 3:
+        rows = projection["relationships"]
+        assert rows[0]["decision"] == "shared.md"
+        assert rows[0]["after"] == [{"module": "approved", "line": 1}]
+    else:
+        assert "relationships" not in projection
 
 
 def test_legacy_maintenance_projection(repo):

@@ -70,6 +70,25 @@ def test_default_and_base_policy(factory, repo):
     )
 
 
+def test_hidden_default_cannot_qualify_a_guide(repo):
+    configure(repo)
+    policy = repo / rules.CONFIG
+    policy.write_text(
+        policy.read_text().replace('["DOC_DEFAULT"]', '["DOC_DEFAULT","DOC_GUIDE"]')
+    )
+    base = commit(repo)
+    (repo / "processor.py").write_text("def run(limit=2): pass\n")
+    guide = repo / "Guide.md"
+    row = "| `demo run --limit` | `2` |\n"
+    guide.write_text(f"`demo run`\n<!--\n{row}-->\n")
+    report = inspect_revision(repo, commit(repo), base)
+    assert report["status"] == "failed"
+    assert report["interfaces"][0]["status"] == "update_required"
+    assert any(f["rule"] == "DOC_DEFAULT" for f in report["findings"])
+    guide.write_text(f"`demo run`\n{row}")
+    assert inspect_revision(repo, commit(repo), base)["documentation"] == "updated"
+
+
 def test_existing_debt(repo):
     configure(repo)
     path = repo / "processor.py"

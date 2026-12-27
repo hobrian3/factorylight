@@ -25,14 +25,31 @@ from .review_policy import assess, decide, validate_review
 
 def _architecture(doc, paths):
     architecture = doc["architecture"].copy()
-    findings = [f for f in doc["findings"] if f["rule"].startswith("ARCH_")]
-    if doc["version"] >= 3:
-        # The private scan covers the repository, not just the review inputs.
-        for key in ("relationships", "imports"):
-            architecture[key] = [r for r in architecture[key] if r["source"] in paths]
-        for key in ("affected", "decisions", "diagrams"):
+    # Stored scans cover the repository, including historical v2 evidence.
+    for key in ("affected", "decisions", "diagrams"):
+        if key in architecture:
             architecture[key] = [p for p in architecture[key] if p in paths]
-        findings = [f for f in findings if f["path"] in paths]
+    if "relationships" in architecture:
+        architecture["relationships"] = [
+            {
+                key: value
+                for key, value in row.items()
+                if key not in ("decision", "diagram") or value in paths
+            }
+            for row in architecture["relationships"]
+            if row["source"] in paths
+        ]
+    if "imports" in architecture:
+        architecture["imports"] = [
+            row for row in architecture["imports"] if row["source"] in paths
+        ]
+    findings = [
+        f
+        for f in doc["findings"]
+        if f["rule"].startswith("ARCH_")
+        and f["path"] in paths
+        and (f["rule"] != "ARCH_DESIGN" or f["symbol"] in paths)
+    ]
     architecture["findings"] = [
         {k: f[k] for k in ("rule", "path", "line", "symbol", "change")}
         for f in findings[:20]
@@ -122,10 +139,9 @@ def prepare(run: Run, *, standalone: bool):
             "challenge": "Map each new or changed assertion in the diff to an approved requirement. Identify plausible wrong implementations that pass and material missing edge cases. Cite concrete evidence. Report ambiguous expectations as insufficient evidence. Flags alone prove no defect.",
         }
     if doc := m["original"].get("maintenance"):
+        paths = original.keys() | candidate.keys()
         if "architecture" in doc:
-            summary["architecture"] = _architecture(
-                doc, original.keys() | candidate.keys()
-            )
+            summary["architecture"] = _architecture(doc, paths)
             if doc["architecture"]["affected"]:
                 name = f"attempts/{m['attempt']:03d}/verification.json"
                 saved = json.loads(
@@ -134,7 +150,7 @@ def prepare(run: Run, *, standalone: bool):
                 summary["untrusted_design_proposal"] = saved["design_proposal"]
         summary["maintenance"] = dict(
             documentation=doc["documentation"],
-            guides=doc["guides"],
+            guides=[p for p in doc["guides"] if p in paths],
             reason=doc["reason"],
             challenge="Check changed public behavior, examples and defaults against the mapped guide. Cite concrete discrepancies.",
         )
