@@ -128,6 +128,21 @@ factory status --json
 
 Expect exit 0 and the JSON array `[]`. A populated queue has different results.
 
+## Describe a pull request
+
+Use the [repository template](../.github/pull_request_template.md).
+Name the affected users, the old and new behavior, and the reason for the change.
+For an internal change, explain the maintenance benefit instead.
+Describe the implementation briefly. Include required actions, migration and rollback when applicable.
+Remove unused sections and instructions.
+
+Give one reproducible check for a small change. For larger changes, map each
+material requirement to a check, an observation and public evidence.
+Distinguish local, simulated, hosted and human checks. Mark failed, pending and
+untested work explicitly. Identify the revision for earlier results.
+Do not present them as checks on the current head. State risks and review decisions.
+Link only approved public diagrams, visuals or benchmarks. Keep logs and private evidence local.
+
 ## PR self-verification
 
 The [advisory job](../.github/workflows/self-verify.yml) runs for changes to

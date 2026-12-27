@@ -828,13 +828,12 @@ def integrate(db, out, repo, path, p, key):
             require(
                 state.get("plan") == request, "Publication receipt identity changed"
             )
-            body = (
-                f"Closes #{d['number']}\n\nApproved scope: {len(changes)} files. "
-                f"{len(Task.load(run.path / 'task.toml').acceptance_criteria)} requirements. "
-                f"Independent verification and enforced review passed. Repairs: {len(r['attempts']) - 1}.\n\n"
-                f"Run {r['run_id']} · Candidate {request['candidate']}"
-            )
             if state["status"] != "submitted":
+                body = f"Closes #{d['number']}"
+                if state["status"] != "pr_uncertain":
+                    body, _ = drafts.pr_description.describe(
+                        run, request, changes, issue=d["number"]
+                    )
                 drafts.submit(
                     receipt,
                     request,
