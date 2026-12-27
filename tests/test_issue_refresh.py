@@ -430,7 +430,7 @@ def test_a09_no_update_when_uncertain(case, remote, monkeypatch, change):
 
 
 @pytest.mark.parametrize(
-    "change", ["tree", "approval", "ci", "decision", "base", "policy", "head"]
+    "change", ["tree", "approval", "ci", "decision", "base", "policy", "head", "auto"]
 )
 def test_a10_never_repeat_or_merge_changed_state(case, remote, change):
     s = remote
@@ -439,6 +439,8 @@ def test_a10_never_repeat_or_merge_changed_state(case, remote, change):
     s.tick()
     s.reviews.append(s.approval)
     s.checks.append(s.success)
+    if change == "auto":
+        case.pr["auto_merge"] = {"merge_method": "merge"}
     if change == "approval":
         s.approval["user"]["type"] = "Bot"
     if change == "ci":
@@ -455,6 +457,45 @@ def test_a10_never_repeat_or_merge_changed_state(case, remote, change):
     assert s.tick()["phase"] in ("held", "pending")
     assert s.writes == [UPDATE]
     assert len(s.requests) == len(case.checks) == 1
+
+
+def test_pending_refresh_resumes_exact_review(case, remote, monkeypatch):
+    available = True
+    reviewed = False
+    api = delivery.github.api
+
+    def withdraw(endpoint, *args, **kwargs):
+        nonlocal available
+        if reviewed and endpoint.endswith("/protection"):
+            available = False
+        return api(endpoint, *args, **kwargs)
+
+    def complete():
+        nonlocal reviewed
+        reviewed = True
+
+    def prerequisite(db, out, repo, policy, claim, action, **kwargs):
+        if action == "refresh" and not available:
+            raise delivery.Pending("Missing refresh snapshot")
+
+    remote.after_review = complete
+    monkeypatch.setattr(delivery.github, "api", withdraw)
+    monkeypatch.setattr(delivery, "prerequisite", prerequisite)
+    assert remote.tick()["reason"] == "Missing refresh snapshot"
+    assert remote.tick()["reason"] == "Missing refresh snapshot"
+    assert not remote.writes
+    saved = json.loads(
+        case.db.execute("SELECT evidence FROM issue_refreshes").fetchone()[0]
+    )
+    assert saved["review"]["verdict"] == saved["verification"]["status"] == "passed"
+    monkeypatch.setattr(delivery.github, "api", api)
+    available = True
+    remote.mode = "delayed"
+    assert remote.tick()["head"] == remote.previous
+    assert remote.tick()["head"] == remote.previous
+    assert remote.current == saved["expected"]
+    assert remote.writes == [UPDATE]
+    assert len(remote.requests) == len(case.checks) == 1
 
 
 def test_a10_interrupted_reservation(case, remote, monkeypatch):
@@ -494,9 +535,9 @@ def test_ordinary_approval_must_match_successful_check_revision(case, remote):
     claim = delivery.status(case.db, case.key)
     case.pr["base"]["sha"] = claim["base"]
     with pytest.raises(delivery.Pending, match="fresh human approval"):
-        delivery.checks(p, claim, case.pr)
+        delivery.merge_checks(p, claim, case.pr)
     remote.reviews[0]["commit_id"] = remote.previous
-    delivery.checks(p, claim, case.pr)
+    delivery.merge_checks(p, claim, case.pr)
     assert not remote.writes
 
 

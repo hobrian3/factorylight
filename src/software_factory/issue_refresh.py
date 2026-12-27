@@ -63,8 +63,38 @@ def approvals(p, d, pr, policy):
         raise Pending("Waiting for fresh human approval on current head")
 
 
+def refresh_commit(source, tree, previous, base, date=None):
+    expected = (
+        workspace.git(
+            source,
+            "-c",
+            "user.name=Software Factory",
+            "-c",
+            "user.email=software-factory@users.noreply.github.com",
+            "commit-tree",
+            tree,
+            "-p",
+            previous,
+            "-p",
+            base,
+            "-m",
+            "Refresh verified Factory change",
+            commit_date=date,
+        )
+        .decode()
+        .strip()
+    )
+    # The lease pins the old ref. This separate invariant forbids any rewrite.
+    require(
+        workspace.git(source, "show", "-s", "--format=%T %P", expected).decode().split()
+        == [tree, previous, base],
+        "Refresh is not the verified fast-forward",
+    )
+    return expected
+
+
 @contextmanager
-def evaluate(out, p, claim, run, base, plan, guard):
+def evaluate(out, p, claim, run, base, plan, guard, saved=None):
     selection = [p.checkout, p.maintenance_sha256] if p.maintenance_sha256 else None
     manifest, report = portable(run, maintenance_selection=selection)
     task = delivery.Task.load(run.path / "task.toml")
@@ -105,6 +135,16 @@ def evaluate(out, p, claim, run, base, plan, guard):
                 raise delivery.Hold(
                     "Renew refresh maintenance mapping approval"
                 ) from exc
+        if saved is not None:
+            require(
+                tree == saved["tree"]
+                and snapshot["candidate_sha256"] == saved["candidate"]
+                and refresh_commit(source, tree, previous, base, saved["commit_date"])
+                == saved["expected"],
+                "Verified refresh changed before dispatch",
+            )
+            yield source, ref, saved
+            return
         guard()
         result = replay.verify_snapshot(run, snapshot, run, manifest, replay=True)
         require(
@@ -163,38 +203,14 @@ def evaluate(out, p, claim, run, base, plan, guard):
             review.verdict == "passed" and not review.findings,
             "Fresh independent review required",
         )
-        expected = (
-            workspace.git(
-                source,
-                "-c",
-                "user.name=Software Factory",
-                "-c",
-                "user.email=software-factory@users.noreply.github.com",
-                "commit-tree",
-                tree,
-                "-p",
-                previous,
-                "-p",
-                base,
-                "-m",
-                "Refresh verified Factory change",
-            )
-            .decode()
-            .strip()
-        )
-        # The lease pins the old ref. This separate invariant forbids any rewrite.
-        require(
-            workspace.git(source, "show", "-s", "--format=%T %P", expected)
-            .decode()
-            .split()
-            == [tree, previous, base],
-            "Refresh is not the verified fast-forward",
-        )
+        expected = refresh_commit(source, tree, previous, base)
+        date = workspace.git(source, "show", "-s", "--format=%cI", expected)
         yield (
             source,
             ref,
             dict(
                 expected=expected,
+                commit_date=date.decode().strip(),
                 tree=tree,
                 candidate=snapshot["candidate_sha256"],
                 verification=result,
@@ -253,7 +269,11 @@ def refresh(db, out, repo, path, p, claim, run):
             )
             return evidence
         require(
-            claim["phase"] in ("refresh_uncertain", "pending"),
+            claim["phase"] == "pending"
+            or (
+                claim["phase"] == "refresh_uncertain"
+                and "dispatch_pending" not in evidence
+            ),
             "Refresh held for inspection",
         )
     else:
@@ -330,13 +350,24 @@ def refresh(db, out, repo, path, p, claim, run):
                 db, key, "refresh_reserved", "Single refresh reserved. Do not retry"
             )
         claim = delivery.status(db, key)
-        with evaluate(out, p, claim, run, evidence["base"], plan, guard) as (
-            source,
-            ref,
-            result,
-        ):
+    # Legacy receipts without a marker may already have dispatched. Only reconcile.
+    if not row or evidence.get("dispatch_pending") is True:
+        with evaluate(
+            out, p, claim, run, evidence["base"], plan, guard, evidence if row else None
+        ) as (source, ref, result):
             require(delivery.status(db, key) == claim, "Refresh reservation changed")
-            evidence.update(result)
+            if not row:
+                evidence.update(result, dispatch_pending=True)
+                with db:
+                    db.execute(
+                        "UPDATE issue_refreshes SET evidence=? WHERE run=?",
+                        (json.dumps(evidence), claim["run"]),
+                    )
+                    delivery.save(
+                        db, key, "pending", "Verified refresh awaiting dispatch"
+                    )
+                claim = delivery.status(db, key)
+            guard()
             delivery.prerequisite(
                 db,
                 out,
@@ -347,10 +378,16 @@ def refresh(db, out, repo, path, p, claim, run):
                 run=run,
                 refresh=evidence,
             )
+            pending = json.dumps(evidence)
+            del evidence["dispatch_pending"]
             with db:
-                db.execute(
-                    "UPDATE issue_refreshes SET evidence=? WHERE run=?",
-                    (json.dumps(evidence), claim["run"]),
+                require(
+                    db.execute(
+                        "UPDATE issue_refreshes SET evidence=? "
+                        "WHERE run=? AND evidence=?",
+                        (json.dumps(evidence), claim["run"], pending),
+                    ).rowcount,
+                    "Refresh reservation changed",
                 )
                 delivery.save(
                     db,
@@ -359,7 +396,6 @@ def refresh(db, out, repo, path, p, claim, run):
                     "Reconcile remote head. Never repeat update",
                 )
             claim = delivery.status(db, key)
-            guard()
             try:
                 delivery.remote_git(
                     source,

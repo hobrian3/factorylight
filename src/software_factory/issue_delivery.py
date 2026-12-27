@@ -638,6 +638,7 @@ def protection_policy(p):
 
 
 def checks(p, d, pr, *, refreshed=None):
+    """Check hosted CI and aggregate review state. Return policy for approval checks."""
     prefix = f"repos/{p.target}"
 
     def get(endpoint):
@@ -667,6 +668,7 @@ def checks(p, d, pr, *, refreshed=None):
     require(p.merge, "Ready for human review")
     protection = protection_policy(p)
     if refreshed is not None:
+        require(pr["auto_merge"] is None, "Auto-merge enabled after refresh")
         require(protection == refreshed, "Refresh protection changed")
     required = protection["required_status_checks"]
     runs = get("/commits/" + d["head"] + "/check-runs?per_page=100")
@@ -735,10 +737,6 @@ def checks(p, d, pr, *, refreshed=None):
         or (review["reviewDecision"] is None and no_approval),
         "Human approval required",
     )
-    if review["reviewDecision"] == "APPROVED":
-        from .issue_refresh import approvals
-
-        approvals(p, d, pr, protection)
     threads = review["reviewThreads"]
     require(
         threads["pageInfo"]["hasNextPage"] is False
@@ -751,6 +749,16 @@ def checks(p, d, pr, *, refreshed=None):
         pr["mergeable"] is True and pr["mergeable_state"] == "clean",
         "GitHub merge requirements pending",
     )
+    if review["reviewDecision"] == "APPROVED":
+        return protection
+
+
+def merge_checks(p, d, pr, *, refreshed=None):
+    protection = checks(p, d, pr, refreshed=refreshed)
+    if protection is not None:
+        from .issue_refresh import approvals
+
+        approvals(p, d, pr, protection)
 
 
 def publication_plan(run, p):
@@ -818,8 +826,6 @@ def integrate(db, out, repo, path, p, key):
     prefix = f"repos/{p.target}/pulls/"
 
     def authorize():
-        if not d["pr"]:
-            prerequisite(db, out, repo, p, d, "create", run=run)
         validate(repo, path, out, p, d, writing=True)
         if r["attempts"][-1].get("test_integrity"):
             drafts.verified(run)
@@ -827,6 +833,8 @@ def integrate(db, out, repo, path, p, key):
             Run.load(out, db, d["run"]).report == r,
             "Delivery evidence changed during publication",
         )
+        if not d["pr"]:
+            prerequisite(db, out, repo, p, d, "create", run=run)
 
     try:
         require(
@@ -923,21 +931,18 @@ def integrate(db, out, repo, path, p, key):
         )
         authorize()
         ordinary_paths(p, changes)
-        if refreshed:
-            checks(p, d, pr, refreshed=refreshed["protection"])
-        else:
-            checks(p, d, pr)
-        prerequisite(db, out, repo, p, d, "merge", run=run, refresh=refreshed)
+        merge_checks(p, d, pr, refreshed=refreshed["protection"] if refreshed else None)
         authorize()
         latest = github.api(prefix + str(d["pr"]), host=p.host)
         require(latest == pr, "PR changed during preflight")
         if refreshed:
-            checks(p, d, latest, refreshed=refreshed["protection"])
+            merge_checks(p, d, latest, refreshed=refreshed["protection"])
         require(head(p) == d["base"], "Base advanced. Human revalidation required")
         require(
             same_grant(repo, path, out, p, d),
             "Permission withdrawn",
         )
+        prerequisite(db, out, repo, p, d, "merge", run=run, refresh=refreshed)
         save(db, key, "merge_uncertain", "Reconcile remote state before continuing")
         result = github.api(
             prefix + str(d["pr"]) + "/merge",
@@ -1134,9 +1139,12 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                 if not same_grant(repo, path, out, p, d):
                     return False
                 prerequisites(check_roles(p, d, run.report))
-                prerequisite(db, out, repo, p, d, "execute")
                 validate(repo, path, out, p, d)
+                prerequisite(db, out, repo, p, d, "execute")
                 return True
+            except Pending as exc:
+                save(db, key, "queued", str(exc))
+                return False
             except Hold as exc:
                 save(db, key, "held", str(exc))
                 return False

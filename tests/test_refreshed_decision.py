@@ -1,0 +1,90 @@
+"""Bind offline action evidence to the reviewed tree, not its predecessor."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from software_factory import decisions, issue_delivery
+from software_factory.decision_rules import Gate, Snapshot
+from software_factory.execution import drafts
+
+
+@pytest.mark.parametrize("action", ["refresh", "merge"])
+def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch):
+    db = decisions.connect(tmp_path)
+    issue_delivery.schema(db)
+    old, new, base = (c * 40 for c in "abc")
+    before, after, grant, revision, manifest = (c * 64 for c in "12345")
+    head = old if action == "refresh" else new
+    run_id = "a" * 32
+    key = ["github.com", 5, 6]
+    run = SimpleNamespace(
+        report=dict(intake=key, issue_grant=dict(digest=grant)), _saved="{}"
+    )
+    local = dict(
+        attempt=1,
+        execution_type="live",
+        manifest_sha256=manifest,
+        candidate_sha256=before,
+    )
+    monkeypatch.setattr(decisions.evidence, "verified_source", lambda *a: (run, local))
+    monkeypatch.setattr(
+        drafts,
+        "verified",
+        lambda run: (None, dict(execution_type="live", provider="codex")),
+    )
+    record = dict(
+        base=base,
+        previous=old,
+        head=new if action == "merge" else None,
+        candidate=after,
+        tree="e" * 40,
+        grant_hash=grant,
+        manifest_sha256=manifest,
+        verification=dict(status="passed"),
+        review=dict(verdict="passed"),
+    )
+    with db:
+        db.execute(
+            "INSERT INTO issue_deliveries (host, repository, issue, revision, grant_hash, run, head, pr) VALUES (?,?,?,?,?,?,?,7)",
+            (*key, revision, grant, run_id, head),
+        )
+        db.execute(
+            "INSERT INTO issue_refreshes VALUES (?,?)", (run_id, json.dumps(record))
+        )
+        db.execute("CREATE TEMP TABLE tasks (id, status, report)")
+        db.execute("INSERT INTO tasks VALUES (?, 'passed', '{}')", (run_id,))
+    snapshot = Snapshot(
+        action=action,
+        valid_until="2030-01-01T00:00:00Z",
+        binding=dict(
+            repository_id=grant,
+            issue=6,
+            revision=revision,
+            base=base,
+            grant_sha256=grant,
+            policy_sha256=grant,
+            pr=7,
+            head=head,
+            attempt=1,
+            run_id=run_id,
+            candidate_sha256=after,
+        ),
+    )
+
+    def read():
+        return decisions.candidate(
+            tmp_path, db, None, None, Gate(action=action), snapshot, None
+        )
+
+    source = read()[0]["source"]
+    assert source["candidate_sha256"] == after and source["base_commit"] == base
+    assert source["original_manifest_sha256"] == manifest
+    assert source["verification_sha256"] == decisions.digest(
+        json.dumps(record["verification"]).encode()
+    )
+    snapshot.binding.head = "d" * 40
+    with pytest.raises(decisions.Blocked, match="pr_changed"):
+        read()
+    db.close()
