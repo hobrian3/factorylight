@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Software Factory — a check mark between code brackets on a factory</title>
+  <defs>
+    <linearGradient id="wall" x1="0" y1="0" x2="0.75" y2="1">
+      <stop stop-color="#2858bd"/>
+      <stop offset="1" stop-color="#142953"/>
+    </linearGradient>
+  </defs>
+  <g fill="#13bda7">
+    <rect x="92" y="14" width="10" height="10" rx="2"/>
+    <rect x="105" y="4" width="7" height="7" rx="1.5"/>
+  </g>
+  <path fill="#528aff" d="M86 61l2-28q0-3 3-3h15q3 0 3 3l3 28z"/>
+  <path fill="url(#wall)" d="M8 58q0-4 4-7l29-19q5-3 5 3v17l30-20q5-3 5 3v17h31q8 0 8 8v46q0 12-12 12H20q-12 0-12-12z"/>
+  <g fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#fff" d="M37 72 24 85l13 13m54-26 13 13-13 13"/>
+    <path stroke="#5bf4cf" d="m50 86 10 11 19-28"/>
+  </g>
+</svg>
