@@ -551,7 +551,7 @@ The default three modes allow up to five implementation calls and two reviews pe
 
 Executed experiments keep separate queues under `FACTORY_HOME/evaluations/ID`. `eval run` writes `validation.json`, paired `eval review` writes `evaluation.json` and `eval compare` writes `comparison.json`. A comparison plan writes no report. Consumers of `eval list` must read mode names instead of letters in `configs`. Missing usage and undefined rates are `null`.
 
-For `factory eval review --suite maintenance`, use a [private approval and held-out corpus](maintenance.md#calibrate-a-maintenance-reviewer). Read `report.json` and `calibration.json`. Scripted responses never qualify a model.
+For `factory eval review` with `--suite maintenance`, use a [private approval and held-out corpus](maintenance.md#calibrate-a-maintenance-reviewer). Read `report.json` and `calibration.json`. Scripted responses never qualify a model.
 
 ## Offline verification
 
