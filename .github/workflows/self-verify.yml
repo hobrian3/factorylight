@@ -1,0 +1,77 @@
+name: Factory self-verification
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'examples/**'
+      - 'benchmarks/**'
+      - '.factory/**'
+      - '.github/workflows/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '!**/*.md'
+permissions:
+  contents: read
+
+jobs:
+  self-verify:
+    name: Verify PR merge with released Factory (advisory)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Bind the merge to this event's base and head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          git fetch --no-tags origin "refs/pull/$NUMBER/merge"
+          test "$(git show -s --format='%H %P' FETCH_HEAD)" = "$GITHUB_SHA $BASE_SHA $HEAD_SHA"
+          git worktree add --detach "$RUNNER_TEMP/target" "$GITHUB_SHA"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: "0.13.3"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Install the pinned Linux release outside the target
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=software-factory-0.18.0-offline-linux-amd64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/hobrian3/software-factory/releases/download/v0.18.0/$archive" -o "$archive"
+          echo "fa73f92e73f044ed6fcedc546062b689a9f33996707c513b45f3f554963bb889  $archive" | sha256sum -c -
+          tar -xzf "$archive" software-factory-offline/wheels
+          uv venv --python 3.12 verifier
+          uv pip install --python verifier/bin/python --offline --no-index software-factory-offline/wheels/*.whl
+      - name: Build the check image from the base only
+        run: sh scripts/build-self-image.sh
+      - name: Verify the merge with the base profile
+        working-directory: ${{ runner.temp }}
+        env:
+          FACTORY_OFFLINE: '1'
+          FACTORY_UPDATE_CHECK: '0'
+        run: |
+          FACTORY_HOME=$(mktemp -d)
+          export FACTORY_HOME
+          report="$FACTORY_HOME/report.json"
+          profile="$GITHUB_WORKSPACE/.factory/config.toml"
+          digest=$(sha256sum "$profile")
+          status=0
+          verifier/bin/factory verify --repo target --verification "$profile" --json > "$report" || status=$?
+          jq -se --arg sha "$GITHUB_SHA" --arg digest "${digest%% *}" '
+            length == 1 and (.[0] | .base_commit == $sha and .verification_sha256 == $digest
+              and .agent == "none" and .mode == "development")' "$report" >/dev/null
+          jq -r '"Factory: \(.status) on `\(.base_commit)`", (.attempts[0].project_checks[] | "- \(.name): \(.status)")' "$report" >> "$GITHUB_STEP_SUMMARY"
+          test "$status" = 0
+          jq -e '.status == "passed"' "$report" >/dev/null
+      - name: Flag incomplete or failed verification
+        if: failure()
+        run: echo '::warning::Factory self-verification did not pass. Inspect the advisory job.'
