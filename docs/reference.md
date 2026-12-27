@@ -298,6 +298,123 @@ This example uses temporary state. For [durable findings and correction links](f
 
 Read the [evidence boundaries](architecture.md#verification) with the candidate, policy, verifier, clock and limitations. A signed measurement authenticates its source at evaluation time. It does not prove the measurement was accurate.
 
+### Action prerequisites
+
+`factory decision check ACTION --repo PATH [--issue ID] [--base REV] [--head SHA] [--run-id ID] [--candidate-sha256 DIGEST] [--out STATE] [--json]`
+
+`factory decision replay DECISION_ID [--out STATE] [--json]`
+
+Use a trusted installation, the approved base (default `HEAD`) and existing private
+state. Never execute the candidate in the decision job. An issue ID defaults to
+zero for standalone assessments. `--head`, `--run-id` and `--candidate-sha256`
+require the corresponding exact snapshot values. The commands do not contact
+providers or GitHub. `check` records a dated conclusion in `tasks.sqlite3`.
+A rejected or unreadable input can block before recording. `replay` reads a
+retained record, recomputes its conclusion and never grants current authority.
+
+| Action | Applicable inputs |
+|---|---|
+| `execute` | Issue revision and scope records. No candidate yet. |
+| `create` | Current independently verified delivery and enforced live review. No PR checks. |
+| `refresh` | Existing PR and old head, new base, freshly verified and reviewed candidate in the watcher. |
+| `merge` | Exact PR head and base. Require current hosted opinions separately from local observations. |
+| `release` | Signed artifact evidence for the selected build, never deployment observations. |
+| `deployment` | Signed deployment, approved artifact, environment, deployment ID and observations. |
+
+Start with the following `.factory/decisions.toml` in the **approved base**.
+Add only the applicable gates. Use owner-controlled changes to approve new
+bytes and [configure the private grant](github-delivery.md#preview-prerequisites).
+
+```toml
+version = 1
+[[gates]]
+action = "execute"
+events = { issue = "maintainer", scope = "operator" }
+
+[[gates]]
+action = "create"
+coverage = true
+maintenance = true
+
+[[gates]]
+action = "merge"
+events = { ci = "hosted", approval = "reviewer" }
+
+[[expected.requirements]]
+id = "R1"
+checks = ["data/standard"]
+boundary = ["data/exactly50"]
+negative = ["data/invalid"]
+```
+
+`coverage` and `maintenance` default to false. Supply all three case lists for
+coverage. Use `[]` when boundary or negative cases do not apply. Put the
+candidate-bound `factory trace` mapping in `mapping.toml` beside the snapshot.
+Set `mapping_sha256` to its exact digest. A missing or skipped observation
+cannot establish coverage. Static findings and reviewer judgments do not count
+as executed examples.
+
+For external stages set top-level `evidence_sha256` to the approved digest of
+`STATE/evidence/policy.toml`. Add `stages = ["build"]` to the release gate, for
+example. Use existing [evidence imports](#generalized-evidence-assessment) and map
+stage names to decision IDs under `decisions` in the snapshot. Build and
+deployment receipts must pass current signature, pointer and freshness checks.
+Keep the existing whole-policy `evidence readiness` interface for all stages.
+
+**Trusted input.** The operator or a trusted CI collector authenticates the
+source, checks ordering and protects the current snapshot outside the target.
+The collector must revoke stale snapshots when approvals, policy or grants
+change. A source label or a reference hash cannot authenticate a log. Use
+owner-only directories (0700) and regular files (0600). Same-user writers are
+trusted. Do not give the candidate access. Set `STATE` to `--out` or the
+Factory state directory. Under `STATE/decisions/CHECKOUT/`, write
+`ISSUE-ACTION.json`. Use the checkout identity, not GitHub's numeric repository ID.
+For execution, replace `binding` below with `decision_context` from the dry run.
+The abbreviated values and dates illustrate the shape only.
+
+```json
+{
+  "action":"execute", "valid_until":"2027-01-01T01:00:00Z",
+  "binding":{"issue":200,"revision":"<issue digest>","repository_id":"<checkout>","base":"<commit>","grant_sha256":"<grant digest>","policy_sha256":"<policy digest>"},
+  "events":{"issue":{"source":"maintainer","reference":"<receipt digest>","status":"passed","valid_until":"2027-01-01T01:00:00Z"}}
+}
+```
+
+The example deliberately omits `scope`. Add a real independent scope record,
+not a copy of the issue record. Each event needs a source matching policy, a
+SHA-256 reference, a status and UTC expiry. Only declare a required order
+with `before = [["authorization", "operation"]]` in a gate that selects both
+events. Supply `occurred_at` in UTC. Missing or equal times cannot prove order.
+Independent events need no relative timestamps. Only merge accepts `ci` and
+`approval`. Each needs its own observed `head`. Other supported events are
+`issue`, `scope`, `authorization` and `operation`.
+
+For all later bindings include `run_id`, `attempt` and `candidate_sha256` from
+the exact run. For refresh and merge include `pr` and `head`. For builds add
+`artifact_sha256` and `build_ref`. For deployment add `environment` and
+`deployment_id`. Standalone checks use issue 0, omit `revision` and use the
+private approval digest as `grant_sha256`. The collector owns that approval.
+
+```sh
+factory decision check execute --repo . --issue 200 --json
+factory decision check merge --repo . --issue 200 --base "$BASE" --head "$HEAD_SHA" --run-id "$RUN" --candidate-sha256 "$CANDIDATE" --json
+factory decision replay "$DECISION" --json
+```
+
+A protected CI job can consume `check` directly. Supply immutable identities
+from trusted CI context, not a PR body. Do not include that job among its own
+prerequisites. Check the exit code **and** require `historical=false`, the
+expected action and bindings, and `status=passed`. The existing workflow does
+not automatically opt in. Keep server branch protections and grants separate.
+
+`passed` exits 0, `failed` 1, `blocked` 2. `pending`, `human_required`,
+`advisory` and `inconclusive` exit 3. Invalid structure blocks first. A required
+failure takes precedence over missing records. Inspect `steps`, `reason`,
+`owner` and `next_action`. If CI reports B and approval reports A, request a
+review of B. Successful historical replay exits 0 even for an old failure.
+The offline snapshot is not a live poll. Only the watcher rechecks remote
+authority at the write boundary.
+
 ### Generalized evidence assessment
 
 This optional local assessment compares observations with an operator-approved policy for one candidate, artifact or deployment stage. It does not replace verification.
@@ -948,6 +1065,42 @@ FACTORY_OFFLINE=1 factory replay "$RUN_ID"
 
 Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. Pause intake and reconcile outstanding grants before restoring the previous reviewer for new work.
 
+### Public PR descriptions
+
+`factory draft RUN_ID` previews `body` and `description_notice` locally. When
+needed, specify `--target owner/repository --base main`. Preview is not submission.
+By default the original minimal body remains. To opt in, independently approve
+`pr-description.json` (0600) in that private run directory before publication.
+Match `candidate`, `parent`, `host`, `target` and `base` to the exact plan.
+Include the integer `issue` number for linked publication only. Example:
+
+```json
+{
+  "approved":true,"candidate":"<digest>","parent":"<commit>",
+  "host":"github.com","target":"sample/project","base":"main",
+  "change":{"audience":"queue operators","before":"Empty queues hid totals.","after":"They show zero.","why":"Operators can identify an empty queue."},
+  "checks":[{"expected":"Zero jobs","check":"Inspect an empty queue","source":"local","result":"pending"}],
+  "review":"A maintainer must confirm the output."
+}
+```
+
+Use `internal` instead of `change` for an internal benefit. Optional fields are
+`action`, `implementation`, `migration`, `risks`, `review` and `rollback`.
+`links` accepts `Diagram`, `Visual` or `Benchmark` for approved revision-pinned
+files in the destination's `docs` directory. For each executed result include
+`observation` and `evidence`. Use `local`, `simulated`, `hosted` or `human`
+as the source. Results are `passed`, `failed`, `pending` or `untested`. Earlier
+hosted observations require their `head` and never report current checks.
+
+Omit `template_sha256` to approve the standard sections. To use repository
+terminology pin `.github/pull_request_template.md` from the approved base by
+SHA-256. Only three plain headings and a three-column header are read. Do not
+substitute an incompatible template. Use manual review instead. Never copy
+private text or logs. The operator approves public facts, not proof of acceptance.
+Preview again after changes. Changing or removing the approval stops the cached
+body. A fresh attempt without approval restores minimal rendering.
+Pause delivery to prevent writes. Factory never edits the existing body.
+
 ### Public command index
 
 Each group name is also a command. The index excludes hidden and framework options.
@@ -956,6 +1109,7 @@ Each group name is also a command. The index excludes hidden and framework optio
 . update run draft status findings note-finding link-finding metrics inspect review replay resume worker onboard diff verify verify-image prepare doctor trace
 skills install list uninstall sync
 evidence evaluate readiness inspect replay
+decision check replay
 improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
 issues sync list draft watch run setup retry reconcile
 eval list run compare review

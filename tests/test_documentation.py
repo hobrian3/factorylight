@@ -221,8 +221,16 @@ def test_operator_guides():
             tomllib.loads(raw) for raw in re.findall(r"```toml\n(.*?)```", text, re.S)
         ]
 
-    _, policy, overrides = examples("github-delivery.md")
+    _, policy, gates, overrides = examples("github-delivery.md")
     grant = Grant.model_validate(policy | overrides)
+    assert not grant.decision_actions
+    configured = Grant.model_validate(policy | overrides | gates)
+    assert configured.decision_actions == ["execute", "create", "merge"]
+    assert not configured.enforce_decisions
+    from software_factory.decision_rules import Policy as Actions
+
+    actions = next(t for t in examples("reference.md") if "gates" in t)
+    assert Actions.model_validate(actions).expected.requirements[0].id == "R1"
     assert not (grant.execute or grant.publish or grant.merge)
     assert grant.issue_agents["200"]["reviewer"].agent == "copilot"
     from software_factory.harness.config import Harness

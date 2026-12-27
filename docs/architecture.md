@@ -376,6 +376,8 @@ Use [maintenance rules](maintenance.md#architecture-conformance) to catch drift.
 
 The [v0.18 simplification proposal](decisions/002-harness-boundaries.md) compares role selection, installation and benchmarks before and after the change. It preserves the separate delivery and production approval boundaries.
 
+The [v0.20 prerequisite proposal](decisions/004-delivery-prerequisites.md) separates protected reports from live grants. It illustrates the refresh, verification and production evidence paths.
+
 ### Local alternatives
 
 A comparison owns no delivery rights. It holds the existing worker lock

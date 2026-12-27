@@ -149,6 +149,38 @@ records new local evidence without changing the PR. A separate [PR refresh](#sta
 can update an existing Factory PR. An unclear plan or missing
 acceptance requires operator clarification.
 
+## Preview prerequisites
+
+First complete [one-time setup](#one-time-setup). Integrate an independently reviewed
+[decision policy](reference.md#action-prerequisites) on the protected base. Choose
+an issue ID, not its display number. Keep the runner checkout at the approved
+base for local previews. Use the checkout and state from `factory issues setup`.
+
+To include decisions in a new grant, add these **top-level** keys before any
+TOML tables. Replace the digest with the SHA-256 of the committed policy bytes.
+
+```toml
+decision_sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+decision_actions = ["execute", "create", "merge"]
+enforce_decisions = false
+```
+
+Run `factory issues run --repo . --policy "$policy" --dry-run`. This reads GitHub,
+not providers. Use the returned `decision_context` as the execution binding.
+Supply protected observations separately. Inspect `execution_decision` and the
+[offline report](reference.md#action-prerequisites). A missing snapshot blocks
+that report, not existing actions in report-only mode. **Report-only does not
+pause delivery.** Keep execution and publication disabled during observation.
+
+Only after separate approval, use `enforce_decisions = true` for new reservations.
+Add `refresh` to `decision_actions` if it needs an extra prerequisite. This does
+not enable `refresh_stale`. Changing the private policy changes the grant digest.
+Recreate bindings and start with new work. Never transplant a previous approval.
+Apply [pause and recovery](#pause-and-recovery) before revoking a record.
+An enforced non-pass prevents the selected action. Stop the watcher before
+rollback. Inspect pending writes and restore only an independently approved
+policy. Never remove private history to clear a hold.
+
 ## Issue agents
 
 Append these tables to the private policy **before** starting a batch. Replace
@@ -268,6 +300,11 @@ issue link and reviewed head must still match.
 Factory reserves a separate attempt in the private `tasks.sqlite3` table
 `issue_refreshes`. It applies the exact patch to a descendant base, compares
 the complete diff, runs pinned acceptance and requests an independent review.
+It repeats configured maintenance checks against the approved mapping on the
+new base. Missing evidence or a need for fresh design rationale stops refresh.
+The local-only stale recheck still excludes maintenance-bound candidates.
+A refreshed candidate cannot reuse old external stage or named coverage
+records. If you require these for refresh, plan for a new human-supervised run.
 It never asks the planner or implementer for repairs. Sensitive paths,
 conflicts, a changed patch, baseline-bound evidence or an inconclusive review
 require human handling. Factory never force-pushes or reopens a PR.
@@ -281,9 +318,12 @@ prevents a concurrent ref change or deletion from authorizing the update.
 The first-parent check limits the push to a fast-forward, never a rewrite.
 Allow the approved GitHub CLI identity to read and update the Factory branch.
 Factory checks the exact remote commit and tree even after a lost response. Inspect
-`factory issues list --repo .` and the PR on GitHub. A pending update permits
-read-only reconciliation, not a second update. A held or interrupted reservation
-requires human inspection. Do not delete the reservation. A second base advance
+`factory issues list --repo .` and the PR on GitHub. A queued execution wait can resume with the same run after the operator
+restores the missing prerequisite. A completed refresh awaiting its first
+dispatch can resume after reconstructing the identical candidate and commit.
+It reuses the completed review. After possible dispatch, only read-only
+reconciliation is safe. Never repeat the update. An interrupted reservation
+without verified evidence requires human inspection. Do not delete the reservation. A second base advance
 requires human handling. The original publication receipt and `issues reconcile`
 refer to the original head, not the refreshed one.
 
