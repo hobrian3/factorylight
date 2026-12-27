@@ -336,13 +336,6 @@ def surface(mapping, node, version=VERSION):
     }
 
 
-def visible_guide(text):
-    """Ignore HTML comments without changing evidence line numbers or pinned bytes."""
-    return re.sub(
-        r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m[0].count("\n"), text, flags=re.S
-    )
-
-
 def analyze(files, gaps, config, version=VERSION):
     issues = {}
     functions = {}
@@ -526,7 +519,7 @@ def analyze(files, gaps, config, version=VERSION):
             finding("DOC_GUIDE", guide, 1, interface.symbol)
             continue
         if version >= 3:
-            text = visible_guide(text)
+            text = architecture.visible_guide(text)
         node = trees.get(interface.source, {}).get(interface.symbol)
         if not node:
             finding(

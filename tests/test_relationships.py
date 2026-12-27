@@ -137,6 +137,20 @@ def test_unsupported_edge_does_not_prove_removal(project, statement):
         )
 
 
+def test_inline_comment_hides_rationale(project):
+    base = record(project, "pass\n", diagram())
+    config, digest = rules.policy(project, base)
+    hidden = record(project, IMPORT, diagram(USES, f"\nNotes: <!--\n{WHY}\n-->"))
+    report = rules.evaluate(project, "fixture", base, hidden, config, digest)
+    assert report["status"] == "failed"
+    assert [f["rule"] for f in report["findings"]] == ["ARCH_RATIONALE"]
+    visible = record(project, IMPORT, diagram(USES, f"\nNotes: <!-- one -->\n{WHY}"))
+    assert (
+        rules.evaluate(project, "fixture", base, visible, config, digest)["status"]
+        == "reported"
+    )
+
+
 def test_invisible_changes_do_not_explain_removal(project):
     base = record(project, IMPORT, diagram(USES, WHY))
     for reason in [

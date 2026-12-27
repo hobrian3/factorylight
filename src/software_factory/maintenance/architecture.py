@@ -122,14 +122,17 @@ def _fence(lines, fence):
     return []
 
 
+def visible_guide(text):
+    """Ignore HTML comments without changing evidence line numbers or pinned bytes."""
+    return re.sub(
+        r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m[0].count("\n"), text, flags=re.S
+    )
+
+
 def _markdown(text):
     """Yield prose lines and complete Mermaid fences, not examples inside code."""
-    lines = enumerate(text.splitlines(), 1)
+    lines = enumerate(visible_guide(text).splitlines(), 1)
     for line, raw in lines:
-        if raw.lstrip().startswith("<!--"):
-            if "-->" not in raw:
-                next((s for _, s in lines if "-->" in s), None)
-            continue
         if match := re.match(r" {0,3}(`{3,}|~{3,})(.*)", raw):
             fence, language = match.groups()
             block = _fence(lines, fence)
@@ -154,7 +157,7 @@ def _documentation(text):
                     edges[match.groups()] = n
                 elif not statement.startswith("%%"):
                     unsupported.append(set(re.findall(r"\w+", statement)))
-        elif match := _REASON.fullmatch(content.partition("<!--")[0]):
+        elif match := _REASON.fullmatch(content):
             start, arrow, end, reason = match.groups()
             words = frozenset(re.findall(r"[^\W\d_]+", reason.casefold()))
             reasons.setdefault((start, end), []).append((arrow, words, line))

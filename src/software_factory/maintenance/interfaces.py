@@ -3,7 +3,7 @@
 import ast
 import re
 
-from . import rules
+from . import architecture, rules
 
 _FUNCTION = (ast.FunctionDef, ast.AsyncFunctionDef)
 _ROW = re.compile(r"^\| `([^`]+)` \| `([^`]*)` \|")
@@ -94,6 +94,30 @@ def _positionals(node):
     return result
 
 
+def _constraints(node):
+    """Retain per-argument type and Option constraints, not the checked default."""
+    if not isinstance(node, _FUNCTION):
+        return {}
+    args = node.args
+    offset = len(args.args) - len(args.defaults)
+    constraints = {}
+    for i, arg in enumerate(args.args):
+        default = args.defaults[i - offset] if i >= offset else None
+        keywords = default.keywords if isinstance(default, ast.Call) else ()
+        constraints[arg.arg] = (
+            ast.dump(arg),
+            sorted(ast.dump(k) for k in keywords if k.arg not in ("default", "help")),
+        )
+    return constraints
+
+
+def _unsupported_change(previous, node):
+    if _positionals(previous) != _positionals(node):
+        return True
+    old, new = _constraints(previous), _constraints(node)
+    return any(old[name] != new[name] for name in old.keys() & new.keys())
+
+
 def _dynamic_options(node):
     return any(
         isinstance(part, ast.Call)
@@ -159,7 +183,7 @@ def _evidence(item, after, current, gaps, values, removed):
         if text is None:
             _record(current, gaps, "DOC_GUIDE", path, 1, item.symbol)
             continue
-        text = rules.visible_guide(text)
+        text = architecture.visible_guide(text)
         for line, content in enumerate(text.splitlines(), 1):
             row = _ROW.match(content)
             if row and row[1] in keys:
@@ -261,7 +285,7 @@ def _mapped(item, before, after, previous, node, prior, values, current, gaps):
             _dynamic_options(node)
             or before is not None
             and not removed
-            and _positionals(previous) != _positionals(node)
+            and _unsupported_change(previous, node)
         )
     )
     if unsupported:

@@ -32,8 +32,9 @@ against selected class keys and literal types, label its fenced block `toml Gran
 Add `related = ["README.md"]` to check other guides for stale literal rows
 and flags without duplicating the table. Literal long option aliases are supported.
 The checker ignores HTML comments in mapped guides. It does not render Markdown.
-A changed required positional parameter needs review. A function alone cannot
-prove CLI registration in a full scan. Dynamic registration, short flags, custom
+Changed required positional parameters, option types and bounds need review.
+A matching default does not prove an explicit example value remains valid.
+A function alone cannot prove CLI registration in a full scan. Dynamic registration, short flags, custom
 converters, behavioral prose and unrelated languages need human review. Factory also [checks its public command index](reference.md#public-command-index).
 
 ## Check a change or a revision
@@ -293,7 +294,7 @@ locations and `architecture.imports` for other direct changes. A refactor within
 one group needs no diagram change. `no_update_required` covers imports only.
 
 Use one directed `A --> B` per line in a fenced Mermaid flowchart in the
-mapped guide. Explain it outside the fence: `A -> B: reason in plain words`.
+mapped guide. Explain it outside fences and HTML comments: `A -> B: reason in plain words`.
 For removal, delete that edge and retain the flowchart.
 Write `A -/-> B: reason in plain words` on one line. A changed relationship requires an edge change
 and changed reasoning with at least three distinct words. `ARCH_DIAGRAM` and

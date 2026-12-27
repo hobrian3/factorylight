@@ -70,6 +70,38 @@ def test_default_and_base_policy(factory, repo):
     )
 
 
+@pytest.mark.parametrize("option", ["typer.Option(1, max=4)", "1"])
+def test_changed_option_bounds_need_review(repo, option):
+    import typer
+    from typer.testing import CliRunner
+
+    configure(repo)
+    annotation = "int" if option != "1" else "Annotated[int, typer.Option(max=4)]"
+    source = f"@app.command()\ndef run(limit: {annotation} = {option}): pass\n"
+    (repo / "Guide.md").write_text(
+        "`demo run`\n| `demo run --limit` | `1` |\n\ndemo run --limit 4\n"
+    )
+    path = repo / "processor.py"
+    path.write_text(source)
+    base = commit(repo)
+    path.write_text(source.replace("max=4", "max=2"))
+    report = inspect_revision(repo, commit(repo), base)
+    # Exercise a trusted equivalent command, not code read from the sample Git tree.
+    for maximum, explicit in [(4, 0), (2, 2)]:
+        app = typer.Typer()
+
+        @app.command()
+        def run(limit: int = typer.Option(1, max=maximum)):
+            typer.echo(limit)
+
+        runner = CliRunner()
+        omitted = runner.invoke(app, [])
+        assert omitted.exit_code == 0 and omitted.stdout.strip() == "1"
+        assert runner.invoke(app, ["--limit", "4"]).exit_code == explicit
+    assert report["status"] == "unverified"
+    assert report["interfaces"][0]["status"] == "unverified"
+
+
 def test_hidden_default_cannot_qualify_a_guide(repo):
     configure(repo)
     policy = repo / rules.CONFIG
