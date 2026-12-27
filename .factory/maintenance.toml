@@ -1,6 +1,40 @@
 version = 1
-exclude = ["vendor","generated"]
+exclude = ["vendor", "generated"]
 suggestions = true
+
+# Advisory semantics only. High-risk results always need a human decision.
+[rubric.boundaries]
+domain = "architecture"
+risk = "high"
+requirement = "Compare actual direct dependencies and external integrations with the approved boundaries. Identify forbidden or incorrect dependencies."
+
+[rubric.diagrams]
+domain = "architecture"
+risk = "high"
+requirement = "Check that diagrams show the required components, directed relationships and trust boundaries of the implementation."
+
+[rubric.guides]
+domain = "documentation"
+risk = "normal"
+requirement = "Compare documented defaults and capabilities with implemented behavior. Identify unsupported claims."
+
+[rubric.examples]
+domain = "documentation"
+risk = "normal"
+requirement = "Check that example commands, arguments and expected output agree with actual usage."
+
+# Path changes need judgment about reader actions, trust and external systems.
+[review_paths]
+".github/workflows" = "docs/development.md"
+".factory/config.toml" = "docs/reference.md"
+".factory/maintenance.toml" = "docs/maintenance.md"
+"scripts/offline" = "docs/reference.md"
+"scripts/offline.py" = "docs/reference.md"
+"src/software_factory/distribution.py" = "docs/reference.md"
+"src/software_factory/issue_delivery.py" = "docs/github-delivery.md"
+"src/software_factory/traceability.py" = "examples/spans/README.md"
+"src/software_factory/evidence_rules.py" = "docs/reference.md"
+"examples" = "examples/README.md"
 
 [release]
 guide = "docs/reference.md"
@@ -13,11 +47,95 @@ source = "src/software_factory/cli.py"
 symbol = "worker"
 command = "factory worker"
 guide = "docs/reference.md"
+related = ["docs/cleanup.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "verify"
+command = "factory verify"
+guide = "docs/reference.md"
+related = ["README.md", "docs/getting-started.md", "docs/final-image.md", "examples/events/README.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "verify_image"
+command = "factory verify-image"
+guide = "docs/reference.md"
+related = ["docs/final-image.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "status"
+command = "factory status"
+guide = "docs/reference.md"
+related = ["docs/getting-started.md", "docs/development.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "inspect"
+command = "factory inspect"
+guide = "docs/reference.md"
+related = ["docs/getting-started.md", "docs/github-delivery.md", "examples/spans/README.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "evaluate_review"
+command = "factory eval review"
+guide = "docs/reference.md"
+related = ["docs/maintenance.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "metrics"
+command = "factory metrics"
+guide = "docs/reference.md"
+related = ["docs/development.md"]
+
+[[interfaces]]
+source = "src/software_factory/maintenance/__init__.py"
+symbol = "check"
+command = "factory maintenance check"
+guide = "docs/reference.md"
+related = ["docs/maintenance.md"]
+
+[[interfaces]]
+source = "src/software_factory/maintenance/__init__.py"
+symbol = "assess"
+command = "factory maintenance assess"
+guide = "docs/reference.md"
+related = ["docs/maintenance.md"]
+
+[[interfaces]]
+source = "src/software_factory/maintenance/__init__.py"
+symbol = "release"
+command = "factory maintenance release"
+guide = "docs/reference.md"
+related = ["docs/maintenance.md"]
+
+[[interfaces]]
+source = "src/software_factory/maintenance/__init__.py"
+symbol = "status"
+command = "factory maintenance status"
+guide = "docs/reference.md"
+related = ["docs/maintenance.md"]
 
 [[interfaces]]
 source = "src/software_factory/issue_delivery.py"
 symbol = "Grant"
-settings = ["jobs", "batch", "retries", "merge", "publish"]
+settings = ["jobs", "batch", "retries", "merge", "publish", "execute", "revalidate_stale", "paused", "timeout"]
+guide = "docs/reference.md"
+related = ["docs/github-delivery.md"]
+
+[[interfaces]]
+source = "src/software_factory/harness/config.py"
+symbol = "Runtime"
+settings = ["cwd", "cpus", "memory_mb", "timeout_seconds"]
+guide = "docs/reference.md"
+
+[[interfaces]]
+source = "src/software_factory/harness/config.py"
+symbol = "Job"
+settings = ["required", "service", "dependencies"]
 guide = "docs/reference.md"
 
 [[boundaries]]
@@ -25,3 +143,72 @@ source = "src/software_factory/harness/config.py"
 decision = "docs/decisions/001-image-resolution.md"
 sha256 = "b301a26d8849a525461dbf1741b6d3dd3d0a96ec4de47d15fdfdce3b890571a2"
 forbidden = ["software_factory.agents", "software_factory.github", "..agents", "..github"]
+diagram = "docs/architecture.md"
+component = "Profile"
+relationships = {"..verification.engine" = "Engine", "software_factory.verification.engine" = "Engine"}
+
+[[boundaries]]
+source = "src/software_factory/execution/runner.py"
+decision = "docs/decisions/002-harness-boundaries.md"
+sha256 = "06d4c416981b2f03ad303163f90b957d3823e0544624525cf35e2efcf8a9a57a"
+forbidden = ["..github", "software_factory.github"]
+diagram = "docs/architecture.md"
+component = "Worker"
+relationships = {"..agents" = "Adapters", "software_factory.agents" = "Adapters", "..verification" = "Checks", "software_factory.verification" = "Checks", "..maintenance" = "Maintenance", "software_factory.maintenance" = "Maintenance"}
+
+[[boundaries]]
+source = "src/software_factory/agents/reviewer.py"
+decision = "docs/decisions/002-harness-boundaries.md"
+sha256 = "06d4c416981b2f03ad303163f90b957d3823e0544624525cf35e2efcf8a9a57a"
+forbidden = ["..github", "..execution", "..verification", "software_factory.github", "software_factory.execution", "software_factory.verification"]
+diagram = "docs/architecture.md"
+component = "Reviewer"
+relationships = {"..review_result" = "Verdict", "software_factory.review_result" = "Verdict"}
+
+[[boundaries]]
+source = "src/software_factory/verification/__init__.py"
+decision = "docs/decisions/002-harness-boundaries.md"
+sha256 = "06d4c416981b2f03ad303163f90b957d3823e0544624525cf35e2efcf8a9a57a"
+forbidden = ["..agents", "..github", "software_factory.agents", "software_factory.github"]
+diagram = "docs/architecture.md"
+component = "Checks"
+relationships = {".models" = "CheckTypes", "software_factory.verification.models" = "CheckTypes"}
+
+[[boundaries]]
+source = "src/software_factory/execution/drafts.py"
+decision = "docs/decisions/002-harness-boundaries.md"
+sha256 = "06d4c416981b2f03ad303163f90b957d3823e0544624525cf35e2efcf8a9a57a"
+forbidden = ["..agents.pi", "software_factory.agents.pi"]
+diagram = "docs/architecture.md"
+component = "Drafts"
+relationships = {"..github" = "GitHub", "software_factory.github" = "GitHub", ".review_policy" = "ReviewGate", "software_factory.execution.review_policy" = "ReviewGate"}
+
+[[boundaries]]
+source = "src/software_factory/evidence.py"
+decision = "docs/decisions/002-harness-boundaries.md"
+sha256 = "06d4c416981b2f03ad303163f90b957d3823e0544624525cf35e2efcf8a9a57a"
+forbidden = [".agents", ".github", "software_factory.agents", "software_factory.github"]
+diagram = "docs/architecture.md"
+component = "Evidence"
+relationships = {".evidence_source" = "Provenance", "software_factory.evidence_source" = "Provenance", ".evidence_rules" = "Evaluation", "software_factory.evidence_rules" = "Evaluation"}
+
+[[boundaries]]
+source = "src/software_factory/maintenance/rules.py"
+decision = "docs/decisions/003-maintenance-evidence.md"
+sha256 = "62de5f02da1ef187814ca7bf685278ec6aaafa99abfeb4a1e40f461a086eadbc"
+forbidden = ["..agents", "..github", "software_factory.agents", "software_factory.github"]
+diagram = "docs/architecture.md"
+component = "Analyzer"
+relationships = {".architecture" = "Boundaries", "software_factory.maintenance.architecture" = "Boundaries", ".interfaces" = "Guides", "software_factory.maintenance.interfaces" = "Guides"}
+
+[[examples]]
+identity = "empty-metrics"
+file = "docs/development.md"
+heading = "## Check empty queue metrics"
+expected = { live = { completed = 0 }, replay = { matches = 0 } }
+
+[[examples]]
+identity = "empty-status"
+file = "docs/development.md"
+heading = "## Check empty queue status"
+expected = []

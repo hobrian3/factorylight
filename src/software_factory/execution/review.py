@@ -23,6 +23,53 @@ from .repair import handoff
 from .review_policy import assess, decide, validate_review
 
 
+def _architecture(doc, paths):
+    architecture = doc["architecture"].copy()
+    # Stored scans cover the repository, including historical v2 evidence.
+    for key in ("affected", "decisions", "diagrams"):
+        if key in architecture:
+            architecture[key] = [p for p in architecture[key] if p in paths]
+    # A shared diagram can describe excluded sources. Resolved findings may
+    # use the previous direction, and several sources can own the same edge.
+    owners = {}
+    for row in architecture.get("relationships", []):
+        if row.get("diagram") in paths:
+            for arrow in ("->", "-/->"):
+                symbol = f"{row['component']} {arrow} {row['target']}"
+                owners.setdefault((row["diagram"], symbol), set()).add(row["source"])
+    selected_edges = {edge for edge, sources in owners.items() if sources <= paths}
+    if "relationships" in architecture:
+        architecture["relationships"] = [
+            {
+                key: value
+                for key, value in row.items()
+                if key not in ("decision", "diagram") or value in paths
+            }
+            for row in architecture["relationships"]
+            if row["source"] in paths
+        ]
+    if "imports" in architecture:
+        architecture["imports"] = [
+            row for row in architecture["imports"] if row["source"] in paths
+        ]
+    findings = [
+        f
+        for f in doc["findings"]
+        if f["rule"].startswith("ARCH_")
+        and f["path"] in paths
+        and (f["rule"] != "ARCH_DESIGN" or f["symbol"] in paths)
+        and (
+            f["rule"] not in ("ARCH_DIAGRAM", "ARCH_RATIONALE")
+            or (f["path"], f["symbol"]) in selected_edges
+        )
+    ]
+    architecture["findings"] = [
+        {k: f[k] for k in ("rule", "path", "line", "symbol", "change")}
+        for f in findings[:20]
+    ]
+    return architecture
+
+
 def prepare(run: Run, *, standalone: bool):
     m = replay.recorded_manifest(run, running=not standalone)
     if run.report.get("execution_type") == "verification":
@@ -105,15 +152,9 @@ def prepare(run: Run, *, standalone: bool):
             "challenge": "Map each new or changed assertion in the diff to an approved requirement. Identify plausible wrong implementations that pass and material missing edge cases. Cite concrete evidence. Report ambiguous expectations as insufficient evidence. Flags alone prove no defect.",
         }
     if doc := m["original"].get("maintenance"):
+        paths = original.keys() | candidate.keys()
         if "architecture" in doc:
-            summary["architecture"] = dict(
-                doc["architecture"],
-                findings=[
-                    {k: f[k] for k in ("rule", "path", "line", "symbol", "change")}
-                    for f in doc["findings"]
-                    if f["rule"].startswith("ARCH_")
-                ][:20],
-            )
+            summary["architecture"] = _architecture(doc, paths)
             if doc["architecture"]["affected"]:
                 name = f"attempts/{m['attempt']:03d}/verification.json"
                 saved = json.loads(
@@ -122,7 +163,7 @@ def prepare(run: Run, *, standalone: bool):
                 summary["untrusted_design_proposal"] = saved["design_proposal"]
         summary["maintenance"] = dict(
             documentation=doc["documentation"],
-            guides=doc["guides"],
+            guides=[p for p in doc["guides"] if p in paths],
             reason=doc["reason"],
             challenge="Check changed public behavior, examples and defaults against the mapped guide. Cite concrete discrepancies.",
         )

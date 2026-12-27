@@ -31,12 +31,41 @@ jobs:
           uv sync --locked --no-dev
           git fetch --no-tags origin "refs/pull/$NUMBER/head"
           test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
-          export FACTORY_HOME="$(mktemp -d)"
+          FACTORY_HOME="$(mktemp -d)"
+          export FACTORY_HOME
           .venv/bin/factory maintenance check --base "$BASE_SHA" --head "$HEAD_SHA" --json > "$FACTORY_HOME/report.json" || status=$?
           python3 -I - "$FACTORY_HOME/report.json" <<'PY'
           import collections, json, sys
           report = json.load(open(sys.argv[1]))
           print(report["status"], report["reason"])
+          print('Base enforcement:', report.get('required', 'unverified'))
+          print('Policy changed:', report.get('policy_changed', 'unverified'))
           print(collections.Counter((f["rule"],f["change"]) for f in report["findings"]))
+          print('Architecture:', report.get('architecture', {}).get('impact', 'unverified'))
+          print('Documentation:', report.get('documentation', 'unverified'))
+          print('Independent review:', report.get('review_status', 'unverified'))
+          PY
+          exit "${status:-0}"
+      - name: Check approved snippets with the base CLI (advisory)
+        if: hashFiles('scripts/build-examples-image.sh') != ''
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FACTORY_UPDATE_CHECK: '0'
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          docker pull python:3.12-slim
+          sh scripts/build-python-image.sh
+          sh scripts/build-examples-image.sh
+          FACTORY_HOME="$(mktemp -d)"
+          export FACTORY_HOME FACTORY_OFFLINE=1
+          .venv/bin/factory maintenance check --base "$BASE_SHA" --head "$HEAD_SHA" --examples --json > "$FACTORY_HOME/examples.json" || status=$?
+          python3 -I - "$FACTORY_HOME/examples.json" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          print('Examples:', report.get('examples_status', 'unverified'))
+          for item in report.get('examples', []):
+              print(item['identity'], item['status'], item['reason'])
           PY
           exit "${status:-0}"

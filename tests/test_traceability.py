@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from software_factory import replay
 from software_factory.artifacts import Run, connect, write
+from software_factory.evidence import classify_run
 from software_factory.traceability import Mapping, assess, observations, trace
 from software_factory.workspace import git
 
@@ -143,6 +144,7 @@ def test_many_to_many_named_browser_and_data(recorded, monkeypatch):
     }
     result = assess(recorded, mapping(recorded))
     assert result["acceptance"] == "not_assessed"
+    assert result["unmapped"] is None
     assert result["source"]["patch_sha256"] == sha(b"")
     assert (
         result["source"]["candidate_sha256"]
@@ -171,6 +173,172 @@ def test_many_to_many_named_browser_and_data(recorded, monkeypatch):
     }
 
 
+def test_classification_rejects_misfiled_report(recorded):
+    from software_factory.cli import app
+
+    state = recorded.path.parent
+    foreign = "f" * 32
+    with closing(connect(state)) as db, db:
+        db.execute(
+            "INSERT INTO tasks SELECT ?,status,report FROM tasks WHERE id=?",
+            (foreign, recorded.path.name),
+        )
+    result = CliRunner().invoke(
+        app, ["inspect", foreign, "--out", str(state), "--classify"]
+    )
+    assert result.exit_code == 2 and "Incomplete run evidence" in result.output
+
+
+def test_classified_inspect_is_a_historical_projection(recorded):
+    from software_factory.cli import app
+
+    args = ["inspect", recorded.path.name, "--out", str(recorded.path.parent)]
+    invoke = CliRunner().invoke
+    assert "classification" not in json.loads(invoke(app, args).output)
+    result = invoke(app, [*args, "--classify"])
+    assert result.exit_code == 0, result.output
+    projection = json.loads(result.output)["classification"]
+    manifest = replay.recorded_manifest(recorded)
+    assert projection["candidate_sha256"] == manifest["candidate_sha256"]
+    assert projection["freshness"] == "historical"
+    (row,) = projection["evidence"]
+    assert row["properties"] == ["deterministic_execution"]
+    assert row["policy"] == recorded.report["verification_sha256"]
+    (recorded.path / "verification.toml").write_bytes(b"changed")
+    assert invoke(app, [*args, "--classify"]).exit_code == 2
+    assert "classification" not in json.loads(invoke(app, args).output)
+
+
+@pytest.fixture
+def delivery(recorded, repo):
+    report = recorded.report
+    candidate = replay.tree_hash(repo)
+    report.update(
+        execution_type="scripted", review_mode="advisory", candidate_sha256=candidate
+    )
+    attempt = report["attempts"][-1]
+    attempt["candidate_sha256"] = candidate
+    write(recorded.path / "attempts/001/verification.json", dict(attempt, output=""))
+    replay.record(recorded, repo, attempt)
+    return recorded
+
+
+def save_review(run, kind, **changes):
+    report = run.report
+    review = dict(
+        review_id="a" * 32,
+        run_id=report["run_id"],
+        candidate_sha256=report["candidate_sha256"],
+        attempt=1,
+        mode="advisory",
+        execution_type=kind,
+        base_commit=report["base_commit"],
+        patch_sha256=report["patch_sha256"],
+        status="completed",
+    )
+    review.update(changes)
+    for key in ("candidate_sha256", "run_id"):
+        if review[key] is None:
+            del review[key]
+    folder = run.path / "reviews"
+    folder.mkdir()
+    path = folder / (review["review_id"] + ".json")
+    write(path, review)
+    report["reviews"] = [dict(review, artifact_sha256=sha(path.read_bytes()))]
+    return path, review
+
+
+@pytest.mark.parametrize("kind", ["scripted", "live"])
+def test_review_classification_requires_bound_artifact(delivery, kind):
+    path, review = save_review(delivery, kind)
+    row = classify_run(delivery)["evidence"][-1]
+    assert row["properties"] == (
+        ["probabilistic_ai"] if kind == "live" else ["scripted"]
+    )
+    write(path, dict(review, attempt=2))
+    with pytest.raises(ValueError, match="integrity mismatch"):
+        classify_run(delivery)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"run_id": "b" * 32},
+        {"run_id": None},
+        {"candidate_sha256": None},
+        {"candidate_sha256": "0" * 64},
+        {"attempt": True},
+    ],
+)
+def test_foreign_or_incomplete_review_identity(delivery, changes):
+    save_review(delivery, "live", **changes)
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("candidate_sha256", "0" * 64),
+        ("patch_attempt", 2),
+        ("patch_sha256", "0" * 64),
+        ("base_commit", "0" * 40),
+    ],
+)
+def test_classification_checks_report_even_without_review(delivery, field, value):
+    delivery.report[field] = value
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+
+
+def test_legacy_delivery_without_attempt_digest_remains_inspectable(recorded):
+    from software_factory.cli import app
+
+    # Older deliveries recorded a tree digest on the report but not the attempt.
+    recorded.report.update(
+        execution_type="scripted",
+        candidate_sha256=replay.recorded_manifest(recorded)["candidate_sha256"],
+    )
+    state = recorded.path.parent
+    with closing(connect(state)) as db, db:
+        db.execute(
+            "UPDATE tasks SET report=? WHERE id=?",
+            (json.dumps(recorded.report), recorded.path.name),
+        )
+    args = ["inspect", recorded.path.name, "--out", str(state)]
+    invoke = CliRunner().invoke
+    assert invoke(app, [*args, "--classify"]).exit_code == 2
+    assert json.loads(invoke(app, args).output) == recorded.report
+
+
+def test_classification_requires_final_attempt_identity(delivery):
+    attempt = delivery.report["attempts"][-1]
+    delivery.report["attempts"].append(dict(attempt, number=2))
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+    delivery.report["attempts"].pop()
+    del attempt["candidate_sha256"]
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("exit_code", False), ("exit_code", 0.0), ("passed", True), ("total", 1.0)],
+)
+def test_passing_observations_require_integer_counts_and_exit_codes(field, value):
+    check = dict(
+        name="data",
+        status="passed",
+        exit_code=0,
+        checks=dict(passed=1, total=1, cases={"a": "passed"}),
+    )
+    target = check if field == "exit_code" else check["checks"]
+    target[field] = value
+    with pytest.raises(ValueError, match="invalid_check_results"):
+        observations(dict(status="passed", project_checks=[check]), 1)
+
+
 def test_cli_json_and_text(recorded, tmp_path):
     before = {
         p.relative_to(recorded.path.parent): p.read_bytes()
@@ -189,6 +357,109 @@ def test_cli_json_and_text(recorded, tmp_path):
         for p in recorded.path.parent.rglob("*")
         if p.is_file()
     }
+
+
+@pytest.fixture
+def approved(recorded, repo):
+    from software_factory.harness.requirements import coverage
+
+    run = recorded
+    plan = dict(
+        version=1,
+        spec="spec.md",
+        requirements=[
+            dict(id="R1", check_id="negative", baseline="expected_failure"),
+            dict(id="R2", check_id="boundary", baseline="must_pass"),
+        ],
+    )
+    before = dict(
+        status="failed",
+        project_checks=[
+            dict(
+                name="data",
+                status="failed",
+                checks=dict(
+                    passed=1, total=2, cases=dict(negative="failed", boundary="passed")
+                ),
+            )
+        ],
+    )
+    write(run.path / "baseline.json", before)
+    run.report.update(
+        requirements=plan,
+        baseline=before,
+        baseline_sha256=sha((run.path / "baseline.json").read_bytes()),
+    )
+    cases = [
+        dict(check_id=name, input=i, expected=i)
+        for i, name in enumerate(("negative", "boundary"))
+    ]
+    write(run.path / "cases.json", cases)
+    run.report["extra_inputs"]["cases.json"] = sha(
+        (run.path / "cases.json").read_bytes()
+    )
+    attempt = run.report["attempts"][-1]
+    attempt["project_checks"][1]["checks"] = dict(
+        passed=2, total=2, cases=dict(negative="passed", boundary="passed")
+    )
+    attempt["coverage"] = coverage(
+        plan, before, attempt, "attempts/001/verification.json#"
+    )
+    write(run.path / "attempts/001/verification.json", attempt)
+    replay.record(run, repo, attempt)
+    with closing(connect(run.path.parent)) as db:
+        saved = Run.load(run.path.parent, db, run.path.name)
+        saved.report = run.report
+        saved.save()
+    return run
+
+
+def test_trace_exposes_omitted_approved_links(approved, tmp_path):
+    raw = mapping(
+        approved, '[[requirements]]\nid="R1"\nchecks=["browser/test_visible"]'
+    )
+    text = cli(approved, tmp_path, raw)
+    assert text.exit_code == 0
+    assert "R2: unmapped approved check data/boundary" in text.output
+    report = assess(approved, raw)
+    assert report["acceptance"] == "not_assessed"
+    assert report["unmapped"] == [
+        {"id": "R1", "check": "data/negative"},
+        {"id": "R2", "check": "data/boundary"},
+    ]
+    raw = mapping(
+        approved, '[[requirements]]\nid="R1"\nchecks=["data/negative", "data/boundary"]'
+    )
+    assert assess(approved, raw)["unmapped"] == [{"id": "R2", "check": "data/boundary"}]
+
+
+@pytest.mark.parametrize(
+    "defect", ["missing", "count", "coverage", "browser", "exit", "baseline"]
+)
+def test_trace_rejects_internally_inconsistent_pass(approved, repo, defect):
+    attempt = approved.report["attempts"][-1]
+    browser, data, _ = attempt["project_checks"]
+    if defect == "missing":
+        data["checks"] = dict(total=1, passed=1, cases={"negative": "passed"})
+    elif defect == "count":
+        data["checks"]["passed"] = 1
+    elif defect == "coverage":
+        attempt["coverage"]["patch_sha256"] = "a" * 64
+    elif defect == "baseline":
+        approved.report["baseline"]["project_checks"][0]["checks"]["cases"].pop(
+            "negative"
+        )
+    elif defect == "browser":
+        browser["checks"]["test_other"] = "AssertionError"
+    else:
+        data["exit_code"] = 1
+    write(approved.path / "attempts/001/verification.json", attempt)
+    replay.record(approved, repo, attempt)
+    with pytest.raises(ValueError, match="invalid_check_results"):
+        assess(
+            approved,
+            mapping(approved, '[[requirements]]\nid="R1"\nchecks=["data/negative"]'),
+        )
 
 
 def test_command_exit_never_supports_requirement(recorded):

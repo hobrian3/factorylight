@@ -2,6 +2,11 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.19.0 — Incremental architecture and guide checks
+
+- Review changes to direct Python imports in mapped components with Mermaid diagrams and rationale. Record a guide decision for each changed interface.
+- Opt into isolated checks. Extend regression coverage for the maintenance watcher. [Release notes](.github/releases/v0.19.0.md)
+
 ## v0.18.0 — Architecture simplification and consolidation
 
 - Make global skill links explicit. Select evaluation modes separately from providers. Deprecate restricted Pi review for new policies without rerouting existing work. Fix improvement command help exits. [Release notes](.github/releases/v0.18.0.md)

@@ -4,30 +4,23 @@ import json
 import tomllib
 from pathlib import Path
 
-from pydantic import Field
-
 from .. import updates
-from ..agents.reviewer import LIVE_REVIEWERS, ReviewInput
-from ..models import Model, Text
+from ..agents.reviewer import LIVE_REVIEWERS
 from ..review_result import ReviewResult
-from . import rules
+from . import rubric, rules
 from .cleanup import digest, private, require
 
 
-class Permission(Model):
-    repository: Text
-    triggers: list[Text]
-    paths: list[Text] = Field(min_length=1, max_length=10)
-    budget: int = Field(ge=1, le=10)
-    timeout: int = Field(ge=10, le=120)
-    agent: Text
-    model: Text | None = None
+def _validate_snapshot(verdict, findings):
+    require(
+        verdict != "passed" or not findings, "A snapshot pass must have no findings"
+    )
 
 
 def review(db, repo, root, path, result, trigger, valid):
     path = Path(path).absolute()
     raw = private(repo, path)
-    grant = Permission.model_validate(tomllib.loads(raw))
+    grant = rubric.Permission.model_validate(tomllib.loads(raw))
     owner = result["repository"]
     head = result["head"]
     require(
@@ -38,13 +31,30 @@ def review(db, repo, root, path, result, trigger, valid):
     )
     config, policy = rules.policy(root, head)
     require(policy == result["policy"], "Maintenance policy changed")
+    binding = None
+    if config.rubric:
+        result["semantic"]["reason"] = "calibration_required"
+        binding = rubric.calibrated(repo, config, policy, grant)
+        result["semantic"].update(identity=binding, reason="review_incomplete")
+    elif grant.policy_sha256 is not None:
+        require(grant.policy_sha256 == policy, "Review policy changed")
     files, gaps, _ = rules.snapshot(root, head, config)
     context = {name: files.get(name) for name in grant.paths}
     require(
         not gaps and all(context.values()) and len(json.dumps(context)) <= 48000,
         "Check approved review paths and 48k context limit",
     )
-    key = digest([owner, head, policy, trigger, digest(raw), rules.VERSION])
+    key = digest(
+        [
+            owner,
+            head,
+            policy,
+            trigger,
+            digest(raw),
+            rules.VERSION,
+            *([binding] if binding else []),
+        ]
+    )
     db.execute(
         "CREATE TABLE IF NOT EXISTS maintenance_reviews(owner TEXT,id TEXT PRIMARY KEY,grant_id TEXT,body TEXT)"
     )
@@ -58,8 +68,12 @@ def review(db, repo, root, path, result, trigger, valid):
                 row[0],
                 "Previous review uncertain. Inspect before renewing authorization",
             )
-            return json.loads(row[0])
+            receipt = json.loads(row[0])
+            _validate_snapshot(receipt["verdict"], receipt["findings"])
+            return receipt
         require(not updates.offline(), "Offline. Use saved reviews only")
+        if trigger == "scheduled":
+            require(valid and valid(), "Watcher grant changed")
         require(
             db.execute(
                 "SELECT count(*) FROM maintenance_reviews WHERE owner=? AND grant_id=?",
@@ -72,19 +86,13 @@ def review(db, repo, root, path, result, trigger, valid):
             "INSERT INTO maintenance_reviews VALUES(?,?,?,NULL)",
             (owner, key, digest(raw)),
         )
-    request = ReviewInput(
-        task=None,
-        base_commit=head,
-        patch_sha256=digest(context),
-        diff="",
-        original={},
-        candidate=context,
-        verification={
-            "maintenance_snapshot": True,
-            "status": "unverified",
-            "trigger": trigger,
-        },
-    )
+    request = rubric.request(context, head, config.rubric, trigger)
+    if binding:
+        require(
+            binding == rubric.calibrated(repo, config, policy, grant),
+            "Calibration changed",
+        )
+    require(not updates.offline(), "Offline. Use saved reviews only")
     if trigger == "scheduled":
         require(valid and valid(), "Watcher grant changed")
     require(raw == private(repo, path), "Review grant changed")
@@ -95,7 +103,16 @@ def review(db, repo, root, path, result, trigger, valid):
         and (trigger != "scheduled" or valid()),
         "Invalid review or changed permission",
     )
-    assessment = ReviewResult.model_validate_json(response)
+    if binding:
+        require(
+            binding == rubric.calibrated(repo, config, policy, grant),
+            "Calibration changed",
+        )
+        result["semantic"]["reason"] = "unsupported_assessment"
+        assessment = rubric.parse(response, context, config.rubric)
+    else:
+        assessment = ReviewResult.model_validate_json(response)
+    _validate_snapshot(assessment.verdict, assessment.findings)
     findings = []
     for item in assessment.findings:
         require(
@@ -109,8 +126,10 @@ def review(db, repo, root, path, result, trigger, valid):
                 rule="REVIEW",
                 path=item.file,
                 line=item.line,
-                symbol=item.category + "-" + str(item.line),
+                symbol=f"{item.rule if binding else item.category}-{item.line}",
                 severity="advisory",
+                reviewer_severity=item.severity,
+                confidence=item.confidence,
                 source="reviewer",
                 change="present",
                 action=item.recommendation,
@@ -123,11 +142,20 @@ def review(db, repo, root, path, result, trigger, valid):
                 example=item.suggested_test,
             )
         )
+        if binding:
+            findings[-1].update(
+                criterion=item.rule,
+                requirement=config.rubric[item.rule].requirement,
+                expected=item.expected,
+                observed=item.observed,
+                reference="line_matched",
+            )
     receipt = dict(
         id=key,
         agent=grant.agent,
         model=grant.model,
         verdict=assessment.verdict,
+        summary=assessment.summary,
         findings=findings,
     )
     with db:

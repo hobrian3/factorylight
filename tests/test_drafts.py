@@ -266,6 +266,46 @@ def test_draft_integrity(factory, remote, monkeypatch, tmp_path, item):
     assert not remote.calls
 
 
+@pytest.mark.parametrize("allowed", range(4), ids=["tree", "commit", "branch", "pr"])
+def test_withdrawal_stops_next_draft_write(
+    factory, remote, tmp_path, monkeypatch, allowed
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    writes = []
+
+    def api(endpoint, payload=None, *, host):
+        if endpoint == "user":
+            return {}
+        if endpoint == "repos/" + TARGET:
+            result = dict(
+                id=77,
+                default_branch="main",
+                full_name=TARGET,
+                permissions=dict(push=True),
+            )
+        else:
+            result = remote(endpoint, payload, host=host)
+        if payload is not None:
+            writes.append(endpoint.removeprefix("repos/" + TARGET + "/"))
+        if len(writes) == allowed and approval.exists():
+            approval.unlink()
+        return result
+
+    monkeypatch.setattr(drafts.github, "api", api)
+    _, approval = drafts.github.location(remote.repo)
+    factory(
+        "onboard", "--repo", remote.repo, "--approve-drafts", "github.com/" + TARGET
+    )
+    assert approval.exists()
+    key = factory(*remote.args).split()[1]
+    assert not approval.exists()
+    assert writes == ["git/trees", "git/commits", "git/refs", "pulls"][:allowed]
+    assert json.loads(factory("inspect", key))["status"] == "passed"
+    receipt = json.loads(factory("draft", key))["publication"]
+    assert "GitHub approval changed" in factory("draft", key, "--submit", code=2)
+    assert json.loads(factory("draft", key))["publication"] == receipt
+
+
 def test_stale_base(factory, remote):
     remote.base = "a" * 40
     key = factory(*remote.args, *OPTIONS).split()[1]

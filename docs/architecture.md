@@ -92,6 +92,23 @@ Project commands can test, lint, or build the candidate. Required commands must 
 
 `factory verify` checks a disposable snapshot of local edits without calling an agent. It uses the working-tree contents even when the index holds a different version. See [local inputs](reference.md#local-verification) and [profiles](reference.md#project-setup).
 
+### What verification evidence establishes
+
+The [classification view](reference.md#evidence-classification) describes existing evidence. It is not another acceptance engine. Properties can overlap.
+
+| Property | Authority and limit |
+| --- | --- |
+| `deterministic_execution` | Apply the approved checks or policy to the bound candidate or recorded inputs. This does not guarantee repeatable application output. |
+| `deterministic_static` | Check the configured maintenance rules against snapshots. Unknown relationships still need review. |
+| `measured_runtime` | A producer supplied measurements. Inspect units, samples, windows and freshness for each required observation. |
+| `authenticated_external` | A verified signature bound the producer receipt to the evidence digest. This is not a guarantee of accuracy. |
+| `probabilistic_ai` | A live opinion can veto under enforced review. It cannot excuse missing or failed checks. A `scripted` fixture tests the path only. |
+| `human_reviewed` | The cleanup record describes explicit operator approval of a particular plan, not independent acceptance of its implementation. |
+
+For probabilistic applications, require trusted observations of the relevant tool calls, state transitions, authorization, output schema, retries, side effects and resource limits. Evaluate the recorded values at the stated clock. Replay cannot establish the current deployment or predict another response.
+
+[Maintenance rubrics](maintenance.md#calibrate-a-maintenance-reviewer) separate citation checks and held-out scoring from judgment. The operator must independently adjudicate live claims. High-risk findings and unsupported conclusions remain for humans. No score authorizes a repair, release or deployment.
+
 ## Generalized evidence boundary
 
 The optional [evidence assessment](reference.md#generalized-evidence-assessment) evaluates one approved stage without changing existing verification or action permissions. Stages cover candidates, artifacts and deployments.
@@ -155,7 +172,7 @@ Candidate code runs in Docker with a read-only source mount, masked Git metadata
 
 ### Provider boundaries
 
-Each live agent runs in a separate process outside the checkout and receives selected text. The coding agent can receive failure diagnostics. A reviewer receives the task, criteria, diff, selected sources, guidance, and check outcomes. Private implementation messages and trusted test code stay out of the review request. [Provider](reference.md#live-agents) and [evidence details](reference.md#browser-checks)
+Each live agent runs in a separate process outside the checkout and receives selected text. The coding agent can receive failure diagnostics. A reviewer receives the task, criteria, diff, selected sources, guidance, and check outcomes. For maintenance version 3, the managed review includes dependency details only for selected sources. The complete static report stays in private state. Private implementation messages and trusted test code stay out of the review request. [Provider](reference.md#live-agents) and [evidence details](reference.md#browser-checks)
 
 ## State and recovery
 
@@ -271,6 +288,51 @@ checkpoint separately from Factory improvement observations. A per-target file
 lock covers history reconciliation and analysis. No write transaction spans
 GitHub or parsing. Commit the scan result, exact covered IDs and timestamp
 together. Incomplete history or analysis cannot advance the checkpoint.
+
+The [assurance decision](decisions/003-maintenance-evidence.md) separates
+static comparison, isolated examples and independent judgment. These arrows
+represent selected **direct Python imports**, not calls, approval or data flow.
+The [mapping](../.factory/maintenance.toml) names each source and module prefix.
+
+```mermaid
+flowchart LR
+  Profile --> Engine
+  Worker --> Adapters
+  Worker --> Checks
+  Worker --> Maintenance
+  Reviewer --> Verdict
+  Checks --> CheckTypes
+  Drafts --> ReviewGate
+  Drafts --> GitHub
+  Evidence --> Provenance
+  Evidence --> Evaluation
+  Analyzer --> Boundaries
+  Analyzer --> Guides
+```
+
+Profile -> Engine: Resolve the local image identity before execution.
+
+Worker -> Adapters: Obtain bounded proposals without delegating acceptance.
+
+Worker -> Checks: Verify the reconstructed candidate independently.
+
+Worker -> Maintenance: Compare the candidate under its approved mapping.
+
+Reviewer -> Verdict: Parse structured advice without granting publication.
+
+Checks -> CheckTypes: Share check and verification contracts.
+
+Drafts -> ReviewGate: Require a matching review before publication.
+
+Drafts -> GitHub: Submit only after separate authorization and identity checks.
+
+Evidence -> Provenance: Bind the approved receipt to a verified candidate.
+
+Evidence -> Evaluation: Apply stage rules without controlling deployment.
+
+Analyzer -> Boundaries: Compare selected imports with decision and diagram evidence.
+
+Analyzer -> Guides: Explain the reader impact of interface changes.
 
 ### Approved maintenance
 

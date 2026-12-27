@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import typer
 
-from .artifacts import Run, connect, now
+from .artifacts import Run, connect, now, outcome_fields
 from .evidence_rules import Evidence, Policy, Receipt, evaluate, strict_json
 from .evidence_source import private, read, source
 from .observations import home
@@ -324,6 +324,143 @@ def readiness_report(folder, db, run_id, policy, decisions, fixture):
     )
 
 
+def classify_run(run):
+    """Describe retained evidence only. Do not change the saved verdict or its inputs."""
+    from .execution.review_policy import validate_review
+    from .replay import read_checked, recorded_manifest
+
+    manifest = recorded_manifest(run)
+    environment = manifest["environment"]
+    original = manifest["original"]
+    report = run.report
+    number = len(report["attempts"])
+    attempt = report["attempts"][-1]
+    artifacts = manifest["artifacts"]
+    candidate = manifest["candidate_sha256"]
+    patch = artifacts["change.patch"]
+    name = f"attempts/{number:03d}/verification.json"
+    if name not in artifacts:
+        raise ValueError("Missing final candidate verification")
+    saved = json.loads(read_checked(run.path / name, artifacts[name]))
+    # Local verification records the tree digest only in the manifest. Delivery
+    # histories without candidate identities remain readable via plain inspect.
+    local = report.get("execution_type") == "verification"
+    if (
+        manifest["run_id"] != run.path.name
+        or not re.fullmatch(r"[0-9a-f]{32}", manifest["run_id"])
+        or not isinstance(candidate, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", candidate)
+        or manifest["base_commit"] != report["base_commit"]
+        or manifest["repo"] != report["repo"]
+        or any(
+            type(value) is not int or value != number
+            for value in (
+                manifest["attempt"],
+                report.get("patch_attempt"),
+                attempt["number"],
+                saved["number"],
+            )
+        )
+        or patch != artifacts[f"attempts/{number:03d}/change.patch"]
+        or any(item["patch_sha256"] != patch for item in (report, attempt, saved))
+        or any(outcome_fields(item) != original for item in (attempt, saved))
+        or any(
+            item.get("candidate_sha256") != candidate
+            for item in (report, attempt, saved)
+            if not local or "candidate_sha256" in item
+        )
+    ):
+        raise ValueError("Verification does not match the recorded candidate")
+    rows = [
+        dict(
+            properties=["deterministic_execution"],
+            method="recorded_verification",
+            origin=run.report["manifest_sha256"],
+            policy=manifest["artifacts"]["verification.toml"],
+            verifier=environment["verifier_sha256"],
+            version=environment["packages"]["software-factory"],
+            status=original["status"],
+            limitation="Replay requires compatible inputs. Command success alone does not prove behavior.",
+        )
+    ]
+    if scan := original.get("maintenance"):
+        rows.append(
+            dict(
+                properties=["deterministic_static"],
+                method="maintenance",
+                origin=scan["repository"],
+                policy=scan["policy"],
+                version=scan.get("version"),
+                status=scan["status"],
+                limitation="Only configured static relationships and claims.",
+            )
+        )
+    if cleanup := manifest.get("cleanup"):
+        rows.append(
+            dict(
+                properties=["human_reviewed"],
+                method="operator_scope_approval",
+                origin=cleanup["approval"]["digest"],
+                at=cleanup["approval"]["approved"],
+                limitation="Local operator approval of the plan only. Not proof of identity or result review.",
+            )
+        )
+    for review in run.report.get("reviews", []):
+        if review.get("standalone") or review.get("attempt") != manifest["attempt"]:
+            continue
+        if (
+            type(review["attempt"]) is not int
+            or review.get("run_id") != manifest["run_id"]
+            or review.get("candidate_sha256") != candidate
+            or report.get("candidate_sha256") != candidate
+        ):
+            raise ValueError("Review evidence does not match the verified candidate")
+        validate_review(run, review, manifest)
+        rows.append(
+            dict(
+                properties=["probabilistic_ai"]
+                if review.get("execution_type") == "live"
+                else ["scripted"]
+                if review.get("execution_type") == "scripted"
+                else [],
+                method="review",
+                origin=review["artifact_sha256"],
+                policy=review.get("policy"),
+                verifier=review.get("provider"),
+                version=review.get("model"),
+                at=review.get("started"),
+                status=review["status"],
+                limitation="Recorded judgment only. No substitution for required checks.",
+            )
+        )
+    return dict(
+        candidate_sha256=manifest["candidate_sha256"],
+        attempt=manifest["attempt"],
+        freshness="historical",
+        evidence=rows,
+    )
+
+
+def classify_stage(record):
+    receipt = record["receipt"]
+    properties = ["deterministic_execution"]
+    if any(o["status"] == "measured" for o in record["evidence"]["observations"]):
+        properties.append("measured_runtime")
+    if not record["simulated"] and record.get("producer_key_sha256"):
+        properties.append("authenticated_external")
+    return dict(
+        properties=properties,
+        method="stage_policy",
+        origin=receipt["producer"],
+        candidate_sha256=receipt["candidate_sha256"],
+        policy=receipt["policy_sha256"],
+        verifier="evidence",
+        version=record["evaluator_version"],
+        at=record["evaluated_at"],
+        limitation="Reproduce the policy decision at this clock, not the observation or current deployment.",
+    )
+
+
 def checked_database(state):
     require(state.is_absolute() and state.resolve() == state, "unsafe_state")
     private(state.stat())
@@ -353,6 +490,8 @@ def command(out, fixture, as_json, action, *args):
             connection = readonly(state)
         with closing(connection) as db:
             result = action(folder, db, *args)
+        if "receipt" in result:
+            result["classification"] = classify_stage(result)
         code = 0 if result["historical"] else EXITS[result["decision"]]
     except (
         ValueError,

@@ -25,11 +25,22 @@ Map one top-level Python function per command. Use literal defaults and conventi
 long flags derived from parameter names. For a settings class, replace `command`
 with `settings = ["jobs"]` listing public fields. Add a backticked command name
 and one row per default using the [reference table format](reference.md#maintenance).
-Defaults are JSON literals
-or symbolic references such as `@DEFAULT`. To validate a partial TOML example
+Use JSON strings, booleans, null and nonnegative scalar numbers for literal
+defaults. A name such as `@DEFAULT` checks the reference, not its value.
+Use `required` for a required option. Computed and container defaults need review. To validate a partial TOML example
 against selected class keys and literal types, label its fenced block `toml Grant`.
-Dynamic registration, aliases, custom converters, behavioral prose and unrelated
-languages need human review. Factory also [checks its public command index](reference.md#public-command-index).
+Add `related = ["README.md"]` to check other guides for stale literal rows
+and flags without duplicating the table. Literal long option aliases are supported.
+For an implicit `bool` option, examples can use `--classify` or `--no-classify`.
+Document the default once under `--classify`. An explicit `--classify` declaration
+does not imply a negative flag.
+The checker ignores HTML comments in mapped guides. It does not render Markdown.
+Changed required positional parameters, option types and bounds need review.
+A change to a mapped setting's type or `Field` constraints also needs review,
+even if its default stays the same.
+A matching default does not prove an explicit example value remains valid.
+A function alone cannot prove CLI registration in a full scan. Dynamic registration, short flags, custom
+converters, behavioral prose and unrelated languages need human review. Factory also [checks its public command index](reference.md#public-command-index).
 
 ## Check a change or a revision
 
@@ -46,6 +57,8 @@ Land the reviewed `.factory/maintenance.toml` on the target branch **before**
 enabling the PR check. The checker reads policy from `--base`. If only the
 head has a mapping, it exits 2 with `missing_history_policy_or_analysis`.
 Confirm the file exists at the target revision as well as checking history.
+`policy_changed` signals a proposed edit, not authorization. A full `assess`
+uses that revision's own mapping. Use it for previews, not as the PR gate.
 
 ## Cover every pull request
 
@@ -54,8 +67,21 @@ Factory's [hosted workflow](../.github/workflows/maintenance.yml) uses
 checker and policy, then fetches the public PR ref anonymously as Git objects.
 It verifies both SHAs without checking out candidate code or using provider
 credentials. Review workflow edits separately because the PR can change the
-workflow itself. Fork runs may need approval. Resolve merge conflicts before
-expecting a run.
+workflow itself. Check `Base enforcement` and `Policy changed` in the static
+step. A policy-only change can pass without an approval. Protect the workflow
+and policy separately. Fork runs may need approval. Resolve merge conflicts
+before expecting a run.
+
+The separate advisory step runs `check --examples` against the approved base
+CLI. For local use, [prepare the image](development.md#prepare-the-optional-documentation-examples)
+from trusted source. Each `[[examples]]` record pins a file, heading, identity
+and expected JSON. Only `empty-metrics` and `empty-status` are supported.
+The checker matches the complete snippet before executing fixed arguments in
+a fresh, networkless container without host mounts. It never evaluates Markdown
+as shell input. Check `examples_status` and each `examples` entry separately:
+`not_run` is not a pass. An explicit run returns 1 on mismatch and 2 if
+unavailable, unless a static failure takes precedence. Rebuild the trusted
+image after an approved CLI change. A base run does not test the PR binary.
 
 For a different repository,
 copy the [read-only CI example](../examples/github-actions/maintenance.yml) into
@@ -98,11 +124,19 @@ change. Inspect the documentation decision and reviewer evidence with
 
 ## Interpret results
 
-Report mode adds no rejection. Only after local qualification, optionally set
-`enforce = ["DOC_DEFAULT"]` above the mapping tables and renew the digest.
-A selected violation fails the candidate, missing required evidence holds it.
-Other selectable rules are DOC_GUIDE, DOC_CONFIG, DOC_COMMAND, DOC_OPTION and
-DOC_LINK and DOC_INSTALL. Branch counts, complexity over ten and nesting over four stay advisory.
+Report mode adds no rejection. Qualify rules on a disposable approved base.
+Check a clean change, a violation, its correction and missing evidence. For
+example, set `enforce = ["DOC_DEFAULT", "DOC_GUIDE"]` before the first table,
+including `[review_paths]` and `[release]`. Check both an incorrect default
+and a deleted guide. `DOC_DEFAULT` alone does not require guide presence.
+After approval, apply the tested selection on the target and renew the digest.
+Remove the selection through the same review process to return to report mode.
+
+A selected violation fails the candidate. Missing required evidence holds it.
+`DOC_COMMAND` and `DOC_OPTION` need a command mapping. `DOC_CONFIG` needs a
+settings mapping. `DOC_INSTALL` needs release metadata. `DOC_LINK` checks
+local links without an interface mapping. Branch counts, complexity over ten
+and nesting over four stay advisory.
 Only byte-identical unique moves retain complexity history. Edited moves can
 look like new functions. List generated and vendor paths explicitly in exclude.
 Check output for omitted files, gaps and inherited debt. Exit 1 indicates
@@ -113,6 +147,15 @@ Read `status`, `reason` and `findings` together. An unverified check cannot
 establish that the change is clean. A full assessment lists existing problems.
 A PR check distinguishes introduced, worsened, pre-existing and resolved
 findings. Inspect the measured values before proposing a refactor.
+
+Read `interfaces` for each affected symbol, source lines, guide decision and
+evidence. An unmapped Python command or new field of a mapped settings class
+needs review. Use a top-level `[review_paths]` table to map an exact file or
+directory to a guide, for example `".github/workflows" = "docs/development.md"`.
+Inspect `path_reviews` for the first 32 changed files per mapping and the total.
+These are unverified impacts, not findings of architectural drift. Check runtime
+behavior, infrastructure, external services and claims against separate evidence.
+A `reported` static scan does not mean examples or review passed.
 
 ### Decide whether a guide needs work
 
@@ -196,10 +239,15 @@ rechecks stable major tags ending in `.0.0` during preparation. The command
 records a private assessment without changing the watcher checkpoint or Git.
 
 ```sh
-factory maintenance release v0.18.0 --repo . --revision HEAD --json
+factory maintenance release v0.19.0 --repo . --revision HEAD --examples --json
 ```
 
-For an optional independent review, put the following in a private mode 600
+For a designated release, verify the example image against the reviewed build.
+Record an independent engineering review of the exact diff, reports and diagrams.
+The optional provider review covers selected snapshot files, not the diff.
+If unavailable, mark that review outstanding. Never infer approval from exit zero.
+For Factory or any policy with a rubric, [calibrate the reviewer](#calibrate-a-maintenance-reviewer) first.
+Only **without a rubric**, use this shorter grant in a private mode 600
 file outside all checkouts. Substitute the repository value from status and
 select only non-sensitive tracked Python or Markdown files. Check the full
 contents before sharing them with the provider. Keep acceptance and operator
@@ -215,7 +263,7 @@ timeout = 90
 ```
 
 Only after authorizing a potentially billable call, run
-`factory maintenance release v0.18.0 --revision HEAD --review-policy "$private/review.toml" --json`.
+`factory maintenance release v0.19.0 --revision HEAD --examples --review-policy "$private/review.toml" --json`.
 For scheduled review add `scheduled` to the triggers and set the top-level
 `maintenance_review` in the private watcher policy to that absolute file path.
 Keep both options absent to disable calls. Codex and Copilot use the existing
@@ -225,6 +273,174 @@ A repeated request for the same trigger and revision reads saved evidence.
 An interrupted request retains its reservation. Inspect provider history
 before renewing permission. Check `review_status` for unverified evidence.
 A reviewer cannot install rules or change a deterministic verdict.
+
+## Calibrate a maintenance reviewer
+
+Start at the repository root with a reviewed, committed `HEAD`. The
+[Factory policy](../.factory/maintenance.toml) defines `boundaries`, `diagrams`,
+`guides` and `examples`. For another application, add one table per criterion
+(up to 16) to `.factory/maintenance.toml`. For example:
+
+```toml rubric
+[rubric.boundaries]
+domain = "architecture"
+risk = "high"
+requirement = "Keep stdout writes outside run."
+```
+
+Choose `architecture` or `documentation` and `normal` or `high` before testing.
+A rubric grants no calls. PR checks do not request a reviewer.
+
+### Prepare private inputs
+
+Set `private` to an absolute directory outside all worktrees and Git metadata.
+Use mode 0700 and operator-owned regular files (0600, no symlinks, UTF-8 with
+LF, at most 16,384 bytes each). Keep labels independent of the reviewer.
+Reserve unseen examples for evaluation, separate from prompt development.
+
+Create `cases.json` as an array of 4–20 distinct file maps wrapped as below.
+Include at least one clean control and one single-defect case per criterion.
+Use nonempty text and relative paths. These two rows illustrate the example
+criterion, not a complete corpus:
+
+```json
+[
+  {"files":{"app.py":"def run():\n    print(0)"},"expected":{"file":"app.py","line":2,"rule":"boundaries","severity":"high","mechanism":"print","consequence":"stdout"}},
+  {"files":{"app.py":"def run():\n    return 0"},"expected":null}
+]
+```
+
+Label a nonblank line from 1. Choose `critical`, `high`, `medium` or `low`.
+Use short, specific mechanism and consequence phrases (each at most 160 characters).
+Inspect **every** case before disclosure. Live evaluation sends the case files
+and rubric, not the labels. The grant's `paths` restrict snapshot review, not cases.
+
+Copy `repository` and `checkout_policy` from `factory maintenance status --repo . --json`
+into `repository` and `policy_sha256`. Use `sha256sum "$private/cases.json"`
+for `corpus_sha256`. Replace all placeholders in `$private/eval.toml`, including
+absolute paths and the approved model ID. The thresholds shown are the defaults.
+
+```toml review
+repository = "REPOSITORY"
+triggers = ["evaluation"]
+agent = "codex"
+model = "MODEL_ID"
+paths = ["app.py"]
+budget = 1
+timeout = 90
+policy_sha256 = "POLICY_SHA256"
+corpus = "/private/path/cases.json"
+corpus_sha256 = "CORPUS_SHA256"
+
+[thresholds]
+precision = 0.90
+recall = 0.90
+false_positive_rate = 0.05
+severity_accuracy = 0.90
+consistency = 0.90
+```
+
+### Evaluate and inspect evidence
+
+First test scoring without a provider. Omit `--responses` for an all-pass
+control. For replay, supply a private JSON array with one response per case
+in corpus order. Each repeat reuses those responses.
+
+```sh
+factory eval review --suite maintenance --approval "$private/eval.toml" --repeat 2 --responses "$private/responses.json" --json
+```
+
+Example response for the first row:
+
+```json
+{"schema_version":1,"verdict":"changes_requested","summary":"Unexpected output",
+ "findings":[{"rule":"boundaries","category":"architecture","severity":"high",
+ "file":"app.py","line":2,"evidence":"print(0)","expected":"Return without output",
+ "observed":"Direct print call","impact":"The caller gets unexpected stdout",
+ "description":"run writes output","recommendation":"Return the value",
+ "suggested_test":"Capture stdout during run and check that it is empty"}]}
+```
+
+Use `architecture` for architecture and `requirements` for documentation.
+Evidence must match the complete source line after trimming whitespace.
+A detection requires `changes_requested`, the exact file, line and rule,
+plus case-insensitive matches for both phrases in `observed` and `impact`, respectively.
+A clean `passed` response has no findings. A citation does not prove the claim.
+Literal scoring can miss paraphrases or reward misleading text.
+
+Only after explicit approval for billable calls, set `model` to the grant's
+model ID. Match the agent too. For five cases and two repeats:
+
+```sh
+factory eval review --suite maintenance --approval "$private/eval.toml" --repeat 2 --live --review-agent codex --model "$model" --max-calls 10 --json
+```
+
+Set `--max-calls` to cases × repeats (at most 40 per invocation).
+Use 2–10 repeats to measure consistency. `budget` (1–10) covers snapshot
+reviews only. `timeout` is 10–120 seconds per request.
+
+For live evaluation, use an absolute `--out` path outside all worktrees and
+Git metadata. Avoid symbolic links in the state path. Factory checks the
+destination before the first call and before it writes private evidence.
+Inspect `report.json` and `calibration.json` under the returned `directory`.
+Compare case outcomes, failures, abstentions, latency and available usage.
+Do not infer costs from missing usage. Check finding precision, candidate
+recall, severity accuracy among detections and repeat consistency against
+the minima. Extra findings reduce precision. Consistency compares outcomes,
+verdicts and finding locations, categories, rules and severities, not prose.
+The control false-positive rate must not exceed its maximum.
+Any high-risk criterion requires **100% overall recall** and human snapshot
+review. Factory's rubric therefore keeps `review_status` unverified even on a pass.
+
+Failures, abstentions, undefined rates or missing repeats leave qualification
+`unverified`. Scripted results never qualify, even with `quality = met`.
+Execution failures or `below_threshold` quality return 1. Otherwise an
+unverified qualification returns 2. A live `met` result returns 0, not approval.
+A small corpus cannot establish general accuracy or provider stability.
+
+### Authorize a snapshot or withdraw approval
+
+Verify the provenance of the live receipt and inspect the held-out results.
+Live evaluation saves `claims.json` beside `calibration.json`. Keep both in the
+original private directory. Claims include calibration identity, case, iteration,
+verdict, location, source line, rule, category, severity, expected and observed
+behavior and impact. Treat these as sensitive source data. The generated claims
+file has a separate 8 MiB input limit. Do not link it or edit the results.
+An independent reviewer must compare each claim with its case and label.
+Check negations, spurious matches and missed paraphrases. Withhold approval if a
+literal score misrepresents the findings. Compare `sha256sum` of that file with
+`metrics.claims_sha256`. Pin this digest as `adjudicated_sha256` only after review.
+Hashes do not authenticate the evaluator. Require `execution_type = live`
+and both `quality` and `qualification` equal to `met`. Nothing installs the
+receipt automatically. After independent approval, copy `eval.toml` to
+`review.toml` with mode 0600. Replace the trigger with `triggers = ["release"]`.
+Select the actual files needed to judge every rule. Add these top-level fields
+**before** `[thresholds]`, using the absolute receipt path and its `sha256sum`:
+
+```toml review
+calibration = "/private/path/evaluations/ID/calibration.json"
+calibration_sha256 = "CALIBRATION_SHA256"
+adjudicated_sha256 = "REVIEWED_CLAIMS_SHA256"
+```
+
+Follow [the release procedure](#prepare-a-release) for release or scheduled use.
+Inspect `semantic`, `review_status` and advisory findings separately from static
+results. History distinguishes different rubric criteria on the same source line.
+Use the full scan for individual claims about the same criterion and line.
+Factory checks the private claims before it reserves a call, before dispatch
+and after the response. It checks case order and citations, then recomputes
+counts, rates and consistency against the pinned labels. A missing file, stale
+pin or score mismatch leaves review unverified. Restore the original approved
+files or obtain fresh calibration. Do not lower thresholds to clear a failure.
+A matching score does not prove intent, authorship or human approval.
+Older receipts without bound verdicts and citations remain historical only.
+Recalibrate when repository identity, agent, model, policy, rubric, corpus,
+thresholds, timeout, scorer, reviewer or adapter source, prompt or schema changes. Reassess representativeness if
+scope or provider behavior changes. Use fresh held-out cases after tuning.
+
+To withdraw approval, stop the watcher and remove `maintenance_review` from
+its private policy. Omit `--review-policy` and retire the grants. Preserve
+private evidence and reservations. Continue static checks without a reviewer.
 
 ## Live qualification plan
 
@@ -242,7 +458,7 @@ A reviewer cannot install rules or change a deterministic verdict.
 
 Follow [the decision template](architecture.md#architecture-decisions).
 The [Factory mapping](../.factory/maintenance.toml) pins the Markdown bytes
-and forbids named Python imports in a specific source file. Set the digest
+and uses `forbidden` to restrict named Python imports in a specific source file. Set the digest
 using `sha256sum` after design approval. The example is a proposed policy.
 An edited decision cannot grant itself approval on a PR. A full assessment
 trusts the selected revision's reviewed policy. Keep mapping edits protected.
@@ -250,9 +466,31 @@ trusts the selected revision's reviewed policy. Keep mapping edits protected.
 By default the rules report drift. To require the static checks, set
 `enforce = ["ARCH_DESIGN", "ARCH_IMPORT"]` above all tables in the approved
 mapping. The first checks the record digest and section structure. The second
-matches exact module names and descendants, using literal relative or
-absolute spelling. List both forms. Dynamic loading, transitive dependencies,
+requires a nonempty `forbidden` list on at least one boundary. It matches
+exact module names and descendants, using literal relative or absolute spelling. List both forms. Dynamic loading, transitive dependencies,
 semantic contradictions and benchmark quality need independent review.
+
+For each documented boundary, map `component`, `diagram` and `relationships`
+as in the [policy](../.factory/maintenance.toml). Multiple import prefixes can
+identify one target. Inspect `architecture.relationships` for before and after
+locations and `architecture.imports` for other direct changes. A refactor within
+one group needs no diagram change. `no_update_required` covers imports only.
+
+Use one directed `A --> B` per line in a fenced Mermaid flowchart in the
+mapped guide. Explain it outside fences and HTML comments: `A -> B: reason in plain words`.
+For removal, delete that edge and retain the flowchart.
+Write `A -/-> B: reason in plain words` on one line. A changed relationship requires an edge change
+and changed reasoning with at least three distinct words. `ARCH_DIAGRAM` and
+`ARCH_RATIONALE` check that structure, not rendering or truth. Review the
+actual design against the [decision](decisions/003-maintenance-evidence.md).
+
+1. Keep the approved record intact. Propose a new decision if the design changes.
+2. Review the new record and its digest separately. Preview the new mapping
+   on a trusted revision in report mode. Map future relationships before use.
+3. Land the approved mapping on the base first. Renew affected private grants.
+   Compare the implementation and diagram against that base, not its own policy.
+4. Test a real violation and its correction before enabling each rule. Revert
+   enforcement first for rollback. Retain approved history and watcher state.
 
 For a mapped source, include its decision in the task's read-only `context`.
 For managed issues, authorize the path in the private allowed list and

@@ -63,6 +63,8 @@ For permitted edits to existing Python tests, inspect `test_quality_flags` in ea
 
 `assertion_comparison_unavailable` indicates an unreadable, invalid or oversized base file (over 128,000 bytes). The comparison does not cover helper behavior or assertion methods such as `assertEqual`. Protected tests remain off limits.
 
+Nested definitions do not count as direct assertions. Check literal `or True` and `exit_only_check_behavior` warnings. Assert the payload or state when status alone is insufficient. Repeated calls can return different results. `read() != read()` alone is not a repeated-value warning.
+
 ### Pytest integrity
 
 For functional tasks, keep independent data or browser acceptance in an external version 1 profile. Add `commands` to its capabilities and select one required command by name. If it already exists, add only the last table.
@@ -140,7 +142,7 @@ For opt-in functional delivery, add `--requirements PATH` to `factory run`. See 
 
 If Factory rejects the mapping, compare spec headings and case IDs with the mapping locally. Check both directions for missing IDs. Check for duplicate IDs and collisions with runtime names too.
 
-The terminal and `factory inspect RUN_ID` show the latest coverage. Each completed attempt also records its own `coverage`, including the patch SHA-256, check IDs, baseline and candidate outcomes, and evidence references. Follow a run-relative file path and JSON Pointer after `#`. An absent result is `unverified`. Coverage counts passed requirements independently of the overall delivery verdict.
+The terminal and `factory inspect RUN_ID` show the latest coverage. Each completed attempt also records its own `coverage`, including the patch SHA-256, check IDs, baseline and candidate outcomes, and evidence references. Follow a run-relative file path and JSON Pointer after `#`. An absent result is `unverified`. Coverage counts passed mapped checks independently of the overall delivery verdict. It does not prove business satisfaction. Give each required negative or boundary scenario its own explicit ID and independent case. A review opinion cannot replace a named result.
 
 Keep the original approval files unchanged for resume. Changes to the mapping, spec, profile or data cases require a new submission. Replay uses pinned copies and rechecks only the candidate, with references into the separate replay JSON. The baseline and review stay historical. Runs without requirements have no coverage section.
 
@@ -162,11 +164,13 @@ checks = ["data/parent-link"]
 
 Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping supports up to 128 requirements with up to 128 links each, within 64,000 bytes. An aggregate project check such as `lint` remains `unverified` even when its command exits 0. The report shows evidence locations and labels each requirement `supported`, `failed` or `unverified`. Exit 0 means Factory produced a report, not that acceptance passed. Exit 2 indicates invalid inputs, unknown names or unusable evidence. No command runs against the candidate. The mapping changes no approval or saved result.
 
+`unmapped` lists approved ID/check pairs absent from this trace. `[]` means none are missing. `null` means there is no approved mapping to compare. A `supported` row describes only its listed observations. `acceptance` stays `not_assessed`. Inconsistent passing evidence returns 2. Check the candidate, baseline and approved cases before a new run.
+
 ## Check configuration
 
 | Type | Contract |
 | --- | --- |
-| Shared runtime | Set `image`, relative `cwd`, public literal `env`, up to 4 CPUs, 64–4096 MiB of memory, and a 1–300 second timeout. Write under `/tmp`. |
+| Shared runtime | Set `image`, relative `cwd` and public literal `env`. Use `cpus` (greater than 0 through 4, default 1), `memory_mb` (64–4096 MiB, default 512) and `timeout_seconds` (1–300, default 30). Write under `/tmp`. |
 | Commands | Use argument arrays. Set `required = false` for optional commands. A command with `service = true` joins the application over loopback after HTTP readiness. Service checks without Chromium need a cached `python:3.12-slim` probe. |
 | Data | Supply 1–32 trusted input and expected-output pairs. Each pair starts a new container. The timeout covers the whole check. |
 | Legacy pytest | The host fixture `execute(data)` sends JSON to the container's stdin. The command must exit 0 with a single JSON value across stdout and stderr. Tests must exercise the container and cannot skip checks. |
@@ -193,6 +197,8 @@ factory run --demo --repo examples/annotations/.demo --task examples/annotations
 
 Compare `attempts/NNN/verification.json` and the private `evidence/` directories. The first proposal saves to the wrong record and loses the selection on refresh.
 
+Set the application's `ready_url` to a loopback HTTP URL with an explicit port, such as `http://127.0.0.1:8000/`. The browser's `memory_mb` defaults to 1024 MiB.
+
 Playwright scenarios use a fresh context per test. The application starts once per verification. Chromium runs in a separate container restricted to the approved origin. Set `width` and `height`, and optionally `headless = false` for Xvfb. An optional `baseline` names a reviewed PNG. Replay never updates it.
 
 Use synthetic data. Screenshots and accessibility text may expose sensitive content. Set `retention`, `screenshots`, and `tracing` to `never`, `on-failure`, or `always`. Retention defaults to failures and does not expire old files. Tracing defaults off. Disabling screenshots also suppresses visual differences and accessibility text. Repairs receive check summaries. Browser assertions and media stay private.
@@ -214,7 +220,9 @@ factory run --repo . --task ../tasks/task.toml \
   --agent copilot --review advisory --review-agent codex
 ```
 
-This example needs both providers. Review policy defaults to `off`. Select `advisory` or `enforced` to enable it. The reviewer defaults to Codex. Use `--review-agent copilot` with `run`, `review`, or `eval review --live` to switch. Choose models separately with `--agent-model` and `--review-model`.
+This example needs both providers. Review policy defaults to `off`. Select `advisory` or `enforced` to enable it. The reviewer defaults to Codex. Use `--review-agent copilot` to switch reviewers.
+
+For `run` and `eval compare`, select the implementer model with `--agent-model` and the reviewer model with `--review-model`. For `review`, use `--review-model`. For `eval review --live`, use `--model`.
 
 **Enabling review with `--demo` still requests a live reviewer.** For scripted review, also pass `--review-fixtures DIR` with numbered `1.json`, `2.json` responses in the review schema. Scripted proposals come from `fixtures/` beside the task or `--fixtures PATH`. The uv option `--offline` does not disable live providers. Update discovery also honors `UV_OFFLINE=1`.
 
@@ -273,7 +281,7 @@ This example uses temporary state. For [durable findings and correction links](f
 | Command | Effect |
 | --- | --- |
 | `factory status --json` | List run IDs, states, and attempt counts, newest first. |
-| `factory inspect RUN_ID` | Read recorded checks and reviews without calling a model. |
+| `factory inspect RUN_ID` | Read recorded checks and reviews without calling a model. Add `--classify` for the historical evidence behind a completed candidate manifest. |
 | `factory diff RUN_ID` | Show the saved patch without applying it. Check status first. |
 | `factory review RUN_ID` | Request a new live advisory review of a verified patch. Delivery status stays unchanged. |
 | `factory replay RUN_ID` | Recheck the saved candidate and retained regression checks without a model. See [replay requirements](architecture.md#replay). |
@@ -283,6 +291,12 @@ This example uses temporary state. For [durable findings and correction links](f
 | `factory resume RUN_ID` | Continue a blocked task after restoring prerequisites. |
 
 `run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Preserve the original commit, images, and provider configuration for recovery.
+
+### Evidence classification
+
+`factory inspect RUN_ID --classify` checks retained manifest inputs and matching final-attempt review artifacts before adding `classification`. Missing or inconsistent evidence, including older delivery records without candidate identity, returns 2. Image-only runs also return 2. Omit the flag to inspect the original report. Stage evaluation, inspection and replay also describe the original decision in JSON. Neither projection changes stored data or grants approval.
+
+Read the [evidence boundaries](architecture.md#verification) with the candidate, policy, verifier, clock and limitations. A signed measurement authenticates its source at evaluation time. It does not prove the measurement was accurate.
 
 ### Generalized evidence assessment
 
@@ -455,6 +469,8 @@ factory onboard --repo . --approve-drafts github.com/hobrian3/software-factory
 
 The approval lives in a mode-600 file under the operator's private software-factory/github directory, scoped to the Git common directory. Linked worktrees share this decision. New clones need separate approval. At publication Factory rechecks the selected remote, approval generation, GitHub repository ID, default branch and push permission. If they change, inspect and renew approval. Doctor reports authentication and repository permissions separately from Docker readiness. Push permission alone cannot prove token scopes, branch rules or permission to open PRs. `factory onboard --repo . --disable-drafts` removes the standing approval, including for pending work tied to it.
 
+Before each ordinary draft write, Factory rechecks the selected remote and any standing approval used for that delivery. Withdrawal stops later writes once detected. It cannot reverse completed writes or cancel requests in flight. Inspect GitHub and the saved receipt before another delivery.
+
 For daily use, submit with the existing approved live agent and `--review enforced`. No destination arguments are needed. Use `--no-draft-pr` to keep a delivery local. Demo, advisory and offline work never automatically writes to GitHub. An explicitly authorized delivery completed offline remains eligible for manual reconciliation.
 
 For **one delivery only**, add `--review enforced --draft-pr hobrian3/software-factory --pr-base main` to the submission. Substitute the approved GitHub repository and branch. Explicit one-run authorization is independent of standing approval. Project configuration, agent output and previews cannot grant it. Use a clean GitHub.com HTTPS or SSH origin for that repository, SHA-1 Git objects and a trusted GitHub CLI (`gh`) signed in with access to read the repository and create branches and pull requests. Keep credentials in the operator's credential manager. Only the worker or reconciling operator needs this access. The target's CI can run on branch creation. Review its workflows, permitted paths, audience and provider choices before opting in.
@@ -517,7 +533,9 @@ Omit `--include-image` if the exact image is cached. Without `--portable`, suppl
 | `factory eval review --suite regression --json` | Score a scripted reviewer that passes everything. Use `--repeat 2` to measure consistency. |
 | `factory eval compare` | Preview `one-shot,repair,review` on `identifiers`. Add `--demo` for scripted execution. |
 
-Live evaluation requires `--live` and `--max-calls`. The limit is 40 adapter calls per batch. A full reviewer pass requests 22 calls. Call budgets do not cap tokens or charges.
+`factory eval run --tests` returns 1 for quality warnings. Check for a defective variant that passes, a reference failure or missing pytest assertion evidence. Investigate mixed errors. One pair or an assertion line cannot establish why the test failed.
+
+Live evaluation requires `--live` and `--max-calls`. The limit is 40 adapter calls per batch. A full regression reviewer pass requests 22 calls. Call budgets do not cap tokens or charges.
 
 A review finding must match the annotated file, line, category, mechanism, and consequence to count as a hit. Any finding on a clean control is a false positive. Inspect ambiguous matches manually. Consistency measures agreement across repeats.
 
@@ -531,7 +549,9 @@ The default three modes allow up to five implementation calls and two reviews pe
 
 **Migration from v0.17:** Version 1 reports retain their letters, configurations and rows. Version 2 accepts comma-separated mode names instead of letters. Old A/B map to `one-shot` with Codex/Copilot respectively. C/D map to `repair`. E/F map to `review` with the same agent in both roles. G is the example above. Reverse the roles for H. Replace `--codex-model` and `--copilot-model` with `--agent-model` and `--review-model` according to each role. These letters are unrelated to worker benchmark workloads.
 
-Executed experiments keep separate queues under `FACTORY_HOME/evaluations/ID`. `eval run` writes `validation.json`, `eval review` writes `evaluation.json` and `eval compare` writes `comparison.json`. A comparison plan writes no report. Consumers of `eval list` must read mode names instead of letters in `configs`. Missing usage and undefined rates are `null`.
+Executed experiments keep separate queues under `FACTORY_HOME/evaluations/ID`. `eval run` writes `validation.json`, paired `eval review` writes `evaluation.json` and `eval compare` writes `comparison.json`. A comparison plan writes no report. Consumers of `eval list` must read mode names instead of letters in `configs`. Missing usage and undefined rates are `null`.
+
+For `factory eval review` with `--suite maintenance`, use a [private approval and held-out corpus](maintenance.md#calibrate-a-maintenance-reviewer). Read `report.json` and `calibration.json`. Scripted responses never qualify a model.
 
 ## Offline verification
 
@@ -576,7 +596,7 @@ Expect `verification_ready` to be true and `development passed`. A missing image
 
 ## Offline installation
 
-Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, tar with gzip support, a SHA-256 utility and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
+Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, `awk`, tar with gzip support, `sha256sum` or `shasum`, and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
 
 Choose the [latest stable release](https://github.com/hobrian3/software-factory/releases/latest)
 or an approved earlier release. Download `SHA256SUMS` and the matching archive
@@ -596,7 +616,12 @@ before extracting. Stop on any mismatch.
   set -eu
   set -- software-factory-*-offline-*.tar.gz
   [ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
-  awk -v archive="$1" '$2 == archive { print }' SHA256SUMS | shasum -a 256 -c -
+  awk -v archive="$1" '$2 == archive { print }' SHA256SUMS |
+    if command -v sha256sum >/dev/null; then
+      sha256sum -c -
+    else
+      shasum -a 256 -c -
+    fi
   tar -xzf "$1"
   cd software-factory-offline
   ./install.sh
@@ -845,6 +870,18 @@ Recurrence uses observed reopenings per resolution. Timing starts at first obser
 
 [Bind a private policy to a checkout and state home](github-delivery.md#one-time-setup).
 
+This fragment shows selected default limits and permissions. Set these keys at the top level of the full policy. Do not duplicate existing keys.
+
+```toml Grant
+jobs = 1
+batch = 2
+retries = 1
+publish = false
+merge = false
+```
+
+The timeout defaults to 600 seconds. Execution, stale PR revalidation and pausing default to `false`.
+
 ### Issue agents
 
 [Select a planner, implementer and reviewer](github-delivery.md#issue-agents) for a repository or one issue.
@@ -928,14 +965,75 @@ maintenance check assess status cleanup release compare
 
 ## Maintenance
 
-The mapped defaults below are checked against their Python declarations.
-`factory worker` resolves `@DEFAULT` from the state directory.
+The mapped defaults below are checked against Python declarations.
+`@DEFAULT` refers to the state directory. `required` means the caller must supply the option.
+`factory worker` drains the queue. `factory verify` tests a snapshot. `factory verify-image` checks a built image.
+Use `factory status`, `factory inspect` and `factory metrics` to read private evidence.
+
+`factory maintenance check` compares a change. `factory maintenance assess` scans one revision.
+`factory maintenance release` also records the proposed version and tree. Each accepts `--examples` to check approved snippets separately.
+`factory maintenance status` reads the ledger. See [interpretation and exit codes](maintenance.md#interpret-results).
 
 | Interface | Default |
 | --- | --- |
 | `factory worker --out` | `@DEFAULT` |
 | `factory worker --jobs` | `1` |
 | `factory worker --per-repo` | `1` |
+| `factory verify --repo` | `"."` |
+| `factory verify --task` | `null` |
+| `factory verify --verification` | `null` |
+| `factory verify --capability` | `null` |
+| `factory verify --json` | `false` |
+| `factory verify --out` | `@DEFAULT` |
+| `factory verify-image --verification` | `required` |
+| `factory verify-image --repo` | `"."` |
+| `factory verify-image --out` | `@DEFAULT` |
+| `factory status --out` | `@DEFAULT` |
+| `factory status --json` | `false` |
+| `factory inspect --out` | `@DEFAULT` |
+| `factory inspect --classify` | `false` |
+| `factory eval review --out` | `@DEFAULT` |
+| `factory eval review --suite` | `"regression"` |
+| `factory eval review --repeat` | `1` |
+| `factory eval review --live` | `false` |
+| `factory eval review --model` | `null` |
+| `factory eval review --review-agent` | `null` |
+| `factory eval review --max-calls` | `null` |
+| `factory eval review --approval` | `null` |
+| `factory eval review --responses` | `null` |
+| `factory eval review --json` | `false` |
+| `factory metrics --out` | `@DEFAULT` |
+| `factory maintenance check --base` | `required` |
+| `factory maintenance check --head` | `required` |
+| `factory maintenance check --repo` | `"."` |
+| `factory maintenance check --json` | `false` |
+| `factory maintenance check --examples` | `false` |
+| `factory maintenance assess --revision` | `required` |
+| `factory maintenance assess --repo` | `"."` |
+| `factory maintenance assess --json` | `false` |
+| `factory maintenance assess --examples` | `false` |
+| `factory maintenance release --revision` | `required` |
+| `factory maintenance release --repo` | `"."` |
+| `factory maintenance release --review-policy` | `null` |
+| `factory maintenance release --json` | `false` |
+| `factory maintenance release --examples` | `false` |
+| `factory maintenance status --repo` | `"."` |
+| `factory maintenance status --scan` | `null` |
+| `factory maintenance status --offset` | `0` |
+| `factory maintenance status --limit` | `20` |
+| `factory maintenance status --retry` | `false` |
+| `factory maintenance status --json` | `false` |
+| `Runtime.cwd` | `"."` |
+| `Runtime.cpus` | `1` |
+| `Runtime.memory_mb` | `512` |
+| `Runtime.timeout_seconds` | `30` |
+| `Job.required` | `true` |
+| `Job.service` | `false` |
+| `Job.dependencies` | `null` |
+| `Grant.execute` | `false` |
+| `Grant.revalidate_stale` | `false` |
+| `Grant.paused` | `false` |
+| `Grant.timeout` | `600` |
 | `Grant.jobs` | `1` |
 | `Grant.batch` | `2` |
 | `Grant.retries` | `1` |

@@ -527,16 +527,26 @@ def metrics(out: Output = DEFAULT):
 
 
 @app.command()
-def inspect(run_id: str, out: Output = DEFAULT):
+def inspect(run_id: str, out: Output = DEFAULT, classify: bool = False):
     """Print a run report as JSON, including configured test integrity outcomes per attempt."""
     with closing(connect(out)) as db:
         try:
-            report = (
-                final_image.load(db, run_id)[0]
-                if run_id.startswith("img-")
-                else Run.load(out, db, run_id).report
-            )
+            if run_id.startswith("img-"):
+                if classify:
+                    raise ValueError(
+                        "Classification requires a completed candidate manifest"
+                    )
+                report = final_image.load(db, run_id)[0]
+            else:
+                run = Run.load(out, db, run_id)
+                report = run.report
+                if classify:
+                    if report["run_id"] != run_id:
+                        raise ValueError("Incomplete run evidence")
+                    report = dict(report, classification=evidence.classify_run(run))
             typer.echo(json.dumps(report, indent=2))
+        except (KeyError, TypeError, OSError, IndexError) as exc:
+            raise typer.BadParameter("Incomplete run evidence") from exc
         except (ValueError, sqlite3.Error) as exc:
             raise typer.BadParameter(error_message(exc)) from exc
 
@@ -657,22 +667,55 @@ def evaluate_review(
     model: str | None = None,
     review_agent: str | None = None,
     max_calls: int | None = typer.Option(None, min=1, max=40),
+    approval: Path | None = None,
+    responses: Path | None = None,
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ):
-    """Run paired Docker checks. Default reviewer always passes as a scripted control."""
+    """Evaluate paired Docker candidates or an approved maintenance review corpus."""
     with operation("Evaluation"):
         if not live and review_agent is not None:
             raise ValueError("--review-agent requires --live")
-        report = experiment(
-            out, suite, repeat, live, model, max_calls, reviewer_name(review_agent)
-        )
+        if suite == "maintenance":
+            from .evaluation import semantic
+
+            if not approval or (responses and live):
+                raise ValueError(
+                    "Use --approval and provide --responses only for scripted review"
+                )
+            report = semantic.experiment(
+                out,
+                repeat,
+                live,
+                model,
+                max_calls,
+                reviewer_name(review_agent),
+                approval,
+                responses=responses,
+            )
+        else:
+            if approval or responses:
+                raise ValueError(
+                    "Use --suite maintenance for --approval or --responses"
+                )
+            report = experiment(
+                out, suite, repeat, live, model, max_calls, reviewer_name(review_agent)
+            )
     if as_json:
         typer.echo(json.dumps(report))
     else:
         typer.echo(f"{report['execution_type']} reviews in {report['directory']}")
         typer.echo(json.dumps(report["metrics"], indent=2))
-    if report["metrics"]["execution_failures"]:
+        if suite == "maintenance":
+            typer.echo(
+                f"Quality: {report['quality']} · Qualification: {report['qualification']}"
+            )
+    if (
+        report["metrics"]["execution_failures"]
+        or report.get("quality") == "below_threshold"
+    ):
         raise typer.Exit(1)
+    if report.get("qualification") == "unverified":
+        raise typer.Exit(2)
 
 
 @app.command()

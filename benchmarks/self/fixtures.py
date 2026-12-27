@@ -16,8 +16,8 @@ EDITS = {
         '"status": status, **details, "run_id": self.path.name}',
     ),
     "metrics": (
-        "type(value) in (int, float):",
-        "type(value) in (int, float) and value >= 0:",
+        "if not math.isfinite(total) or value < 0:",
+        "if value < 0:\n                        continue\n                    if not math.isfinite(total):",
     ),
 }
 

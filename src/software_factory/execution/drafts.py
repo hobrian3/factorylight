@@ -326,16 +326,13 @@ def _draft(run, *, send=False, preview=None):
         state = _publication_state(path, plan)
         if state["status"] != "submitted":
             write(path, state)
-            if r["attempts"][-1].get("test_integrity"):
-                submit(
-                    path,
-                    plan,
-                    changes,
-                    state,
-                    authorize=lambda: verified(run),
-                )
-            else:
-                submit(path, plan, changes, state)
+
+            def authorize():
+                if r["attempts"][-1].get("test_integrity"):
+                    verified(run)
+                github.recheck(repo, request)
+
+            submit(path, plan, changes, state, authorize=authorize)
         return state
 
 

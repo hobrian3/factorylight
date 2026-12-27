@@ -8,15 +8,17 @@ import re
 import subprocess
 import sys
 import tomllib
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
 from ..models import Model, Text
 from ..workspace import git
-from . import architecture, signals
+from . import architecture, interfaces, signals
+from .examples import Example
 
 CONFIG = ".factory/maintenance.toml"
-VERSION = 2
+VERSION = 3
 ACTIONS = {
     "ARCH_DESIGN": "Restore the approved decision and required evidence sections. Supersede decisions separately.",
     "ARCH_IMPORT": "Remove the forbidden static dependency or request a separate boundary decision.",
@@ -50,6 +52,7 @@ class Interface(Model):
     guide: Text
     command: str | None = None
     settings: list[Text] = []
+    related: list[Text] = Field(default_factory=list, max_length=16)
 
     @model_validator(mode="after")
     def valid(self):
@@ -61,7 +64,11 @@ class Interface(Model):
             raise ValueError(
                 "Map a Python command or settings class to one Markdown guide"
             )
-        for path in (self.source, self.guide):
+        if len({self.guide, *self.related}) != len(self.related) + 1 or any(
+            not name.endswith(".md") for name in self.related
+        ):
+            raise ValueError("Use distinct Markdown guides")
+        for path in (self.source, self.guide, *self.related):
             if (
                 path.startswith("/")
                 or set(path.split("/")) & {"", ".", "..", ".git"}
@@ -71,7 +78,18 @@ class Interface(Model):
         return self
 
 
+class Criterion(Model):
+    domain: Literal["architecture", "documentation"]
+    requirement: Text = Field(max_length=600)
+    risk: Literal["normal", "high"]
+
+
 class Policy(Model):
+    rubric: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,47}$")], Criterion
+    ] = Field(default_factory=dict, max_length=16)
+    examples: list[Example] = Field(default_factory=list, max_length=8)
+    review_paths: dict[Text, Text] = Field(default_factory=dict, max_length=32)
     boundaries: list[architecture.Boundary] = Field(default_factory=list, max_length=32)
     release: signals.Release | None = None
     suggestions: bool = False
@@ -82,7 +100,17 @@ class Policy(Model):
 
     @model_validator(mode="after")
     def approved(self):
+        for prefix, guide in self.review_paths.items():
+            if not guide.endswith(".md") or any(
+                set(p.split("/")) & {"", ".", "..", ".git"} or "\\" in p
+                for p in (prefix, guide)
+            ):
+                raise ValueError("Map repository paths to Markdown guides")
+        if len({x.identity for x in self.examples}) != len(self.examples):
+            raise ValueError("Use unique example identities")
         if set(self.enforce) - {
+            "ARCH_DIAGRAM",
+            "ARCH_RATIONALE",
             "DOC_LINK",
             "DOC_INSTALL",
             "ARCH_IMPORT",
@@ -227,13 +255,128 @@ def literal(node):
     raise ValueError("unsupported_default")
 
 
-def surface(mapping, node):
+def _boolean(annotation, default):
+    """Recognize simple Typer flags without importing the target."""
+    if annotation is None:
+        return isinstance(default, ast.Constant) and type(default.value) is bool
+    match annotation:
+        case ast.Subscript(
+            value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"),
+            slice=ast.Tuple(elts=[inner, *metadata]),
+        ):
+            if not _boolean(inner, default):
+                return False
+            # Unknown metadata could be a single-name Option under an alias.
+            for item in metadata:
+                if (
+                    not isinstance(item, ast.Call)
+                    or getattr(item.func, "attr", getattr(item.func, "id", ""))
+                    != "Option"
+                ):
+                    raise ValueError("dynamic_flag")
+            return True
+        case ast.Subscript(
+            value=ast.Name(id="Optional") | ast.Attribute(attr="Optional"), slice=inner
+        ):
+            return _boolean(inner, default)
+        case ast.BinOp(left=inner, op=ast.BitOr(), right=ast.Constant(value=None)):
+            return _boolean(inner, default)
+        case ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=inner):
+            return _boolean(inner, default)
+    return isinstance(annotation, ast.Name) and annotation.id == "bool"
+
+
+def option_surface(command, args):
+    """Read literal Typer long names, including required Annotated options."""
+    values = {}
+    offset = len(args.args) - len(args.defaults)
+    for i, arg in enumerate(args.args):
+        default = args.defaults[i - offset] if i >= offset else None
+        annotations = (
+            [n for n in ast.walk(arg.annotation) if isinstance(n, ast.Call)]
+            if arg.annotation
+            else []
+        )
+        names = []
+        explicit = False
+        required = False
+        for call in [*annotations, default]:
+            if not isinstance(call, ast.Call):
+                continue
+            kind = getattr(call.func, "attr", getattr(call.func, "id", ""))
+            if kind == "Argument":
+                raise ValueError("unsupported_positional_default")
+            if kind != "Option":
+                continue
+            required = True
+            flags = (
+                call.args[1:]
+                if call is default
+                else [
+                    *call.args,
+                    *(k.value for k in call.keywords if k.arg == "default"),
+                ]
+            )
+            for flag in flags:
+                explicit = True
+                if not isinstance(flag, ast.Constant) or not isinstance(
+                    flag.value, str
+                ):
+                    raise ValueError("dynamic_flag")
+                if flag.value.startswith("--"):
+                    names.append(flag.value)
+            if call is default:
+                default = (
+                    call.args[0]
+                    if call.args
+                    else next(
+                        (k.value for k in call.keywords if k.arg == "default"), None
+                    )
+                )
+        if default is None and not required:
+            continue  # positional argument or injected context
+        if (
+            default is None
+            or isinstance(default, ast.Constant)
+            and default.value is Ellipsis
+        ):
+            value = "required"
+        elif (
+            isinstance(default, ast.Call)
+            and isinstance(default.func, ast.Name)
+            and default.func.id == "Path"
+            and len(default.args) == 1
+            and not default.keywords
+            and isinstance(default.args[0], ast.Constant)
+            and isinstance(default.args[0].value, str)
+        ):
+            value = literal(default.args[0])
+        else:
+            value = literal(default)
+        flag_name = arg.arg.replace("_", "-")
+        if not explicit and _boolean(arg.annotation, default):
+            # Typer generates a second spelling, not a second default.
+            negative = f"{command} --no-{flag_name}"
+            if negative in values:
+                raise ValueError("unsupported_flag")
+            values[negative] = None
+        for name in names or ["--" + flag_name]:
+            key = f"{command} {name}"
+            if not re.fullmatch(r"--[a-z][a-z0-9-]*", name) or key in values:
+                raise ValueError("unsupported_flag")
+            values[key] = value
+    return values
+
+
+def surface(mapping, node, version=VERSION):
     if mapping.command:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             raise ValueError
         args = node.args
         if args.kwonlyargs or args.vararg or args.kwarg:
             raise ValueError
+        if version >= 3:
+            return option_surface(mapping.command, args)
         return {
             mapping.command + " --" + a.arg.replace("_", "-"): literal(v)
             for a, v in zip(
@@ -321,6 +464,26 @@ def analyze(files, gaps, config, version=VERSION):
         architecture.check(files, config.boundaries, finding, gaps)
     elif set(config.enforce) & {"ARCH_IMPORT", "ARCH_DESIGN"}:
         gaps.add("missing_architecture_policy")
+    if version >= 3:
+        required = set(config.enforce)
+        if "ARCH_IMPORT" in required and not any(
+            b.forbidden for b in config.boundaries
+        ):
+            gaps.add("missing_architecture_policy")
+        if required & {"ARCH_DIAGRAM", "ARCH_RATIONALE"} and not any(
+            b.diagram for b in config.boundaries
+        ):
+            gaps.add("missing_diagram_policy")
+        if required & {"DOC_DEFAULT", "DOC_GUIDE"} and not config.interfaces:
+            gaps.add("missing_interface_policy")
+        if required & {"DOC_COMMAND", "DOC_OPTION"} and not any(
+            item.command for item in config.interfaces
+        ):
+            gaps.add("missing_interface_policy")
+        if "DOC_CONFIG" in required and not any(
+            item.settings for item in config.interfaces
+        ):
+            gaps.add("missing_interface_policy")
     if "DOC_INSTALL" in config.enforce and not config.release:
         gaps.add("missing_release_metadata")
     if config.release:
@@ -414,6 +577,8 @@ def analyze(files, gaps, config, version=VERSION):
         if text is None:
             finding("DOC_GUIDE", guide, 1, interface.symbol)
             continue
+        if version >= 3:
+            text = architecture.visible_guide(text)
         node = trees.get(interface.source, {}).get(interface.symbol)
         if not node:
             finding(
@@ -424,7 +589,7 @@ def analyze(files, gaps, config, version=VERSION):
             )
             continue
         try:
-            values = surface(interface, node)
+            values = surface(interface, node, version)
         except (ValueError, TypeError):
             gaps.add("unsupported_interface")
             continue
@@ -432,11 +597,24 @@ def analyze(files, gaps, config, version=VERSION):
         if interface.command:
             if f"`{interface.command}`" not in text:
                 finding("DOC_COMMAND", guide, 1, interface.command)
-            for line, content in enumerate(text.splitlines(), 1):
-                for args in re.findall(
-                    r"(?:^|`)" + re.escape(interface.command) + r" ([^`|]*)", content
-                ):
-                    for flag in re.findall(r"--[a-z][a-z0-9-]*", args):
+            lines = (
+                interfaces.command_lines(text)
+                if version >= 3
+                else enumerate(text.splitlines(), 1)
+            )
+            for line, content in lines:
+                if version >= 3:
+                    commands = interfaces.command_flags(interface.command, content)
+                else:
+                    commands = (
+                        re.findall(r"--[a-z][a-z0-9-]*", args)
+                        for args in re.findall(
+                            r"(?:^|`)" + re.escape(interface.command) + r" ([^`|]*)",
+                            content,
+                        )
+                    )
+                for flags in commands:
+                    for flag in flags:
                         key = interface.command + " " + flag
                         if key not in values:
                             finding("DOC_OPTION", guide, line, key)
@@ -471,6 +649,8 @@ def analyze(files, gaps, config, version=VERSION):
                         interface.symbol,
                     )
         for key, value in values.items():
+            if value is None:  # Implicit negative spelling of a Boolean option.
+                continue
             rows = list(
                 re.finditer(
                     r"^\| `" + re.escape(key) + r"` \| `([^`\n]*)` \|", text, re.M
@@ -527,10 +707,29 @@ def analyze_input():
     )
 
 
+def path_reviews(config, paths, after):
+    """Flag integration and operator impacts that imports cannot establish."""
+    for prefix, guide in config.review_paths.items():
+        affected = sorted(p for p in paths if p == prefix or p.startswith(prefix + "/"))
+        if affected:
+            yield dict(
+                source=prefix,
+                guide=guide,
+                paths=affected[:32],
+                total=len(affected),
+                status="unverified",
+                reason="review_behavior_and_trust"
+                if after.get(guide)
+                else "missing_guide",
+            )
+
+
 def evaluate(repo, owner, base, head, config, digest, version=VERSION):
     after, gaps, excluded = snapshot(repo, head, config)
     current, _, surface_after = analyze(after, gaps, config, version)
     old = {}
+    before = None
+    surface_before = {}
     scores = {}
     guides = set()
     changed_keys = set()
@@ -560,6 +759,8 @@ def evaluate(repo, owner, base, head, config, digest, version=VERSION):
                 for name, value in surface_after.get(key, {}).items():
                     if value != prior.get(name):
                         changed_keys.add((item.guide, name))
+                        if version >= 3:
+                            changed_keys.update((p, name) for p in item.related)
                 if before.get(item.guide) == after.get(item.guide):
                     current["DOC_GUIDE", item.guide, item.symbol] = dict(
                         rule="DOC_GUIDE",
@@ -569,6 +770,56 @@ def evaluate(repo, owner, base, head, config, digest, version=VERSION):
                         severity="warning",
                         action=ACTIONS["DOC_GUIDE"],
                     )
+    impact = {}
+    if version >= 3:
+        if base:
+            architecture.impact(None, before, config.boundaries, old, gaps)
+            interfaces.impact(
+                None, before, config, old, gaps, {}, surface_before, mapped_only=True
+            )
+        impact["interfaces"] = interfaces.impact(
+            before, after, config, current, gaps, surface_before, surface_after
+        )
+        impact["architecture"] = architecture.impact(
+            before, after, config.boundaries, current, gaps
+        )
+        impact["review_status"] = "unverified"
+        if config.rubric:
+            impact["semantic"] = dict(
+                criteria={k: v.risk for k, v in config.rubric.items()},
+                human_required=any(c.risk == "high" for c in config.rubric.values()),
+                status="unverified",
+                reason="not_assessed",
+            )
+        impact["examples_status"] = "not_run"
+        impact["examples"] = [
+            dict(
+                x.model_dump(exclude={"expected"}),
+                status="unverified",
+                reason="not_run",
+            )
+            for x in config.examples
+        ]
+        paths = after.keys()
+        if base:
+            # File content alone misses workflow, mode and mapping changes.
+            paths = set(
+                git(
+                    repo,
+                    "diff-tree",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    "-r",
+                    "--name-only",
+                    "-z",
+                    base,
+                    head,
+                )
+                .decode()
+                .split("\0")[:-1]
+            )
+            impact["policy_changed"] = CONFIG in paths
+        impact["path_reviews"] = list(path_reviews(config, paths, after))
     findings = []
     for key, f in current.items():
         change = (
@@ -629,10 +880,22 @@ def evaluate(repo, owner, base, head, config, digest, version=VERSION):
         if guides
         else "unaffected"
     )
+    unknown = any(
+        row["status"] == "unverified" for row in impact.get("interfaces", [])
+    ) or bool(impact.get("path_reviews"))
+    if unknown and not stale:
+        documentation = "unverified"
     blocked = any(f["rule"] in config.enforce for f in new)
     status = "unverified" if gaps else "failed" if blocked else "reported"
-    impact = {}
-    if version >= 2 and config.boundaries:
+    if version >= 3:
+        impact["architecture"]["conformance"] = (
+            "unverified"
+            if gaps or not config.boundaries
+            else "contradiction"
+            if any(f["rule"].startswith("ARCH_") for f in current.values())
+            else "static_checks_passed"
+        )
+    elif version == 2 and config.boundaries:
         relevant = [
             b
             for b in config.boundaries
@@ -659,6 +922,7 @@ def evaluate(repo, owner, base, head, config, digest, version=VERSION):
         reason=sorted(gaps)
         or [
             dict(
+                unverified="unverified_interface_or_behavior",
                 unaffected="no_mapped_change",
                 updated="guide_and_reference_match",
                 update_required="documentation_drift",

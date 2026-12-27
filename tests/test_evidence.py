@@ -636,6 +636,12 @@ def test_signed_release_stage_and_history_after_trust_removal(
     case = release_case
     result = case["import_stage"](stage)
     assert result["decision"] == "PASS"
+    assert result["classification"]["properties"] == [
+        "deterministic_execution",
+        "measured_runtime",
+        "authenticated_external",
+    ]
+    assert result["classification"]["at"] == result["evaluated_at"]
     case["public_key"].unlink()
     case["published"][stage].with_suffix(".json.sig").unlink()
     assert case["evaluate"](stage=stage, code=2)["decision"] == "BLOCKED"
@@ -660,6 +666,7 @@ def test_simulated_release_stage_does_not_require_signature(release_case, stage)
     result = case["import_stage"](stage)
     assert result["decision"] == "PASS"
     assert result["simulated"] is True
+    assert "authenticated_external" not in result["classification"]["properties"]
     assert not list(case["root"].glob("*.sig"))
     assert not list(case["root"].glob("producer-*.pub"))
 
