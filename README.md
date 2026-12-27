@@ -11,7 +11,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](docs/reference.md#workstation-checks)
 [![BSD 3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-187968?style=flat-square)](LICENSE)
 
-[Quickstart](#install) · [Features](#features) · [Verify local edits](#use-your-own-repository) · [Examples](examples/README.md) · [Documentation](docs/README.md)
+[Install](#install) · [Repository rules](#set-up-repository-rules) · [Verify local edits](#use-your-own-repository) · [Features](#features) · [Documentation](docs/README.md)
 
 </div>
 
@@ -57,7 +57,7 @@ Factory runs those checks against the exact patch in Docker. Passing the project
 
 ## Install
 
-For the demo, you need Git, Python 3.12+, [uv](https://docs.astral.sh/uv/) and a local Docker daemon
+For local verification, you need Git, Python 3.12+, [uv](https://docs.astral.sh/uv/) and a local Docker daemon
 that runs Linux containers. Check your [workstation](docs/reference.md#workstation-checks) before you start.
 
 Clone the repository for a first installation:
@@ -79,49 +79,47 @@ Already installed? See [upgrades and rollback](docs/reference.md#upgrades-and-ro
 For disconnected machines, download an [offline bundle](docs/reference.md#offline-installation)
 and transfer the [verification images](docs/reference.md#offline-verification) separately.
 
-## Run the demo
+<a id="run-the-demo"></a>
 
-Try a scripted repair of an event processor. No API key or coding agent is required.
-Review the [six acceptance cases](examples/events/acceptance/test_events.py), then run these commands
-from the checkout root in a fresh shell:
+## Set up repository rules
 
-```sh
-docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
-sh examples/events/setup.sh
-export FACTORY_HOME="$(mktemp -d)"
-
-factory run --demo --repo examples/events/.demo \
-  --task examples/events/task.toml --verification examples/events/verification.toml
-```
-
-Setup creates a sample Git repository in `examples/events/.demo`.
-Factory tests two prepared patches without applying either to the sample.
-
-| Stage | Passing checks | What changed |
-| --- | ---: | --- |
-| Baseline | 2/6 | The original processor keeps duplicate and invalid events. |
-| First patch | 4/6 | Blank IDs and invalid fields still slip through. |
-| Second patch | 6/6 | The processor validates events before removing duplicates. |
-
-Replace `RUN_ID` with the printed ID. Use the same shell to inspect the patch and replay the checks:
+**Choose the checks for local edits.** From the root of your own Git repository, inspect the suggested checks:
 
 ```sh
-factory inspect RUN_ID
-factory diff RUN_ID
-FACTORY_OFFLINE=1 factory replay RUN_ID
+factory onboard --repo .
 ```
 
-Replay should match the second attempt. Run `unset FACTORY_HOME` to return to your usual state directory.
-The temporary evidence remains available. See the [demo guide](examples/events/README.md) for more scenarios.
+This reads project metadata without running your code. To create a missing `.factory/config.toml`,
+run `factory onboard --repo . --write`. Review the file before you commit it.
+For a Python project that uses pytest and Ruff, select these checks:
+
+```toml
+checks = ["pytest", "ruff-check", "ruff-format"]
+```
+
+For these presets, run `sh scripts/build-python-image.sh` once from the reviewed **Software Factory checkout**.
+For other tools, define a [versioned profile](docs/reference.md#project-setup) and prepare its images in advance.
+Factory does not pull missing images during verification.
+
+**Choose where to keep each rule.**
+
+| Rule | Where to define it |
+| --- | --- |
+| What behavior must the change preserve? | Keep [acceptance cases and expected results](docs/getting-started.md#5-add-independent-acceptance) outside the editable repository. Select them with `--verification` below. |
+| Which files may an agent change? | List editable paths in `allowed_paths` in the [managed task](docs/reference.md#task-inputs). Use `context` for read-only references. |
+| Which guides and architecture decisions must stay current? | Map source files in [`.factory/maintenance.toml`](docs/maintenance.md#installation-and-opt-in). Run [maintenance checks](docs/maintenance.md#check-a-change-or-a-revision) separately. Rules report findings by default. |
 
 ## Use your own repository
 
-After you [configure the project](docs/reference.md#project-setup) and prepare its images,
-run the development checks against your working tree:
+Commit the approved `.factory/config.toml` in your project. Factory rejects uncommitted changes under `.factory/`.
+From your project root, run the development checks against your working tree:
 
 ```sh
 factory verify --repo . --json
 ```
+
+Check `attempts[].project_checks` in the JSON for each result. With the presets above, expect `pytest`,
+`ruff-check` and `ruff-format`. A failed check returns exit code `1`. An uncommitted configuration returns `2`.
 
 For independent acceptance, set `PROFILE` to the absolute path of a
 [trusted verification profile](docs/reference.md#portable-verification) outside the repository:
