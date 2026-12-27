@@ -205,6 +205,107 @@ def assess(run, raw):
     )
 
 
+class ExpectedRequirement(Requirement):
+    boundary: list[str] = Field(max_length=128)
+    negative: list[str] = Field(max_length=128)
+
+    @model_validator(mode="after")
+    def named_cases(self):
+        names = self.checks + self.boundary + self.negative
+        Requirement(id=self.id, checks=names)
+        if not all(name.startswith(("data/", "browser/")) for name in names):
+            raise ValueError("Expected a named data or browser case")
+        return self
+
+
+class ExpectedPlan(Model):
+    requirements: list[ExpectedRequirement] = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def unique_requirements(self):
+        if len({row.id for row in self.requirements}) != len(self.requirements):
+            raise ValueError("Duplicate expected requirement ID")
+        return self
+
+
+def completeness(run: Run, raw: bytes | None, expected: list[dict] | None) -> dict:
+    """Compare independently protected expectations with saved candidate evidence.
+
+    The caller authenticates both inputs. A pass describes observed cases only,
+    never reviewer approval or business acceptance.
+    """
+    report = dict(
+        status="unverified",
+        reason=[],
+        requirements=[],
+        missing=[],
+        weakened=[],
+        evidence="none",
+        reviewer="not_assessed",
+    )
+    try:
+        plan = ExpectedPlan(requirements=expected)
+    except ValueError:
+        report["reason"].append("missing_or_invalid_expectations")
+        return report
+    report["evidence"] = "static"
+    if not isinstance(raw, bytes) or not raw or len(raw) > 64000:
+        report["reason"].append("missing_or_invalid_mapping")
+        return report
+    try:
+        result = assess(run, raw)
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        AttributeError,
+        RecursionError,
+        sqlite3.Error,
+    ):
+        report["reason"].append("invalid_trace_or_missing_observation")
+        return report
+
+    report.update(source=result["source"], mapping_sha256=result["mapping_sha256"])
+    mapped = {row["id"]: row for row in result["requirements"]}
+    if mapped.keys() - {row.id for row in plan.requirements}:
+        report["reason"].append("unexpected_requirement")
+    for row in plan.requirements:
+        actual = mapped.get(row.id)
+        linked = {item["check"]: item for item in actual["checks"]} if actual else {}
+        if not actual:
+            report["missing"].append(row.id)
+        cases = []
+        for kind in ("checks", "boundary", "negative"):
+            for name in getattr(row, kind):
+                if name not in linked:
+                    if actual:
+                        report["weakened"].append(dict(id=row.id, check=name))
+                    cases.append(dict(kind=kind, check=name, status="unverified"))
+                else:
+                    cases.append(dict(kind=kind, **linked[name]))
+                    report["evidence"] = "executed"
+        report["requirements"].append(dict(id=row.id, cases=cases))
+    for link in result["unmapped"] or []:
+        if link not in report["weakened"]:
+            report["weakened"].append(link)
+    if report["missing"]:
+        report["reason"].append("missing_requirement")
+    if report["weakened"]:
+        report["reason"].append("weakened_link")
+    statuses = {row["status"] for row in mapped.values()}
+    if "failed" in statuses:
+        report["reason"].append("failed_check")
+    if report["reason"]:
+        report["status"] = "failed"
+    elif statuses != {"supported"}:
+        report["reason"].append("unverified_check")
+    else:
+        report["status"] = "passed"
+    return report
+
+
 def trace(
     run_id: str,
     requirements: Path = typer.Option(..., help="Candidate-bound trace mapping TOML."),
