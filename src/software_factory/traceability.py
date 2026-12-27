@@ -15,6 +15,7 @@ from pydantic import Field, model_validator
 from .artifacts import Run
 from .evidence import readonly
 from .evidence_source import read, source
+from .harness.requirements import coverage, outcomes, reproduced
 from .models import Model
 from .observations import home
 
@@ -82,6 +83,10 @@ def observations(result, attempt):
         )
         if name not in ("browser", "data"):
             continue
+        if result.get("status") == "passed" and (
+            check["status"] != "passed" or check.get("exit_code") != 0
+        ):
+            raise ValueError("invalid_check_results")
         outcomes = check.get("checks", {})
         if not isinstance(outcomes, dict):
             raise ValueError("invalid_check_results")
@@ -92,6 +97,15 @@ def observations(result, attempt):
             path += "/checks"
         if not isinstance(outcomes, dict):
             raise ValueError("invalid_check_results")
+        if result.get("status") == "passed" and (
+            name == "browser" or "cases" in check.get("checks", {})
+        ):
+            if not outcomes or any(value != "passed" for value in outcomes.values()):
+                raise ValueError("invalid_check_results")
+            if name == "data" and any(
+                check["checks"].get(key) != len(outcomes) for key in ("passed", "total")
+            ):
+                raise ValueError("invalid_check_results")
         for case, value in outcomes.items():
             if (
                 not isinstance(case, str)
@@ -129,7 +143,35 @@ def assess(run, raw):
         or mapping.candidate_sha256 != provenance["candidate_sha256"]
     ):
         raise ValueError("mapping_candidate_mismatch")
-    checks = observations(run.report["attempts"][-1], provenance["attempt"])
+    attempt = run.report["attempts"][-1]
+    checks = observations(attempt, provenance["attempt"])
+    unmapped = None
+    if "requirements" in run.report or "coverage" in attempt:
+        plan = run.report.get("requirements")
+        baseline = run.report.get("baseline")
+        path = f"attempts/{provenance['attempt']:03d}/verification.json#"
+        if not plan or not baseline:
+            raise ValueError("invalid_check_results")
+        expected = {item["check_id"] for item in plan["requirements"]}
+        try:
+            reproduced_baseline = reproduced(plan, baseline)
+        except RuntimeError as exc:
+            raise ValueError("invalid_check_results") from exc
+        if (
+            not reproduced_baseline
+            or set(outcomes(baseline)) != expected
+            or set(outcomes(attempt)) != expected
+            or attempt.get("coverage") != coverage(plan, baseline, attempt, path)
+            or run.report.get("coverage") != attempt["coverage"]
+            or attempt["coverage"]["passed"] != attempt["coverage"]["total"]
+        ):
+            raise ValueError("invalid_check_results")
+        links = {row.id: row.checks for row in mapping.requirements}
+        unmapped = [
+            dict(id=item["id"], check=f"data/{item['check_id']}")
+            for item in plan["requirements"]
+            if f"data/{item['check_id']}" not in links.get(item["id"], ())
+        ]
     rows = []
     for row in mapping.requirements:
         if any(name not in checks for name in row.checks):
@@ -152,6 +194,7 @@ def assess(run, raw):
     return dict(
         version=1,
         acceptance="not_assessed",
+        unmapped=unmapped,
         source=provenance,
         mapping_sha256=hashlib.sha256(raw).hexdigest(),
         requirements=rows,
@@ -199,6 +242,11 @@ def trace(
     else:
         typer.echo(f"Candidate {result['source']['candidate_sha256']}")
         typer.echo("Saved observations only. Acceptance: not assessed.")
+        if result["unmapped"] is None:
+            typer.echo("No approved requirement mapping to compare.")
+        else:
+            for link in result["unmapped"]:
+                typer.echo(f"{link['id']}: unmapped approved check {link['check']}")
         for row in result["requirements"]:
             typer.echo(f"{row['id']}: {row['status']}")
             for check in row["checks"]:

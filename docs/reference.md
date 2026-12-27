@@ -63,6 +63,8 @@ For permitted edits to existing Python tests, inspect `test_quality_flags` in ea
 
 `assertion_comparison_unavailable` indicates an unreadable, invalid or oversized base file (over 128,000 bytes). The comparison does not cover helper behavior or assertion methods such as `assertEqual`. Protected tests remain off limits.
 
+Nested definitions do not count as direct assertions. Check literal `or True` and `exit_only_check_behavior` warnings. Assert the payload or state when status alone is insufficient. Repeated calls can return different results. `read() != read()` alone is not a repeated-value warning.
+
 ### Pytest integrity
 
 For functional tasks, keep independent data or browser acceptance in an external version 1 profile. Add `commands` to its capabilities and select one required command by name. If it already exists, add only the last table.
@@ -140,7 +142,7 @@ For opt-in functional delivery, add `--requirements PATH` to `factory run`. See 
 
 If Factory rejects the mapping, compare spec headings and case IDs with the mapping locally. Check both directions for missing IDs. Check for duplicate IDs and collisions with runtime names too.
 
-The terminal and `factory inspect RUN_ID` show the latest coverage. Each completed attempt also records its own `coverage`, including the patch SHA-256, check IDs, baseline and candidate outcomes, and evidence references. Follow a run-relative file path and JSON Pointer after `#`. An absent result is `unverified`. Coverage counts passed requirements independently of the overall delivery verdict.
+The terminal and `factory inspect RUN_ID` show the latest coverage. Each completed attempt also records its own `coverage`, including the patch SHA-256, check IDs, baseline and candidate outcomes, and evidence references. Follow a run-relative file path and JSON Pointer after `#`. An absent result is `unverified`. Coverage counts passed mapped checks independently of the overall delivery verdict. It does not prove business satisfaction. Give each required negative or boundary scenario its own explicit ID and independent case. A review opinion cannot replace a named result.
 
 Keep the original approval files unchanged for resume. Changes to the mapping, spec, profile or data cases require a new submission. Replay uses pinned copies and rechecks only the candidate, with references into the separate replay JSON. The baseline and review stay historical. Runs without requirements have no coverage section.
 
@@ -161,6 +163,8 @@ checks = ["data/parent-link"]
 ```
 
 Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping supports up to 128 requirements with up to 128 links each, within 64,000 bytes. An aggregate project check such as `lint` remains `unverified` even when its command exits 0. The report shows evidence locations and labels each requirement `supported`, `failed` or `unverified`. Exit 0 means Factory produced a report, not that acceptance passed. Exit 2 indicates invalid inputs, unknown names or unusable evidence. No command runs against the candidate. The mapping changes no approval or saved result.
+
+`unmapped` lists approved ID/check pairs absent from this trace. `[]` means none are missing. `null` means there is no approved mapping to compare. A `supported` row describes only its listed observations. `acceptance` stays `not_assessed`. Inconsistent passing evidence returns 2. Check the candidate, baseline and approved cases before a new run.
 
 ## Check configuration
 
@@ -277,7 +281,7 @@ This example uses temporary state. For [durable findings and correction links](f
 | Command | Effect |
 | --- | --- |
 | `factory status --json` | List run IDs, states, and attempt counts, newest first. |
-| `factory inspect RUN_ID` | Read recorded checks and reviews without calling a model. |
+| `factory inspect RUN_ID` | Read recorded checks and reviews without calling a model. Add `--classify` for the historical evidence behind a completed candidate manifest. |
 | `factory diff RUN_ID` | Show the saved patch without applying it. Check status first. |
 | `factory review RUN_ID` | Request a new live advisory review of a verified patch. Delivery status stays unchanged. |
 | `factory replay RUN_ID` | Recheck the saved candidate and retained regression checks without a model. See [replay requirements](architecture.md#replay). |
@@ -287,6 +291,12 @@ This example uses temporary state. For [durable findings and correction links](f
 | `factory resume RUN_ID` | Continue a blocked task after restoring prerequisites. |
 
 `run` and `resume` can process other queued tasks. Use `run --queue-only` to submit without starting work. Preserve the original commit, images, and provider configuration for recovery.
+
+### Evidence classification
+
+`factory inspect RUN_ID --classify` checks retained manifest inputs and matching final-attempt review artifacts before adding `classification`. Missing evidence or an image-only run returns 2. Omit the flag to inspect the original report. Stage evaluation, inspection and replay also describe the original decision in JSON. Neither projection changes stored data or grants approval.
+
+Read the [evidence boundaries](architecture.md#verification) with the candidate, policy, verifier, clock and limitations. A signed measurement authenticates its source at evaluation time. It does not prove the measurement was accurate.
 
 ### Generalized evidence assessment
 
@@ -459,6 +469,8 @@ factory onboard --repo . --approve-drafts github.com/hobrian3/software-factory
 
 The approval lives in a mode-600 file under the operator's private software-factory/github directory, scoped to the Git common directory. Linked worktrees share this decision. New clones need separate approval. At publication Factory rechecks the selected remote, approval generation, GitHub repository ID, default branch and push permission. If they change, inspect and renew approval. Doctor reports authentication and repository permissions separately from Docker readiness. Push permission alone cannot prove token scopes, branch rules or permission to open PRs. `factory onboard --repo . --disable-drafts` removes the standing approval, including for pending work tied to it.
 
+Before each ordinary draft write, Factory rechecks the selected remote and any standing approval used for that delivery. Withdrawal stops later writes once detected. It cannot reverse completed writes or cancel requests in flight. Inspect GitHub and the saved receipt before another delivery.
+
 For daily use, submit with the existing approved live agent and `--review enforced`. No destination arguments are needed. Use `--no-draft-pr` to keep a delivery local. Demo, advisory and offline work never automatically writes to GitHub. An explicitly authorized delivery completed offline remains eligible for manual reconciliation.
 
 For **one delivery only**, add `--review enforced --draft-pr hobrian3/software-factory --pr-base main` to the submission. Substitute the approved GitHub repository and branch. Explicit one-run authorization is independent of standing approval. Project configuration, agent output and previews cannot grant it. Use a clean GitHub.com HTTPS or SSH origin for that repository, SHA-1 Git objects and a trusted GitHub CLI (`gh`) signed in with access to read the repository and create branches and pull requests. Keep credentials in the operator's credential manager. Only the worker or reconciling operator needs this access. The target's CI can run on branch creation. Review its workflows, permitted paths, audience and provider choices before opting in.
@@ -521,7 +533,9 @@ Omit `--include-image` if the exact image is cached. Without `--portable`, suppl
 | `factory eval review --suite regression --json` | Score a scripted reviewer that passes everything. Use `--repeat 2` to measure consistency. |
 | `factory eval compare` | Preview `one-shot,repair,review` on `identifiers`. Add `--demo` for scripted execution. |
 
-Live evaluation requires `--live` and `--max-calls`. The limit is 40 adapter calls per batch. A full reviewer pass requests 22 calls. Call budgets do not cap tokens or charges.
+`factory eval run --tests` returns 1 for quality warnings. Check for a defective variant that passes, a reference failure or missing pytest assertion evidence. Investigate mixed errors. One pair or an assertion line cannot establish why the test failed.
+
+Live evaluation requires `--live` and `--max-calls`. The limit is 40 adapter calls per batch. A full regression reviewer pass requests 22 calls. Call budgets do not cap tokens or charges.
 
 A review finding must match the annotated file, line, category, mechanism, and consequence to count as a hit. Any finding on a clean control is a false positive. Inspect ambiguous matches manually. Consistency measures agreement across repeats.
 
@@ -535,7 +549,9 @@ The default three modes allow up to five implementation calls and two reviews pe
 
 **Migration from v0.17:** Version 1 reports retain their letters, configurations and rows. Version 2 accepts comma-separated mode names instead of letters. Old A/B map to `one-shot` with Codex/Copilot respectively. C/D map to `repair`. E/F map to `review` with the same agent in both roles. G is the example above. Reverse the roles for H. Replace `--codex-model` and `--copilot-model` with `--agent-model` and `--review-model` according to each role. These letters are unrelated to worker benchmark workloads.
 
-Executed experiments keep separate queues under `FACTORY_HOME/evaluations/ID`. `eval run` writes `validation.json`, `eval review` writes `evaluation.json` and `eval compare` writes `comparison.json`. A comparison plan writes no report. Consumers of `eval list` must read mode names instead of letters in `configs`. Missing usage and undefined rates are `null`.
+Executed experiments keep separate queues under `FACTORY_HOME/evaluations/ID`. `eval run` writes `validation.json`, paired `eval review` writes `evaluation.json` and `eval compare` writes `comparison.json`. A comparison plan writes no report. Consumers of `eval list` must read mode names instead of letters in `configs`. Missing usage and undefined rates are `null`.
+
+For `factory eval review --suite maintenance`, use a [private approval and held-out corpus](maintenance.md#calibrate-a-maintenance-reviewer). Read `report.json` and `calibration.json`. Scripted responses never qualify a model.
 
 ## Offline verification
 
@@ -975,6 +991,17 @@ Use `factory status`, `factory inspect` and `factory metrics` to read private ev
 | `factory status --out` | `@DEFAULT` |
 | `factory status --json` | `false` |
 | `factory inspect --out` | `@DEFAULT` |
+| `factory inspect --classify` | `false` |
+| `factory eval review --out` | `@DEFAULT` |
+| `factory eval review --suite` | `"regression"` |
+| `factory eval review --repeat` | `1` |
+| `factory eval review --live` | `false` |
+| `factory eval review --model` | `null` |
+| `factory eval review --review-agent` | `null` |
+| `factory eval review --max-calls` | `null` |
+| `factory eval review --approval` | `null` |
+| `factory eval review --responses` | `null` |
+| `factory eval review --json` | `false` |
 | `factory metrics --out` | `@DEFAULT` |
 | `factory maintenance check --base` | `required` |
 | `factory maintenance check --head` | `required` |

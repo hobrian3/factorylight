@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from typing import Annotated, Literal
 
 from pydantic import Field, model_validator
 
@@ -77,7 +78,16 @@ class Interface(Model):
         return self
 
 
+class Criterion(Model):
+    domain: Literal["architecture", "documentation"]
+    requirement: Text = Field(max_length=600)
+    risk: Literal["normal", "high"]
+
+
 class Policy(Model):
+    rubric: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,47}$")], Criterion
+    ] = Field(default_factory=dict, max_length=16)
     examples: list[Example] = Field(default_factory=list, max_length=8)
     review_paths: dict[Text, Text] = Field(default_factory=dict, max_length=32)
     boundaries: list[architecture.Boundary] = Field(default_factory=list, max_length=32)
@@ -723,6 +733,13 @@ def evaluate(repo, owner, base, head, config, digest, version=VERSION):
             before, after, config.boundaries, current, gaps
         )
         impact["review_status"] = "unverified"
+        if config.rubric:
+            impact["semantic"] = dict(
+                criteria={k: v.risk for k, v in config.rubric.items()},
+                human_required=any(c.risk == "high" for c in config.rubric.values()),
+                status="unverified",
+                reason="not_assessed",
+            )
         impact["examples_status"] = "not_run"
         impact["examples"] = [
             dict(

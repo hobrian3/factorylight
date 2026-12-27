@@ -15,9 +15,7 @@ def test_path(name):
     )
 
 
-def _assertions(tree):
-    """Compare expressions within each test, ignoring layout and failure messages."""
-    expressions = Counter()
+def _tests(tree):
     scopes = [("", tree)]
     while scopes:
         scope, parent = scopes.pop()
@@ -26,14 +24,43 @@ def _assertions(tree):
                 scopes.append((scope + child.name + ".", child))
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if child.name.startswith("test"):
-                    expressions.update(
-                        (scope + child.name, ast.dump(node.test))
-                        for node in ast.walk(child)
-                        if isinstance(node, ast.Assert)
-                    )
+                    yield scope + child.name, child
             else:
                 scopes.append((scope, child))
-    return expressions
+
+
+def _nodes(test):
+    # A nested definition is not part of the enclosing test's assertion scope.
+    pending = list(ast.iter_child_nodes(test))
+    while pending:
+        node = pending.pop()
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            yield node
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _assertions(tree):
+    """Compare expressions within each test, ignoring layout and failure messages."""
+    return Counter(
+        (name, ast.dump(node.test))
+        for name, test in _tests(tree)
+        for node in _nodes(test)
+        if isinstance(node, ast.Assert)
+    )
+
+
+def _exit_check(expr):
+    if not isinstance(expr, ast.Compare) or len(expr.ops) != 1:
+        return False
+    left, right = expr.left, expr.comparators[0]
+    if isinstance(left, ast.Constant):
+        left, right = right, left
+    return (
+        isinstance(left, ast.Attribute)
+        and left.attr in {"returncode", "exit_code"}
+        and isinstance(right, ast.Constant)
+        and type(right.value) is int
+    )
 
 
 def flags(source, *, integrity=False, baseline=None):
@@ -50,18 +77,14 @@ def flags(source, *, integrity=False, baseline=None):
                 warnings.add("assertion_removed_or_changed")
         except (SyntaxError, RecursionError, ValueError):
             warnings.add("assertion_comparison_unavailable")
-    tests = [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and n.name.startswith("test")
-    ]
+    tests = list(_tests(tree))
     if not tests:
         warnings.add("no_tests_found")
     seen = set()
-    for test in tests:
+    for _, test in tests:
+        nodes = list(_nodes(test))
+        assertions = [n.test for n in nodes if isinstance(n, ast.Assert)]
         if integrity:
-            assertions = [n.test for n in ast.walk(test) if isinstance(n, ast.Assert)]
             if assertions and all(
                 isinstance(x, ast.Compare)
                 and isinstance(x.left, ast.Call)
@@ -76,12 +99,29 @@ def flags(source, *, integrity=False, baseline=None):
                     warnings.add("repeated_assertion")
                 seen.add(key)
         meaningful = False
-        for node in ast.walk(test):
+        exit_check = False
+        for node in nodes:
             if isinstance(node, ast.Assert):
                 expr = node.test
+                if _exit_check(expr):
+                    exit_check = True
+                    continue
+                if (
+                    isinstance(expr, ast.BoolOp)
+                    and isinstance(expr.op, ast.Or)
+                    and any(
+                        isinstance(x, ast.Constant) and x.value is True
+                        for x in expr.values
+                    )
+                ):
+                    continue
                 if (
                     isinstance(expr, ast.Compare)
                     and len(expr.ops) == 1
+                    and not (
+                        isinstance(expr.left, ast.Call)
+                        and isinstance(expr.ops[0], (ast.NotEq, ast.IsNot))
+                    )
                     and ast.dump(expr.left) == ast.dump(expr.comparators[0])
                 ):
                     continue
@@ -108,5 +148,7 @@ def flags(source, *, integrity=False, baseline=None):
                 if name in {"skip", "skipif", "xfail"}:
                     warnings.add("skipped_verification")
         if not meaningful:
-            warnings.add("no_meaningful_assertion")
+            warnings.add(
+                "exit_only_check_behavior" if exit_check else "no_meaningful_assertion"
+            )
     return sorted(warnings)

@@ -92,6 +92,23 @@ Project commands can test, lint, or build the candidate. Required commands must 
 
 `factory verify` checks a disposable snapshot of local edits without calling an agent. It uses the working-tree contents even when the index holds a different version. See [local inputs](reference.md#local-verification) and [profiles](reference.md#project-setup).
 
+### What verification evidence establishes
+
+The [classification view](reference.md#evidence-classification) describes existing evidence. It is not another acceptance engine. Properties can overlap.
+
+| Property | Authority and limit |
+| --- | --- |
+| `deterministic_execution` | Apply the approved checks or policy to the bound candidate or recorded inputs. This does not guarantee repeatable application output. |
+| `deterministic_static` | Check the configured maintenance rules against snapshots. Unknown relationships still need review. |
+| `measured_runtime` | A producer supplied measurements. Inspect units, samples, windows and freshness for each required observation. |
+| `authenticated_external` | A verified signature bound the producer receipt to the evidence digest. This is not a guarantee of accuracy. |
+| `probabilistic_ai` | A live opinion can veto under enforced review. It cannot excuse missing or failed checks. A `scripted` fixture tests the path only. |
+| `human_reviewed` | The cleanup record describes explicit operator approval of a particular plan, not independent acceptance of its implementation. |
+
+For probabilistic applications, require trusted observations of the relevant tool calls, state transitions, authorization, output schema, retries, side effects and resource limits. Evaluate the recorded values at the stated clock. Replay cannot establish the current deployment or predict another response.
+
+[Maintenance rubrics](maintenance.md#calibrate-a-maintenance-reviewer) separate citation checks and held-out scoring from judgment. The operator must independently adjudicate live claims. High-risk findings and unsupported conclusions remain for humans. No score authorizes a repair, release or deployment.
+
 ## Generalized evidence boundary
 
 The optional [evidence assessment](reference.md#generalized-evidence-assessment) evaluates one approved stage without changing existing verification or action permissions. Stages cover candidates, artifacts and deployments.

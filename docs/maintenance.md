@@ -232,7 +232,8 @@ For a designated release, verify the example image against the reviewed build.
 Record an independent engineering review of the exact diff, reports and diagrams.
 The optional provider review covers selected snapshot files, not the diff.
 If unavailable, mark that review outstanding. Never infer approval from exit zero.
-For provider review, put the following in a private mode 600
+For Factory or any policy with a rubric, [calibrate the reviewer](#calibrate-a-maintenance-reviewer) first.
+Only **without a rubric**, use this shorter grant in a private mode 600
 file outside all checkouts. Substitute the repository value from status and
 select only non-sensitive tracked Python or Markdown files. Check the full
 contents before sharing them with the provider. Keep acceptance and operator
@@ -258,6 +259,160 @@ A repeated request for the same trigger and revision reads saved evidence.
 An interrupted request retains its reservation. Inspect provider history
 before renewing permission. Check `review_status` for unverified evidence.
 A reviewer cannot install rules or change a deterministic verdict.
+
+## Calibrate a maintenance reviewer
+
+Start at the repository root with a reviewed, committed `HEAD`. The
+[Factory policy](../.factory/maintenance.toml) defines `boundaries`, `diagrams`,
+`guides` and `examples`. For another application, add one table per criterion
+(up to 16) to `.factory/maintenance.toml`. For example:
+
+```toml rubric
+[rubric.boundaries]
+domain = "architecture"
+risk = "high"
+requirement = "Keep stdout writes outside run."
+```
+
+Choose `architecture` or `documentation` and `normal` or `high` before testing.
+A rubric grants no calls. PR checks do not request a reviewer.
+
+### Prepare private inputs
+
+Set `private` to an absolute directory outside all worktrees and Git metadata.
+Use mode 0700 and operator-owned regular files (0600, no symlinks, UTF-8 with
+LF, at most 16,384 bytes each). Keep labels independent of the reviewer.
+Reserve unseen examples for evaluation, separate from prompt development.
+
+Create `cases.json` as an array of 4–20 distinct file maps wrapped as below.
+Include at least one clean control and one single-defect case per criterion.
+Use nonempty text and relative paths. These two rows illustrate the example
+criterion, not a complete corpus:
+
+```json
+[
+  {"files":{"app.py":"def run():\n    print(0)"},"expected":{"file":"app.py","line":2,"rule":"boundaries","severity":"high","mechanism":"print","consequence":"stdout"}},
+  {"files":{"app.py":"def run():\n    return 0"},"expected":null}
+]
+```
+
+Label a nonblank line from 1. Choose `critical`, `high`, `medium` or `low`.
+Use short, specific mechanism and consequence phrases (each at most 160 characters).
+Inspect **every** case before disclosure. Live evaluation sends the case files
+and rubric, not the labels. The grant's `paths` restrict snapshot review, not cases.
+
+Copy `repository` and `checkout_policy` from `factory maintenance status --repo . --json`
+into `repository` and `policy_sha256`. Use `sha256sum "$private/cases.json"`
+for `corpus_sha256`. Replace all placeholders in `$private/eval.toml`, including
+absolute paths and the approved model ID. The thresholds shown are the defaults.
+
+```toml review
+repository = "REPOSITORY"
+triggers = ["evaluation"]
+agent = "codex"
+model = "MODEL_ID"
+paths = ["app.py"]
+budget = 1
+timeout = 90
+policy_sha256 = "POLICY_SHA256"
+corpus = "/private/path/cases.json"
+corpus_sha256 = "CORPUS_SHA256"
+
+[thresholds]
+precision = 0.90
+recall = 0.90
+false_positive_rate = 0.05
+severity_accuracy = 0.90
+consistency = 0.90
+```
+
+### Evaluate and inspect evidence
+
+First test scoring without a provider. Omit `--responses` for an all-pass
+control. For replay, supply a private JSON array with one response per case
+in corpus order. Each repeat reuses those responses.
+
+```sh
+factory eval review --suite maintenance --approval "$private/eval.toml" --repeat 2 --responses "$private/responses.json" --json
+```
+
+Example response for the first row:
+
+```json
+{"schema_version":1,"verdict":"changes_requested","summary":"Unexpected output",
+ "findings":[{"rule":"boundaries","category":"architecture","severity":"high",
+ "file":"app.py","line":2,"evidence":"print(0)","expected":"Return without output",
+ "observed":"Direct print call","impact":"The caller gets unexpected stdout",
+ "description":"run writes output","recommendation":"Return the value",
+ "suggested_test":"Capture stdout during run and check that it is empty"}]}
+```
+
+Use `architecture` for architecture and `requirements` for documentation.
+Evidence must match the complete source line after trimming whitespace.
+A detection requires `changes_requested`, the exact file, line and rule,
+plus case-insensitive matches for both phrases in `observed` and `impact`, respectively.
+A clean `passed` response has no findings. A citation does not prove the claim.
+Literal scoring can miss paraphrases or reward misleading text.
+
+Only after explicit approval for billable calls, set `model` to the grant's
+model ID. Match the agent too. For five cases and two repeats:
+
+```sh
+factory eval review --suite maintenance --approval "$private/eval.toml" --repeat 2 --live --review-agent codex --model "$model" --max-calls 10 --json
+```
+
+Set `--max-calls` to cases × repeats (at most 40 per invocation).
+Use 2–10 repeats to measure consistency. `budget` (1–10) covers snapshot
+reviews only. `timeout` is 10–120 seconds per request.
+
+Inspect `report.json` and `calibration.json` under the returned `directory`.
+Compare case outcomes, failures, abstentions, latency and available usage.
+Do not infer costs from missing usage. Check finding precision, candidate
+recall, severity accuracy among detections and repeat consistency against
+the minima. Extra findings reduce precision. Consistency compares outcomes,
+verdicts and finding locations, categories, rules and severities, not prose.
+The control false-positive rate must not exceed its maximum.
+Any high-risk criterion requires **100% overall recall** and human snapshot
+review. Factory's rubric therefore keeps `review_status` unverified even on a pass.
+
+Failures, abstentions, undefined rates or missing repeats leave qualification
+`unverified`. Scripted results never qualify, even with `quality = met`.
+Execution failures or `below_threshold` quality return 1. Otherwise an
+unverified qualification returns 2. A live `met` result returns 0, not approval.
+A small corpus cannot establish general accuracy or provider stability.
+
+### Authorize a snapshot or withdraw approval
+
+Verify the provenance of the live receipt and inspect the held-out results.
+Live evaluation retains a separate private `claims.json` with case and iteration numbers,
+locations, rules, severity, expected and observed behavior and impact. Treat it as
+sensitive. An independent reviewer must compare each claim with its case and label.
+Check negations, spurious matches and missed paraphrases. Withhold approval if a
+literal score misrepresents the findings. Compare `sha256sum` of that file with
+`metrics.claims_sha256`. Pin this digest as `adjudicated_sha256` only after review.
+Hashes do not authenticate the evaluator. Require `execution_type = live`
+and both `quality` and `qualification` equal to `met`. Nothing installs the
+receipt automatically. After independent approval, copy `eval.toml` to
+`review.toml` with mode 0600. Replace the trigger with `triggers = ["release"]`.
+Select the actual files needed to judge every rule. Add these top-level fields
+**before** `[thresholds]`, using the absolute receipt path and its `sha256sum`:
+
+```toml review
+calibration = "/private/path/evaluations/ID/calibration.json"
+calibration_sha256 = "CALIBRATION_SHA256"
+adjudicated_sha256 = "REVIEWED_CLAIMS_SHA256"
+```
+
+Follow [the release procedure](#prepare-a-release) for release or scheduled use.
+Inspect `semantic`, `review_status` and advisory findings separately from static
+results. Missing or stale pins cannot authorize a new rubric review.
+Recalibrate when repository identity, agent, model, policy, rubric, corpus,
+thresholds, timeout, reviewer or adapter source, prompt or schema changes. Reassess representativeness if
+scope or provider behavior changes. Use fresh held-out cases after tuning.
+
+To withdraw approval, stop the watcher and remove `maintenance_review` from
+its private policy. Omit `--review-policy` and retire the grants. Preserve
+private evidence and reservations. Continue static checks without a reviewer.
 
 ## Live qualification plan
 

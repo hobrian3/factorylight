@@ -2,6 +2,27 @@ version = 1
 exclude = ["vendor", "generated"]
 suggestions = true
 
+# Advisory semantics only. High-risk results always need a human decision.
+[rubric.boundaries]
+domain = "architecture"
+risk = "high"
+requirement = "Compare actual direct dependencies and external integrations with the approved boundaries. Identify forbidden or incorrect dependencies."
+
+[rubric.diagrams]
+domain = "architecture"
+risk = "high"
+requirement = "Check that diagrams show the required components, directed relationships and trust boundaries of the implementation."
+
+[rubric.guides]
+domain = "documentation"
+risk = "normal"
+requirement = "Compare documented defaults and capabilities with implemented behavior. Identify unsupported claims."
+
+[rubric.examples]
+domain = "documentation"
+risk = "normal"
+requirement = "Check that example commands, arguments and expected output agree with actual usage."
+
 # Path changes need judgment about reader actions, trust and external systems.
 [review_paths]
 ".github/workflows" = "docs/development.md"
@@ -55,6 +76,13 @@ symbol = "inspect"
 command = "factory inspect"
 guide = "docs/reference.md"
 related = ["docs/getting-started.md", "docs/github-delivery.md", "examples/spans/README.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "evaluate_review"
+command = "factory eval review"
+guide = "docs/reference.md"
+related = ["docs/maintenance.md"]
 
 [[interfaces]]
 source = "src/software_factory/cli.py"
@@ -167,7 +195,7 @@ relationships = {".evidence_source" = "Provenance", "software_factory.evidence_s
 [[boundaries]]
 source = "src/software_factory/maintenance/rules.py"
 decision = "docs/decisions/003-maintenance-evidence.md"
-sha256 = "9c329277394e11d875faf382e832365db86454e66b999b91f8200eea8831f095"
+sha256 = "62de5f02da1ef187814ca7bf685278ec6aaafa99abfeb4a1e40f461a086eadbc"
 forbidden = ["..agents", "..github", "software_factory.agents", "software_factory.github"]
 diagram = "docs/architecture.md"
 component = "Analyzer"

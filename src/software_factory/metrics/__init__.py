@@ -1,3 +1,4 @@
+import math
 from collections import Counter
 
 from ..agents import LIVE_AGENTS
@@ -18,9 +19,17 @@ def measurements(calls):
         values = call.get("usage") or {}
         for field in fields:
             value = values.get(field)
-            if type(value) in (int, float):
-                usage[field] += value
-                samples[field] += 1
+            if type(value) in (int, float) and usage[field] is not None:
+                try:
+                    total = usage[field] + value
+                    if not math.isfinite(total) or value < 0:
+                        raise OverflowError
+                except OverflowError:
+                    usage[field] = None
+                    samples[field] = 0
+                else:
+                    usage[field] = total
+                    samples[field] += 1
     return {
         "usage": {key: usage[key] if samples[key] else None for key in fields},
         "usage_samples": samples,

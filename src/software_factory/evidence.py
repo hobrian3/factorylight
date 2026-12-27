@@ -324,6 +324,97 @@ def readiness_report(folder, db, run_id, policy, decisions, fixture):
     )
 
 
+def classify_run(run):
+    """Describe retained evidence only. Do not change the saved verdict or its inputs."""
+    from .execution.review_policy import validate_review
+    from .replay import recorded_manifest
+
+    manifest = recorded_manifest(run)
+    environment = manifest["environment"]
+    original = manifest["original"]
+    rows = [
+        dict(
+            properties=["deterministic_execution"],
+            method="recorded_verification",
+            origin=run.report["manifest_sha256"],
+            policy=manifest["artifacts"]["verification.toml"],
+            verifier=environment["verifier_sha256"],
+            version=environment["packages"]["software-factory"],
+            status=original["status"],
+            limitation="Replay requires compatible inputs. Command success alone does not prove behavior.",
+        )
+    ]
+    if scan := original.get("maintenance"):
+        rows.append(
+            dict(
+                properties=["deterministic_static"],
+                method="maintenance",
+                origin=scan["repository"],
+                policy=scan["policy"],
+                version=scan.get("version"),
+                status=scan["status"],
+                limitation="Only configured static relationships and claims.",
+            )
+        )
+    if cleanup := manifest.get("cleanup"):
+        rows.append(
+            dict(
+                properties=["human_reviewed"],
+                method="operator_scope_approval",
+                origin=cleanup["approval"]["digest"],
+                at=cleanup["approval"]["approved"],
+                limitation="Local operator approval of the plan only. Not proof of identity or result review.",
+            )
+        )
+    for review in run.report.get("reviews", []):
+        if review.get("standalone") or review.get("attempt") != manifest["attempt"]:
+            continue
+        validate_review(run, review, manifest)
+        rows.append(
+            dict(
+                properties=["probabilistic_ai"]
+                if review.get("execution_type") == "live"
+                else ["scripted"]
+                if review.get("execution_type") == "scripted"
+                else [],
+                method="review",
+                origin=review["artifact_sha256"],
+                policy=review.get("policy"),
+                verifier=review.get("provider"),
+                version=review.get("model"),
+                at=review.get("started"),
+                status=review["status"],
+                limitation="Recorded judgment only. No substitution for required checks.",
+            )
+        )
+    return dict(
+        candidate_sha256=manifest["candidate_sha256"],
+        attempt=manifest["attempt"],
+        freshness="historical",
+        evidence=rows,
+    )
+
+
+def classify_stage(record):
+    receipt = record["receipt"]
+    properties = ["deterministic_execution"]
+    if any(o["status"] == "measured" for o in record["evidence"]["observations"]):
+        properties.append("measured_runtime")
+    if not record["simulated"] and record.get("producer_key_sha256"):
+        properties.append("authenticated_external")
+    return dict(
+        properties=properties,
+        method="stage_policy",
+        origin=receipt["producer"],
+        candidate_sha256=receipt["candidate_sha256"],
+        policy=receipt["policy_sha256"],
+        verifier="evidence",
+        version=record["evaluator_version"],
+        at=record["evaluated_at"],
+        limitation="Reproduce the policy decision at this clock, not the observation or current deployment.",
+    )
+
+
 def checked_database(state):
     require(state.is_absolute() and state.resolve() == state, "unsafe_state")
     private(state.stat())
@@ -353,6 +444,8 @@ def command(out, fixture, as_json, action, *args):
             connection = readonly(state)
         with closing(connection) as db:
             result = action(folder, db, *args)
+        if "receipt" in result:
+            result["classification"] = classify_stage(result)
         code = 0 if result["historical"] else EXITS[result["decision"]]
     except (
         ValueError,

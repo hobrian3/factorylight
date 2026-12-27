@@ -27,8 +27,12 @@ flowchart TD
   Docker --> Reports[Private evidence]
   Scan --> Reports
   Reports --> Owner[Operator decision]
-  Grant[Private review grant] --> Review[Independent judgment on approved files]
-  Review --> Reports
+  Labels[Private held-out labels] --> Score[Score blinded responses]
+  Base -->|rubric| Score
+  Score -->|operator pins live calibration| Grant[Private review grant]
+  Grant --> Review[Independent judgment on approved files]
+  Review -->|validate citations| Reports
+  Reports -->|high risk| Human[Human review required]
 ```
 
 ## Alternatives
@@ -42,6 +46,8 @@ The static analyzer reads Git objects, not provider adapters or GitHub. The main
 ## Invariants
 
 Only base rules govern a PR. The managed worker uses the pinned mapping. No check grants write permission. Preserve independent acceptance and publication gates. Missing evidence stays visible. A reviewer cannot cancel a machine finding.
+
+The operator selects an independent labeled corpus outside the target. Only the visible case and approved criteria go to the reviewer. A matching citation establishes the source text, not the conclusion. Scripted scoring tests the evaluator, not the model. Model, prompt or rubric changes invalidate calibration. High-risk criteria still require human review. See [calibration](../maintenance.md#calibrate-a-maintenance-reviewer).
 
 ## Verification
 

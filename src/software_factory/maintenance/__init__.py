@@ -179,10 +179,19 @@ def reviewed(db, repo, root, path, result, trigger, valid=None):
         receipt = review(db, repo, root, path, result, trigger, valid)
         result["findings"].extend(receipt["findings"])
         result["review"] = {k: v for k, v in receipt.items() if k != "findings"}
+        if semantic := result.get("semantic"):
+            if receipt["verdict"] == "insufficient_evidence":
+                semantic["reason"] = "abstained"
+            elif semantic["human_required"]:
+                semantic["reason"] = "human_review_required"
+                result["reason"].append("human_review_required")
+                return
+            else:
+                semantic.update(status=receipt["verdict"], reason="calibrated_advisory")
         if receipt["verdict"] != "insufficient_evidence":
             result["review_status"] = receipt["verdict"]
             return
-    except (*ERRORS, Hold, KeyError, TypeError):
+    except (*ERRORS, Hold, KeyError, TypeError, AttributeError):
         pass
     result["reason"].append(
         "review_unverified_check_permission_budget_and_prior_attempt"

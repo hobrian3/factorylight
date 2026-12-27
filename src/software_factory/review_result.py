@@ -73,3 +73,14 @@ class ReviewResult(Model):
         if self.verdict == "changes_requested" and not self.findings:
             raise ValueError("Changes require findings")
         return self
+
+
+class SemanticFinding(Finding):
+    rule: Detail
+    expected: Detail
+    observed: Detail
+    impact: Detail
+
+
+class SemanticReview(ReviewResult):
+    findings: list[SemanticFinding] = Field(max_length=16)

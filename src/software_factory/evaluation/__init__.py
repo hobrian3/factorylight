@@ -313,10 +313,16 @@ def validate(out, suite, tests):
             if tests:
                 probe = json.loads((run.path / "probe.json").read_text())
                 row["generated_tests"] = probe["status"]
-                if (
-                    probe["exit_code"] == 1
-                    and "AssertionError" not in probe["output"]
-                    and "E       assert " not in probe["output"]
+                # A traceback or exception message can mention AssertionError.
+                # Require a pytest failure line and flag mixed errors separately.
+                output = probe["output"]
+                if probe["exit_code"] == 1 and (
+                    not re.search(r"^E +(?:assert |AssertionError\b)", output, re.M)
+                    or re.search(
+                        r"^ERROR |^E +(?!AssertionError\b)[\w.]+(?:Error|Exception)\b",
+                        output,
+                        re.M,
+                    )
                 ):
                     warnings.append("check_unexpected_test_failure")
                 if probe["status"] == "passed" and defective:
