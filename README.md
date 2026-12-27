@@ -20,30 +20,13 @@ Check edits from Piccolo, Codex or any editor, or delegate a task with a fixed r
 You can replay the checks offline without calling a model.
 
 <a id="who-is-it-for"></a>
+<a id="from-requirements-to-verified-software"></a>
 
 ## Why Software Factory?
 
 A coding agent can misunderstand a business rule and write passing tests that repeat the same mistake.
-With Factory, you can keep acceptance checks outside the repository the agent can edit.
-
-<a id="from-requirements-to-verified-software"></a>
-
-Take a simple rule: **shipping is free on orders of $50 or more**.
-This function passes tests for small and large orders but fails at exactly $50:
-
-```python
-def fee(order_total):
-    return 0 if order_total > 50 else 5
-```
-
-| Order | Expected fee | Original patch | Corrected patch |
-| ---: | ---: | ---: | ---: |
-| $49.99 | $5 | $5 | $5 |
-| **$50.00** | **Free** | **$5 — failed** | **Free** |
-| $50.01 | Free | Free | Free |
-
-The [shipping tutorial](docs/getting-started.md#5-add-independent-acceptance) shows how to catch the boundary error
-and verify the fix without a model account.
+With Factory, you can keep [independent acceptance checks](docs/getting-started.md#5-add-independent-acceptance)
+outside the repository the agent can edit.
 
 <a id="quickstart"></a>
 <a id="prerequisites"></a>
