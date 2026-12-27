@@ -88,8 +88,13 @@ def test_ambiguous_issue_cases(issue, cases):
 
 
 def test_named_issue_verification_and_replay(issue, tmp_path, repo, monkeypatch):
-    names = ["standard", "exactly50", "invalid"]
-    cases = [dict(input=i, expected=i, check_id=name) for i, name in enumerate(names)]
+    cases = [
+        dict(check_id="standard", input=7500, expected="free"),
+        dict(check_id="below50", input=4999, expected="paid"),
+        dict(check_id="exactly50", input=5000, expected="free"),
+        dict(check_id="invalid", input=-1, expected="invalid"),
+    ]
+    names = [case["check_id"] for case in cases]
     _, _, _, profile, files = issue(cases)
     pinned = tmp_path / "saved"
     pinned.mkdir()
@@ -102,10 +107,30 @@ def test_named_issue_verification_and_replay(issue, tmp_path, repo, monkeypatch)
         (pinned / name).write_bytes(raw)
         artifacts[name] = hashlib.sha256(raw).hexdigest()
     (tmp_path / "cases.json").unlink()
-    monkeypatch.setattr(harness, "execute", lambda *args, data: (0, data))
-    result = harness.verify_candidate(
-        repo, issue_delivery.parse(profile), pinned / "acceptance.py", pinned, None
-    )
+
+    def shipping(*args, data):
+        cents = json.loads(data)
+        value = "invalid" if cents < 0 else "free" if cents >= minimum else "paid"
+        return 0, json.dumps(value).encode()
+
+    def verify():
+        return harness.verify_candidate(
+            repo, issue_delivery.parse(profile), pinned / "acceptance.py", pinned, None
+        )
+
+    monkeypatch.setattr(harness, "execute", shipping)
+    minimum = 5001  # A strict > $50 comparison misses the inclusive boundary.
+    wrong = verify()
+    assert wrong["status"] == "failed"
+    assert wrong["project_checks"][0]["checks"]["cases"] == {
+        "standard": "passed",
+        "below50": "passed",
+        "exactly50": "failed",
+        "invalid": "passed",
+    }
+    minimum = 5000
+    result = verify()
+    assert result["status"] == "passed"
     indexed = traceability.observations(result, 1)
     assert all(indexed[f"data/{name}"]["status"] == "passed" for name in names)
     monkeypatch.setattr(replay, "check_environment", lambda m: None)
@@ -127,19 +152,22 @@ run_id = "{provenance["run_id"]}"
 candidate_sha256 = "{provenance["candidate_sha256"]}"
 [[requirements]]
 id = "R1"
-checks = ["data/standard", "data/exactly50", "data/invalid"]
+checks = ["data/standard", "data/below50", "data/exactly50", "data/invalid"]
 '''.encode()
     expected = [
         dict(
             id="R1",
             checks=["data/standard"],
-            boundary=["data/exactly50"],
+            boundary=["data/below50", "data/exactly50"],
             negative=["data/invalid"],
         )
     ]
     assert traceability.completeness(run, mapping, expected)["status"] == "passed"
-    weaker = mapping.replace(b', "data/invalid"', b"")
-    assert traceability.completeness(run, weaker, expected)["status"] == "failed"
+    for case in ("exactly50", "invalid"):
+        weaker = mapping.replace(f', "data/{case}"'.encode(), b"")
+        incomplete = traceability.completeness(run, weaker, expected)
+        assert incomplete["status"] == "failed"
+        assert incomplete["weakened"] == [dict(id="R1", check=f"data/{case}")]
     repeated = replay.verify_snapshot(run, manifest, run, manifest, replay=True)
     assert traceability.observations(repeated, 1) == indexed
     (pinned / "cases.json").write_text("[]")

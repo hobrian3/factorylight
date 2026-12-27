@@ -345,9 +345,29 @@ events = { ci = "hosted", approval = "reviewer" }
 [[expected.requirements]]
 id = "R1"
 checks = ["data/standard"]
-boundary = ["data/exactly50"]
+boundary = ["data/below50", "data/exactly50"]
 negative = ["data/invalid"]
 ```
+
+For example, R1 requires free shipping on orders of at least $50. Charge for
+shipping below $50. Reject negative totals. The application reads integer cents
+and returns a JSON string. The operator supplies these independent data cases
+outside the candidate checkout:
+
+```json
+[
+  {"check_id": "standard", "input": 7500, "expected": "free"},
+  {"check_id": "below50", "input": 4999, "expected": "paid"},
+  {"check_id": "exactly50", "input": 5000, "expected": "free"},
+  {"check_id": "invalid", "input": -1, "expected": "invalid"}
+]
+```
+
+A strict `> 5000` comparison fails only `exactly50`. After correction, link all
+four checks to R1 in the [candidate trace](#trace-saved-observations). Omitting
+`data/exactly50` weakens the approved mapping even if every listed check passes.
+The coverage step reports the missing link. Only enforcement makes this extra
+step a veto. A failed mandatory data check already fails verification.
 
 `coverage` and `maintenance` default to false. Supply all three case lists for
 coverage. Use `[]` when boundary or negative cases do not apply. Put the
