@@ -148,7 +148,7 @@ Keep the original approval files unchanged for resume. Changes to the mapping, s
 
 ### Trace saved observations
 
-Use `factory trace RUN_ID --requirements PATH [--out STATE] [--json]` to link several requirements to the same check or several checks to one requirement. This report does not replace the approved mapping above. Use a passed run and its final verified candidate digest from the private manifest. For example, replace the placeholders with the run ID and digest and use names recorded by that run:
+Use `factory trace RUN_ID --requirements PATH [--out STATE] [--json]` to link several requirements to the same check or several checks to one requirement. This report does not replace the approved mapping above. Use a regular mapping file without additional hard links. Its path must not contain `..` or symbolic links. Use a passed run and its final verified candidate digest from the private manifest. For example, replace the placeholders with the run ID and digest and use names recorded by that run:
 
 ```toml
 version = 1
@@ -162,9 +162,11 @@ id = "R2"
 checks = ["data/parent-link"]
 ```
 
-Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping supports up to 128 requirements with up to 128 links each, within 64,000 bytes. An aggregate project check such as `lint` remains `unverified` even when its command exits 0. The report shows evidence locations and labels each requirement `supported`, `failed` or `unverified`. Exit 0 means Factory produced a report, not that acceptance passed. Exit 2 indicates invalid inputs, unknown names or unusable evidence. No command runs against the candidate. The mapping changes no approval or saved result.
+Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping supports up to 128 requirements with up to 128 links each, within 64,000 bytes. An aggregate project check such as `lint` remains `unverified` even when its command exits 0. For failed attempts, use `factory inspect RUN_ID` and read `attempts[].coverage` when available. `trace` reads only the final verified candidate of a passed run. It does not rerun checks or change approvals.
 
-`unmapped` lists approved ID/check pairs absent from this trace. `[]` means none are missing. `null` means there is no approved mapping to compare. A `supported` row describes only its listed observations. `acceptance` stays `not_assessed`. Inconsistent passing evidence returns 2. Check the candidate, baseline and approved cases before a new run.
+Exit 0 means Factory produced a report. It does not mean the trace is complete or that acceptance passed. For example, omit the R2 row above. R1 can still be `supported`, but `unmapped` lists R2 and `data/parent-link` even though R1 references that check. Compare the approved requirement IDs and checks, not just the check names.
+
+`unmapped` is `[]` when no approved pairs are missing and `null` when there is no approved mapping to compare. `acceptance` stays `not_assessed`. Invalid inputs, unknown names or inconsistent passing evidence return 2.
 
 ## Check configuration
 
