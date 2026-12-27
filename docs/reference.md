@@ -928,14 +928,64 @@ maintenance check assess status cleanup release compare
 
 ## Maintenance
 
-The mapped defaults below are checked against their Python declarations.
-`factory worker` resolves `@DEFAULT` from the state directory.
+The mapped defaults below are checked against Python declarations.
+`@DEFAULT` refers to the state directory. `required` means the caller must supply the option.
+`factory worker` drains the queue. `factory verify` tests a snapshot. `factory verify-image` checks a built image.
+Use `factory status`, `factory inspect` and `factory metrics` to read private evidence.
+
+`factory maintenance check` compares a change. `factory maintenance assess` scans one revision.
+`factory maintenance release` also records the proposed version and tree. Each accepts `--examples` to check approved snippets separately.
+`factory maintenance status` reads the ledger. See [interpretation and exit codes](maintenance.md#interpret-results).
 
 | Interface | Default |
 | --- | --- |
 | `factory worker --out` | `@DEFAULT` |
 | `factory worker --jobs` | `1` |
 | `factory worker --per-repo` | `1` |
+| `factory verify --repo` | `"."` |
+| `factory verify --task` | `null` |
+| `factory verify --verification` | `null` |
+| `factory verify --capability` | `null` |
+| `factory verify --json` | `false` |
+| `factory verify --out` | `@DEFAULT` |
+| `factory verify-image --verification` | `required` |
+| `factory verify-image --repo` | `"."` |
+| `factory verify-image --out` | `@DEFAULT` |
+| `factory status --out` | `@DEFAULT` |
+| `factory status --json` | `false` |
+| `factory inspect --out` | `@DEFAULT` |
+| `factory metrics --out` | `@DEFAULT` |
+| `factory maintenance check --base` | `required` |
+| `factory maintenance check --head` | `required` |
+| `factory maintenance check --repo` | `"."` |
+| `factory maintenance check --json` | `false` |
+| `factory maintenance check --examples` | `false` |
+| `factory maintenance assess --revision` | `required` |
+| `factory maintenance assess --repo` | `"."` |
+| `factory maintenance assess --json` | `false` |
+| `factory maintenance assess --examples` | `false` |
+| `factory maintenance release --revision` | `required` |
+| `factory maintenance release --repo` | `"."` |
+| `factory maintenance release --review-policy` | `null` |
+| `factory maintenance release --json` | `false` |
+| `factory maintenance release --examples` | `false` |
+| `factory maintenance status --repo` | `"."` |
+| `factory maintenance status --scan` | `null` |
+| `factory maintenance status --offset` | `0` |
+| `factory maintenance status --limit` | `20` |
+| `factory maintenance status --retry` | `false` |
+| `factory maintenance status --json` | `false` |
+| `Runtime.cwd` | `"."` |
+| `Runtime.cpus` | `1` |
+| `Runtime.memory_mb` | `512` |
+| `Runtime.timeout_seconds` | `30` |
+| `Job.required` | `true` |
+| `Job.service` | `false` |
+| `Job.dependencies` | `null` |
+| `Grant.execute` | `false` |
+| `Grant.revalidate_stale` | `false` |
+| `Grant.paused` | `false` |
+| `Grant.timeout` | `600` |
 | `Grant.jobs` | `1` |
 | `Grant.batch` | `2` |
 | `Grant.retries` | `1` |

@@ -272,6 +272,51 @@ lock covers history reconciliation and analysis. No write transaction spans
 GitHub or parsing. Commit the scan result, exact covered IDs and timestamp
 together. Incomplete history or analysis cannot advance the checkpoint.
 
+The [assurance decision](decisions/003-maintenance-evidence.md) separates
+static comparison, isolated examples and independent judgment. These arrows
+represent selected **direct Python imports**, not calls, approval or data flow.
+The [mapping](../.factory/maintenance.toml) names each source and module prefix.
+
+```mermaid
+flowchart LR
+  Profile --> Engine
+  Worker --> Adapters
+  Worker --> Checks
+  Worker --> Maintenance
+  Reviewer --> Verdict
+  Checks --> CheckTypes
+  Drafts --> ReviewGate
+  Drafts --> GitHub
+  Evidence --> Provenance
+  Evidence --> Evaluation
+  Analyzer --> Boundaries
+  Analyzer --> Guides
+```
+
+Profile -> Engine: Resolve the local image identity before execution.
+
+Worker -> Adapters: Obtain bounded proposals without delegating acceptance.
+
+Worker -> Checks: Verify the reconstructed candidate independently.
+
+Worker -> Maintenance: Compare the candidate under its approved mapping.
+
+Reviewer -> Verdict: Parse structured advice without granting publication.
+
+Checks -> CheckTypes: Share check and verification contracts.
+
+Drafts -> ReviewGate: Require a matching review before publication.
+
+Drafts -> GitHub: Submit only after separate authorization and identity checks.
+
+Evidence -> Provenance: Bind the approved receipt to a verified candidate.
+
+Evidence -> Evaluation: Apply stage rules without controlling deployment.
+
+Analyzer -> Boundaries: Compare selected imports with decision and diagram evidence.
+
+Analyzer -> Guides: Explain the reader impact of interface changes.
+
 ### Approved maintenance
 
 [Cleanup](cleanup.md) uses repository-scoped
