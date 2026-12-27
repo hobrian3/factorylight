@@ -108,6 +108,7 @@ execute = false
 publish = false
 merge = false
 revalidate_stale = false
+refresh_stale = false
 paused = false
 jobs = 2
 batch = 2
@@ -144,7 +145,8 @@ The worker serializes overlapping writes and conflicting reads, including
 repository guidance. Integration runs serially. After a merge, Factory fetches
 the updated default branch into private storage. A peer verified on the old
 base needs human revalidation by default. The optional [stale-base recheck](#stale-base-recheck)
-records new local evidence without changing the PR. An unclear plan or missing
+records new local evidence without changing the PR. A separate [PR refresh](#stale-pr-refresh)
+can update an existing Factory PR. An unclear plan or missing
 acceptance requires operator clarification.
 
 ## Issue agents
@@ -247,6 +249,64 @@ schema, review policy or publication permission changes.
 | Compatibility and rollback | Omit the option to retain existing behavior. Stop polling before changing policy. Keep original runs and receipts. |
 | Limitations | Baseline-bound evidence and rewritten history require human handling. Passing checks do not replace fresh review. |
 
+## Stale PR refresh
+
+Before issue reservation, set `refresh_stale = true` only if you authorize one
+additional reviewer session and one branch update per published delivery.
+This option defaults to `false`. It also requires `execute = true` and
+`publish = true`. It does not grant merge rights. If both stale options are
+on, PR refresh takes precedence for published work. A local recheck receipt
+never authorizes a branch update. Policy edits cannot upgrade an existing grant.
+
+Use [classic branch protection](#protected-merging). Require at least one
+approving review, dismiss stale reviews and require conversation resolution.
+Disable force pushes and review bypasses. Pin every required check and each
+configured `checks` entry to a specific GitHub App. Keep the PR open, ready,
+without auto-merge or hold labels. The original Factory receipt, branch,
+issue link and reviewed head must still match.
+
+Factory reserves a separate attempt in the private `tasks.sqlite3` table
+`issue_refreshes`. It applies the exact patch to a descendant base, compares
+the complete diff, runs pinned acceptance and requests an independent review.
+It never asks the planner or implementer for repairs. Sensitive paths,
+conflicts, a changed patch, baseline-bound evidence or an inconclusive review
+require human handling. Factory never force-pushes or reopens a PR.
+
+GitHub's [update endpoint](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch)
+cannot pin the base or resulting tree. Factory does not use it. It builds an
+exact merge commit locally, with the old PR head first and the reviewed base
+second. It verifies the tree and both parents before an HTTPS Git push. The
+[explicit lease](https://git-scm.com/docs/git-push) (`--force-with-lease=ref:old`)
+prevents a concurrent ref change or deletion from authorizing the update.
+The first-parent check limits the push to a fast-forward, never a rewrite.
+Allow the approved GitHub CLI identity to read and update the Factory branch.
+Factory checks the exact remote commit and tree even after a lost response. Inspect
+`factory issues list --repo .` and the PR on GitHub. A pending update permits
+read-only reconciliation, not a second update. A held or interrupted reservation
+requires human inspection. Do not delete the reservation. A second base advance
+requires human handling. The original publication receipt and `issues reconcile`
+refer to the original head, not the refreshed one.
+
+With `merge = true`, wait for successful hosted checks and fresh human approvals
+on the new head. Factory also checks GitHub's review decision, resolved threads,
+mergeability, current base and unchanged protection. GitHub enforces strict
+protection across the final race. To disable refresh, stop polling, inspect
+outstanding PRs and omit the option for new grants.
+
+### Decision: one guarded branch update
+
+| Section | Decision |
+| --- | --- |
+| Problem and justification | An unrelated base advance can strand a reviewed PR. |
+| Current architecture | The local recheck records evidence only. Publication binds the original tree. |
+| Proposed architecture | Reserve one refresh in private state. Require new acceptance and review before an expected-head update. |
+| Alternatives | Keep manual handling by default. Never regenerate or replace a human head. |
+| Dependencies | Original publication evidence, private mirror, isolated verifier, approved reviewer and strict GitHub protection. |
+| Invariants | Keep original evidence and separate grants. Never inherit approvals or repeat an uncertain write. |
+| Verification | See `tests/test_issue_refresh.py` for local Git and scripted remote scenarios. No live GitHub assurance. |
+| Compatibility and rollback | The additive table does not change earlier receipts. Stop polling before policy changes. |
+| Limitations | The lease guards the PR head, not a concurrent base advance. The pinned commit cannot import that advance. Hold unexpected results instead of reverting them. |
+
 ## Protected merging
 
 Keep `merge = false` for human integration. Approval to publish a draft or
@@ -256,6 +316,10 @@ pin each required check to its GitHub App, enforce protection for administrators
 and require conversation resolution. Match `checks` to the exact job names.
 Use classic protection without additional active rulesets or a merge queue.
 Factory requires complete rule evidence, successful checks and a clean merge state.
+For an `APPROVED` review decision, Factory also requires human approval records
+on the exact head, including for PRs without a refresh. An older approval does
+not cover a newer commit with green checks. Incomplete review lists require
+human inspection.
 Factory submits the verified head with the merge-commit method. It never
 approves its own work or uses an administrator override.
 

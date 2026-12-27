@@ -10,15 +10,7 @@ from . import observations, replay, workspace
 from .artifacts import write
 
 
-def revalidate(db, out, repo, path, policy, claim, run):
-    key = (claim["host"], claim["repository"], claim["issue"])
-    receipt = run.path / "issue-revalidation.json"
-    delivery.require(policy.revalidate_stale, "Stale-base revalidation disabled")
-    delivery.require(
-        claim["phase"] in ("queued", "verified", "published", "pending"),
-        "Held or uncertain delivery requires human revalidation",
-    )
-    delivery.require(not receipt.exists(), "Automatic revalidation already reserved")
+def portable(run):
     manifest, _ = delivery.drafts.verified(run)
     original = copy.deepcopy(run.report)
     # Original-baseline policies cannot be silently transplanted to a new base.
@@ -29,6 +21,49 @@ def revalidate(db, out, repo, path, policy, claim, run):
         and not manifest["original"].get("test_integrity"),
         "Baseline-bound evidence requires human revalidation",
     )
+    return manifest, original
+
+
+def reconstruct(folder, out, policy, claim, base, run, manifest, task=None):
+    root = (
+        out / "issue-bases" / observations.digest((claim["host"], claim["repository"]))
+    )
+    delivery.require(
+        not root.is_symlink() and root.resolve().is_relative_to(out.resolve()),
+        "Untrusted mirror location",
+    )
+    delivery.fetch(root, policy, base)
+    workspace.git(root, "merge-base", "--is-ancestor", claim["base"], base)
+    source = folder / "source"
+    workspace.snapshot(root, source, base)
+    before = workspace.context(source, task) if task else None
+    patch = replay.read_checked(
+        run.path / "change.patch", manifest["artifacts"]["change.patch"]
+    )
+    patch_path = folder / "change.patch"
+    patch_path.write_bytes(patch)
+    # No three-way merge, conflict resolution, regeneration or new proposal.
+    workspace.git(source, "apply", "--index", str(patch_path))
+    workspace.prepare_source(source, manifest.get("file_mode", 0o644))
+    snapshot = {
+        **manifest,
+        "repo": str(root),
+        "base_commit": base,
+        "candidate_sha256": replay.tree_hash(source),
+    }
+    return snapshot, source, before, patch
+
+
+def revalidate(db, out, repo, path, policy, claim, run):
+    key = (claim["host"], claim["repository"], claim["issue"])
+    receipt = run.path / "issue-revalidation.json"
+    delivery.require(policy.revalidate_stale, "Stale-base revalidation disabled")
+    delivery.require(
+        claim["phase"] in ("queued", "verified", "published", "pending"),
+        "Held or uncertain delivery requires human revalidation",
+    )
+    delivery.require(not receipt.exists(), "Automatic revalidation already reserved")
+    manifest, original = portable(run)
     base = delivery.head(policy)
     delivery.require(base != claim["base"], "Base did not advance")
     current = {**claim, "base": base}
@@ -89,32 +124,11 @@ def revalidate(db, out, repo, path, policy, claim, run):
     claim = delivery.status(db, key)
     current = {**claim, "base": base}
     try:
-        root = out / "issue-bases" / observations.digest(key[:2])
-        delivery.require(
-            not root.is_symlink() and root.resolve().is_relative_to(out.resolve()),
-            "Untrusted mirror location",
-        )
         authorize()
-        delivery.fetch(root, policy, base)
-        workspace.git(root, "merge-base", "--is-ancestor", claim["base"], base)
         with TemporaryDirectory() as temp:
-            folder = Path(temp)
-            source = folder / "source"
-            workspace.snapshot(root, source, base)
-            patch = replay.read_checked(
-                run.path / "change.patch", manifest["artifacts"]["change.patch"]
+            snapshot, *_ = reconstruct(
+                Path(temp), out, policy, claim, base, run, manifest
             )
-            patch_path = folder / "change.patch"
-            patch_path.write_bytes(patch)
-            # No three-way merge, conflict resolution, regeneration or new proposal.
-            workspace.git(source, "apply", "--index", str(patch_path))
-            workspace.prepare_source(source, manifest.get("file_mode", 0o644))
-            snapshot = {
-                **manifest,
-                "repo": str(root),
-                "base_commit": base,
-                "candidate_sha256": replay.tree_hash(source),
-            }
             authorize()
             result = replay.verify_snapshot(run, snapshot, run, manifest, replay=True)
             authorize()
