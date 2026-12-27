@@ -260,15 +260,23 @@ def _boolean(annotation, default):
     if annotation is None:
         return isinstance(default, ast.Constant) and type(default.value) is bool
     match annotation:
-        case (
-            ast.Subscript(
-                value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"),
-                slice=ast.Tuple(elts=[inner, *_]),
-            )
-            | ast.Subscript(
-                value=ast.Name(id="Optional") | ast.Attribute(attr="Optional"),
-                slice=inner,
-            )
+        case ast.Subscript(
+            value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"),
+            slice=ast.Tuple(elts=[inner, *metadata]),
+        ):
+            if not _boolean(inner, default):
+                return False
+            # Unknown metadata could be a single-name Option under an alias.
+            for item in metadata:
+                if (
+                    not isinstance(item, ast.Call)
+                    or getattr(item.func, "attr", getattr(item.func, "id", ""))
+                    != "Option"
+                ):
+                    raise ValueError("dynamic_flag")
+            return True
+        case ast.Subscript(
+            value=ast.Name(id="Optional") | ast.Attribute(attr="Optional"), slice=inner
         ):
             return _boolean(inner, default)
         case ast.BinOp(left=inner, op=ast.BitOr(), right=ast.Constant(value=None)):
@@ -301,7 +309,15 @@ def option_surface(command, args):
             if kind != "Option":
                 continue
             required = True
-            for flag in call.args[1 if call is default else 0 :]:
+            flags = (
+                call.args[1:]
+                if call is default
+                else [
+                    *call.args,
+                    *(k.value for k in call.keywords if k.arg == "default"),
+                ]
+            )
+            for flag in flags:
                 explicit = True
                 if not isinstance(flag, ast.Constant) or not isinstance(
                     flag.value, str

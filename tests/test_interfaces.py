@@ -263,6 +263,11 @@ def test_setting_constraints_are_not_default_evidence(field, expected):
         ("classify: Annotated[bool, typer.Option()] = False", "false", True),
         ('classify: bool = typer.Option(False, "--classify")', "false", False),
         (
+            'classify: Annotated[bool, typer.Option(default="--classify")] = False',
+            "false",
+            False,
+        ),
+        (
             'classify: Annotated[bool, typer.Option("--classify")] = False',
             "false",
             False,
@@ -284,6 +289,18 @@ def test_negative_flag_requires_implicit_boolean(repo, path, declaration, value,
     assert decisions[0]["status"] == (
         "no_update_required" if valid else "update_required"
     )
+
+
+@pytest.mark.parametrize("path", ["Guide.md", "Tutorial.md"])
+def test_unknown_annotated_flag_declaration_needs_review(repo, path):
+    changes = {
+        "app.py": 'from typer import Option as Opt\n@app.command()\ndef run(classify: Annotated[bool, Opt("--classify")] = False): pass',
+        "Guide.md": "`demo run`\n| `demo run --classify` | `false` |\n",
+    }
+    changes[path] = changes.get(path, "") + "`demo run --no-classify`\n"
+    decisions, _, gaps = compare(repo, changes, full=True)
+    assert "unsupported_interface" in gaps
+    assert decisions[0]["status"] == "unverified"
 
 
 def test_unmapped_settings_and_stale_setting_row(repo):
