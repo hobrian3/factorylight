@@ -1,12 +1,14 @@
 <div align="center">
 
-<img src="docs/images/software-factory.svg" width="104" height="104" alt="Software Factory logo">
+<img src="docs/images/software-factory.svg" width="104" height="104" alt="FactoryLight logo">
 
-# Software Factory
+<a id="software-factory"></a>
+
+# FactoryLight
 
 **Delegate development. Verify independently. Ship with confidence.**
 
-Software Factory turns business requirements and GitHub issues into independently verified software changes, with continuous assurance from development through production.
+FactoryLight turns business requirements and GitHub issues into independently verified software changes, with continuous assurance from development through production.
 
 [![Factory CI](https://github.com/hobrian3/software-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hobrian3/software-factory/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/hobrian3/software-factory?style=flat-square&label=release)](https://github.com/hobrian3/software-factory/releases/latest)
@@ -17,44 +19,46 @@ Software Factory turns business requirements and GitHub issues into independentl
 
 </div>
 
-Write code by hand or use any coding agent harness. Factory’s local-first CLI checks the resulting Git diff against rules you control.
+Write code by hand or use any coding agent harness. FactoryLight’s local-first CLI checks the resulting Git diff against rules you control.
 Local verification needs no agent integration or model login.
 
 <a id="who-is-it-for"></a>
 <a id="from-requirements-to-verified-software"></a>
 
-## Why Software Factory?
+<a id="why-software-factory"></a>
 
-**If my coding agent already runs tests, why use Factory?**
+## Why FactoryLight?
+
+**If my coding agent already runs tests, why use FactoryLight?**
 
 A coding agent can change both the code and its tests. If both reflect the same mistake, the tests can pass.
-With Factory, you can keep [acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the agent’s editable files.
-Factory runs those checks against the exact patch in Docker. Passing the project tests does not override a failed acceptance check.
+With FactoryLight, you can keep [acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the agent’s editable files.
+FactoryLight runs those checks against the exact patch in Docker. Passing the project tests does not override a failed acceptance check.
 
 <a id="built-for-controlled-autonomy"></a>
 
 ## How it works
 
-**Run Factory after you edit code and before you commit or open a PR.**
+**Run FactoryLight after you edit code and before you commit or open a PR.**
 It checks a snapshot without changing your files. An optional managed task uses the same verification engine.
 
 ```mermaid
 flowchart TD
     Edit[You or your agent edit files] -->|factory verify| Snapshot
     Agent[Agent proposes a patch] -->|Approved task| Rebuild
-    subgraph Factory[Software Factory verification]
+    subgraph Factory[FactoryLight verification]
         Snapshot[Snapshot local edits] --> Check[Run your checks in Docker]
         Rebuild[Reconstruct the patch] --> Check
         Check --> Save[Save patch and results]
     end
     Save -->|Local edits| You[You decide what to fix or commit]
-    Save -->|Managed task| Policy[Factory applies your review and repair rules]
+    Save -->|Managed task| Policy[FactoryLight applies your review and repair rules]
     style Factory stroke:#0d9488,stroke-width:3px
 ```
 
 For local edits, choose [project checks or independent acceptance](#use-your-own-repository).
 Fix failures in your editor and run `factory verify` again.
-For managed tasks, Factory can request another patch only within the approved repair budget.
+For managed tasks, FactoryLight can request another patch only within the approved repair budget.
 
 > [!NOTE]
 > Live agents receive selected context and may incur costs. A reviewer cannot override a failed required check.
@@ -72,7 +76,7 @@ For managed tasks, Factory can request another patch only within the approved re
 
 - **Delegate a task.** Choose which files the agent may edit, how many repairs it may attempt and which reviews must pass.
 - **Protect existing tests.** Enforce a pytest baseline to block changes that delete or skip previously passing cases.
-- **Run tasks in parallel.** Factory runs independent tasks together and queues tasks with conflicting file access.
+- **Run tasks in parallel.** FactoryLight runs independent tasks together and queues tasks with conflicting file access.
 - **Turn a GitHub issue into a PR.** Authorize [PR creation](docs/github-delivery.md) separately from merging. Automatic merging is off by default.
 
 **Check a release without deploying it**
@@ -128,9 +132,9 @@ For a Python project that uses pytest and Ruff, select these checks:
 checks = ["pytest", "ruff-check", "ruff-format"]
 ```
 
-For these presets, run `sh scripts/build-python-image.sh` once from the reviewed **Software Factory checkout**.
+For these presets, run `sh scripts/build-python-image.sh` once from the reviewed **FactoryLight checkout**.
 For other tools, define a [versioned profile](docs/reference.md#project-setup) and prepare its images in advance.
-Factory does not pull missing images during verification.
+FactoryLight does not pull missing images during verification.
 
 **Choose where to keep each rule.**
 
@@ -142,7 +146,7 @@ Factory does not pull missing images during verification.
 
 ## Use your own repository
 
-Commit the approved `.factory/config.toml` in your project. Factory rejects uncommitted changes under `.factory/`.
+Commit the approved `.factory/config.toml` in your project. FactoryLight rejects uncommitted changes under `.factory/`.
 From your project root, run the development checks against your working tree:
 
 ```sh
@@ -186,7 +190,7 @@ factory verify --repo . --verification "$PROFILE" --json
 
 | Feature | What you can do |
 | --- | --- |
-| [Managed tasks](docs/reference.md#task-inputs) | Draft a task, restrict editable files and set time and repair limits. To have Factory invoke an agent directly, choose a [supported integration](docs/reference.md#live-agents). |
+| [Managed tasks](docs/reference.md#task-inputs) | Draft a task, restrict editable files and set time and repair limits. To have FactoryLight invoke an agent directly, choose a [supported integration](docs/reference.md#live-agents). |
 | [Parallel execution](docs/reference.md#parallel-execution) | Run independent tasks concurrently, serialize conflicting file access, set task order and [resume blocked runs](docs/reference.md#retries-and-blockers). |
 | [Patch review](docs/reference.md#review-options) | Inspect the exact diff, request advisory or enforced review and authorize repairs for reproduced findings. [Local Pi issue review](docs/reference.md#local-issue-review-with-pi) is deprecated for new policies and cannot publish. |
 | [GitHub delivery](docs/github-delivery.md) | Sync and watch issues, draft plans and open [draft PRs](docs/reference.md#github-draft-prs). Opt into [stale PR rechecks](docs/github-delivery.md#stale-base-recheck) and [protected merging](docs/github-delivery.md#protected-merging) separately. |
