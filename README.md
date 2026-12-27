@@ -1,138 +1,205 @@
+<div align="center">
+
+<img src="docs/images/software-factory.svg" width="104" height="104" alt="Software Factory logo">
+
 # Software Factory
 
-A patch can pass its own tests and still charge a customer the wrong fee.
-Software Factory checks changes against **your independent acceptance criteria**.
-Keep coding in Piccolo, Codex or another editor. Factory runs locally.
+**Delegate development. Verify independently. Ship with confidence.**
 
-[Try one business rule](docs/getting-started.md) · [Explore working examples](examples/README.md) · [Documentation](docs/README.md)
+Software Factory turns business requirements and GitHub issues into independently verified software changes, with continuous assurance from development through production.
+
+[![Factory CI](https://github.com/hobrian3/software-factory/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hobrian3/software-factory/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/hobrian3/software-factory?style=flat-square&label=release)](https://github.com/hobrian3/software-factory/releases/latest)
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](docs/reference.md#workstation-checks)
+[![BSD 3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-187968?style=flat-square)](LICENSE)
+
+[Install](#install) · [Repository rules](#set-up-repository-rules) · [Verify local edits](#use-your-own-repository) · [Features](#features) · [Documentation](docs/README.md)
+
+</div>
+
+Write code by hand or use any coding agent harness. Factory’s local-first CLI checks the resulting Git diff against rules you control.
+Local verification needs no agent integration or model login.
+
+<a id="who-is-it-for"></a>
+<a id="from-requirements-to-verified-software"></a>
 
 ## Why Software Factory?
 
-Choose the workflow that matches your next decision:
+**If my coding agent already runs tests, why use Factory?**
 
-- **Check existing edits.** In a [configured project](docs/getting-started.md), run
-  `factory verify --repo . --json`. This needs no coding agent or model login.
-  It does not start queued work or authorize delivery.
-- **Delegate a task.** Use [managed execution](docs/reference.md#run-commands)
-  for a bounded repair cycle or [approve an issue](docs/github-delivery.md).
-  An agent proposes changes. Factory enforces scope, verification and review.
-- **Assess a deployment.** Use [evidence evaluation](docs/reference.md#generalized-evidence-assessment)
-  to check signed observations against your policy. CI still owns deployment and rollback.
+A coding agent can change both the code and its tests. If both reflect the same mistake, the tests can pass.
+With Factory, you can keep [acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the agent’s editable files.
+Factory runs those checks against the exact patch in Docker. Passing the project tests does not override a failed acceptance check.
 
-## What this enables
-
-| Engineering challenge | What Factory provides |
-| --- | --- |
-| Growing backlog | [Parallel tasks](docs/reference.md#parallel-execution) with isolated workspaces and conflict checks on declared scope |
-| Misleading tests | Independent acceptance cases and optional [pytest integrity](docs/reference.md#pytest-integrity) to spot disappearing tests |
-| Repeated debugging | Bounded repairs with fresh verification |
-| Inconsistent standards across agents | Reusable checks, scope limits and review requirements |
-| Manual handoffs | Approved GitHub issue-to-PR delivery |
-| Regressions discovered later | Saved patches and [replayable evidence](docs/architecture.md#replay) |
-| Growing maintenance work | Documentation drift checks and recurring assessments |
-
-## From requirements to verified software
-
-> Customers receive free shipping on orders of $50 or more.
-
-An agent could write this function and pass tests for small and large orders.
-
-```python
-def fee(order_total):
-    return 0 if order_total > 50 else 5
-```
-
-At exactly $50, the customer still pays. We ran three independent
-[shipping checks](docs/getting-started.md#5-add-independent-acceptance) in Docker.
-
-| Order | Expected fee | Initial fee | Corrected fee |
-| --- | --- | --- | --- |
-| $49.99 | $5 | $5 | $5 |
-| **$50.00** | **Free** | **$5 — failed** | **Free** |
-| $50.01 | Free | Free | Free |
-
-The tutorial fixes the rule by charging only when `order_total < 50`. In managed delivery, Factory can
-request a correction within your retry budget and verify the new patch.
-The [event example](examples/events/README.md#which-event-survived) shows how a
-wrong result can survive a passing test.
+<a id="built-for-controlled-autonomy"></a>
 
 ## How it works
 
+**Run Factory after you edit code and before you commit or open a PR.**
+It checks a snapshot without changing your files. An optional managed task uses the same verification engine.
+
 ```mermaid
 flowchart TD
-    R["Requirement or GitHub issue"] --> G["Operator approves scope and acceptance criteria"]
-    G --> P["Plan within approved scope"]
-    P --> W["Isolate tasks and run eligible work in parallel"]
-    W --> B["Check the pinned baseline"]
-    B -->|Defect reproduced| A["Coding agent proposes a patch"]
-    B -->|Already passes| S["Stop before implementation"]
-    A --> V["Factory verifies in Docker"]
-    V -->|Retry allowed| A
-    V -->|Stop| H["Inspect failure"]
-    V -->|Passed| J["Review policy"]
-    J -->|Blocker| H
-    J -->|Accepted| E["Save patch and report"]
+    Edit[You or your agent edit files] -->|factory verify| Snapshot
+    Agent[Agent proposes a patch] -->|Approved task| Rebuild
+    subgraph Factory[Software Factory verification]
+        Snapshot[Snapshot local edits] --> Check[Run your checks in Docker]
+        Rebuild[Reconstruct the patch] --> Check
+        Check --> Save[Save patch and results]
+    end
+    Save -->|Local edits| You[You decide what to fix or commit]
+    Save -->|Managed task| Policy[Factory applies your review and repair rules]
+    style Factory stroke:#0d9488,stroke-width:3px
 ```
 
-[Follow the delivery gates](docs/architecture.md#how-a-functional-change-passes)
-through review, CI and optional protected merging.
+For local edits, choose [project checks or independent acceptance](#use-your-own-repository).
+Fix failures in your editor and run `factory verify` again.
+For managed tasks, Factory can request another patch only within the approved repair budget.
 
-## Built for controlled autonomy
+> [!NOTE]
+> Live agents receive selected context and may incur costs. A reviewer cannot override a failed required check.
+> **Automatic merging is off by default.** Execution, PR creation and protected merging require separate grants.
 
-You choose the files, checks, agents, repair budget and permissions.
-Reviewers challenge missing cases. They cannot override failed required checks.
+## What you can do
 
-## Who is it for?
+**Check changes from any editor or coding agent**
 
-Developers managing multiple projects, teams delegating a backlog and platform
-engineers setting standards across repositories.
+- **Test uncommitted edits.** [`factory verify`](#use-your-own-repository) checks a snapshot and leaves your working tree untouched.
+- **Check application behavior.** Compare actual and expected data, run Playwright browser tests and detect screenshot changes.
+- **Reproduce a result.** Inspect the saved Git diff and replay the checks offline without a model login.
 
-## Use your own repository
+**Automate delivery when you choose**
 
-To run a [separate acceptance profile](docs/reference.md#portable-verification),
-set `PROFILE` to its trusted absolute path outside the repository.
-Run both commands when you need both results:
+- **Delegate a task.** Choose which files the agent may edit, how many repairs it may attempt and which reviews must pass.
+- **Protect existing tests.** Enforce a pytest baseline to block changes that delete or skip previously passing cases.
+- **Run tasks in parallel.** Factory runs independent tasks together and queues tasks with conflicting file access.
+- **Turn a GitHub issue into a PR.** Authorize [PR creation](docs/github-delivery.md) separately from merging. Automatic merging is off by default.
 
-```sh
-factory verify --repo . --json
-factory verify --repo . --verification "$PROFILE" --json
-```
+**Check a release without deploying it**
 
-When delegating, [map requirements to independent cases](examples/spans/README.md).
+- **Check the repository.** Flag outdated documentation and changes that violate your architecture rules.
+- **Test the built image.** Run the container as its declared non-root user to catch permission errors before deployment.
+- **Assess release readiness.** Check signed build and deployment receipts against your policy. See which stages passed and which still need evidence.
 
-## GitHub issue delivery
+[Explore all 16 feature areas](#features), including private registries, offline installation, benchmarks and run metrics.
 
-[Start read-only](docs/github-delivery.md). Execution, publication and protected
-merging need separate grants. **Automatic merging is off by default.**
-[One small Python pilot](docs/github-delivery.md#one-issue-to-pr-pilot) took
-102 seconds from issue to PR. This is a single observation.
-
-## Repository maintenance
-
-[Model-free scans](docs/maintenance.md) can check each PR and assess the repository
-after 20 default-branch merges, at most weekly. [Cleanup and test retirement](docs/cleanup.md)
-require explicit approval and produce local patches for human review.
-
-## Prerequisites
-
-[Git, Python 3.12+ and Docker](docs/reference.md#workstation-checks).
-[Codex and Copilot](docs/github-delivery.md#issue-agents) support managed issue
-roles. Pi supports local review only. Claude Code has no managed adapter.
-Live providers receive selected context and may incur costs.
+<a id="quickstart"></a>
+<a id="prerequisites"></a>
 
 ## Install
 
-[Install from source](docs/getting-started.md#1-install-and-prepare-the-check-image)
-or use a [released offline bundle](docs/reference.md#offline-installation).
-[Shared skills](docs/reference.md#optional-shared-skills) are optional. Install them explicitly with `factory skills install`.
+For local verification, you need Git, Python 3.12+, [uv](https://docs.astral.sh/uv/) and a local Docker daemon
+that runs Linux containers. Check your [workstation](docs/reference.md#workstation-checks) before you start.
 
-<a id="quickstart"></a>
+Clone the repository for a first installation:
 
-## Run the demo
+```sh
+git clone https://github.com/hobrian3/software-factory.git
+cd software-factory
+```
 
-[Watch a scripted repair](examples/events/README.md) and replay it offline
-in the same environment. No model account required.
+Review the checkout, then install the CLI:
 
-## Choose a workflow
+```sh
+uv tool install .
+export PATH="$(uv tool dir --bin):$PATH"
+factory --help
+```
 
-[Documentation and examples](docs/README.md) · [Contributing](AGENTS.md) · [Changelog](CHANGELOG.md) · [Apache 2.0 license](LICENSE)
+Already installed? See [upgrades and rollback](docs/reference.md#upgrades-and-rollback).
+For disconnected machines, download an [offline bundle](docs/reference.md#offline-installation)
+and transfer the [verification images](docs/reference.md#offline-verification) separately.
+
+<a id="run-the-demo"></a>
+
+## Set up repository rules
+
+**Choose the checks for local edits.** From the root of your own Git repository, inspect the suggested checks:
+
+```sh
+factory onboard --repo .
+```
+
+This reads project metadata without running your code. To create a missing `.factory/config.toml`,
+run `factory onboard --repo . --write`. Review the file before you commit it.
+For a Python project that uses pytest and Ruff, select these checks:
+
+```toml
+checks = ["pytest", "ruff-check", "ruff-format"]
+```
+
+For these presets, run `sh scripts/build-python-image.sh` once from the reviewed **Software Factory checkout**.
+For other tools, define a [versioned profile](docs/reference.md#project-setup) and prepare its images in advance.
+Factory does not pull missing images during verification.
+
+**Choose where to keep each rule.**
+
+| Rule | Where to define it |
+| --- | --- |
+| What behavior must the change preserve? | Keep [acceptance cases and expected results](docs/getting-started.md#5-add-independent-acceptance) outside the editable repository. Select them with `--verification` below. |
+| Which files may an agent change? | List editable paths in `allowed_paths` in the [managed task](docs/reference.md#task-inputs). Use `context` for read-only references. |
+| Which guides and architecture decisions must stay current? | Map source files in [`.factory/maintenance.toml`](docs/maintenance.md#installation-and-opt-in). Run [maintenance checks](docs/maintenance.md#check-a-change-or-a-revision) separately. Rules report findings by default. |
+
+## Use your own repository
+
+Commit the approved `.factory/config.toml` in your project. Factory rejects uncommitted changes under `.factory/`.
+From your project root, run the development checks against your working tree:
+
+```sh
+factory verify --repo . --json
+```
+
+Check `attempts[].project_checks` in the JSON for each result. With the presets above, expect `pytest`,
+`ruff-check` and `ruff-format`. A failed check returns exit code `1`. An uncommitted configuration returns `2`.
+
+For independent acceptance, set `PROFILE` to the absolute path of a
+[trusted verification profile](docs/reference.md#portable-verification) outside the repository:
+
+```sh
+factory verify --repo . --verification "$PROFILE" --json
+```
+
+> [!IMPORTANT]
+> The external profile selects a separate check. Run both commands when you need both results.
+> Neither command starts an agent, processes queued tasks or authorizes publication.
+
+<a id="what-this-enables"></a>
+<a id="github-issue-delivery"></a>
+<a id="repository-maintenance"></a>
+
+<a id="choose-a-workflow"></a>
+
+## Features
+
+### Verify a change
+
+| Feature | What you can do |
+| --- | --- |
+| [Project setup](docs/reference.md#project-setup) | Discover project checks, diagnose Docker readiness and prepare [Python and npm dependencies](docs/managed-dependencies.md) from public or private registries. |
+| [Local verification](docs/reference.md#local-verification) | Check a snapshot of your edits in isolated Docker containers. Run project checks and trusted acceptance profiles separately. |
+| [Functional checks](docs/reference.md#check-configuration) | Run commands, compare structured data and test [browser behavior and screenshots](docs/reference.md#browser-checks) with Playwright. |
+| [Test integrity](docs/reference.md#pytest-integrity) | Compare pytest cases against a pinned baseline. Block a change if a previously passing case disappears, skips or fails. |
+| [Requirement mapping](docs/reference.md#requirement-mapping) | Link [business rules](examples/spans/README.md) to named checks. Trace each rule to [saved observations](docs/reference.md#trace-saved-observations) without rerunning the code. |
+| [Container images](docs/final-image.md) | Test an existing Linux image as its declared non-root numeric user to catch runtime failures that development checks miss. |
+
+### Deliver a task
+
+| Feature | What you can do |
+| --- | --- |
+| [Managed tasks](docs/reference.md#task-inputs) | Draft a task, restrict editable files and set time and repair limits. To have Factory invoke an agent directly, choose a [supported integration](docs/reference.md#live-agents). |
+| [Parallel execution](docs/reference.md#parallel-execution) | Run independent tasks concurrently, serialize conflicting file access, set task order and [resume blocked runs](docs/reference.md#retries-and-blockers). |
+| [Patch review](docs/reference.md#review-options) | Inspect the exact diff, request advisory or enforced review and authorize repairs for reproduced findings. [Local Pi issue review](docs/reference.md#local-issue-review-with-pi) is deprecated for new policies and cannot publish. |
+| [GitHub delivery](docs/github-delivery.md) | Sync and watch issues, draft plans and open [draft PRs](docs/reference.md#github-draft-prs). Opt into [stale PR rechecks](docs/github-delivery.md#stale-base-recheck) and [protected merging](docs/github-delivery.md#protected-merging) separately. |
+
+### Inspect results and maintain a project
+
+| Feature | What you can do |
+| --- | --- |
+| [History and replay](docs/architecture.md#replay) | Inspect attempts, patches and reviews. Replay saved checks offline. Share [verification bundles](docs/reference.md#bundle-commands) for verified legacy deliveries only. |
+| [Release readiness](docs/reference.md#generalized-evidence-assessment) | Evaluate candidate evidence and signed build and deployment receipts against policy. Check provenance, freshness and thresholds across stages. Your CI/CD system owns deployment and rollback. |
+| [Repository maintenance](docs/maintenance.md) | Check changes, PRs and releases for outdated guides and architecture violations. Compare Python components and prepare [approved test cleanup](docs/cleanup.md). |
+| [Operational improvements](docs/reference.md#evidence-driven-improvements) | Record findings, reproduce failures, link fixes and track whether problems recur. Export proposals or open approved issues. |
+| [Metrics](docs/reference.md#run-commands) and [benchmarks](docs/reference.md#evaluations) | Compare outcomes, retries and reported usage. Evaluate tests and reviewers against known defects and compare one-shot, repair and review runs. |
+| [Offline installation](docs/reference.md#offline-installation) | Use local archives, preloaded images and [corporate certificates](docs/reference.md#corporate-workstations). [Update or roll back](docs/reference.md#updates) the CLI and manage [optional skills](docs/reference.md#optional-shared-skills) separately. |
+
+[CLI reference](docs/reference.md) · [Architecture](docs/architecture.md) · [Troubleshooting](docs/reference.md#troubleshooting) · [Development guide](docs/development.md) · [Project guidelines](AGENTS.md)

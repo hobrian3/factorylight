@@ -83,3 +83,27 @@ fallback. Repeated image references share one successful lookup within a
 single resolution. Each job still checks its pinned identity and later
 resolutions consult the engine again. Local feedback alone cannot approve
 a repair, delivery or merge.
+
+## PR self-verification
+
+The [advisory job](../.github/workflows/self-verify.yml) runs for changes to
+source, tests, scripts, examples, benchmarks, `.factory/`, GitHub workflows,
+`pyproject.toml` or `uv.lock`. Markdown-only changes do not trigger it.
+
+The job checks GitHub’s proposed merge commit, not just the branch tip.
+It checks both parents against the PR event. A changed merge ref stops the job.
+Use the run for the latest revision.
+
+The job verifies the Linux release archive checksum before installing Factory.
+It builds the Docker image from the base commit and passes the base
+`.factory/config.toml` to `factory verify --verification` outside the target.
+Before writing the summary, the job checks the reported commit and profile
+digest. With this workflow, edits to the PR’s profile cannot replace the base checks.
+The job runs the merge’s non-Docker tests, Ruff checks and isolated worker import
+inside Docker. It needs no model credentials. The summary lists check outcomes,
+not the private run files.
+
+These are development checks, not independent acceptance. A PR can change its
+tests or workflow. Keep Factory CI and Maintenance separate. Inspect any failed,
+cancelled or timed-out job, even without a warning. When changing the pinned verifier, check the
+published archive name and SHA-256 digest together.
