@@ -24,21 +24,17 @@ You can replay the checks offline without calling a model.
 
 ## Why Software Factory?
 
-**Use Codex or another coding agent to make a change. Use Factory to verify the exact patch against rules you control.**
+**If Codex already runs tests, why use Factory?**
 
-An agent can write code and tests that share the same misunderstanding.
-Factory lets you keep [independent acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the repository the agent can edit.
+A coding agent can change both the code and its tests. If both reflect the same mistake, the tests can pass.
+With Factory, you can keep [acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the agent’s editable files.
+Factory runs those checks against the exact patch in Docker. Passing the project tests does not override a failed acceptance check.
 
-| When you… | Your coding agent or harness | Software Factory |
-| --- | --- | --- |
-| Plan a change | Explores the codebase and proposes an approach. | Validates the task scope and applies your acceptance criteria and repair budget. |
-| Implement it | Edits files, writes tests and runs tools during the session. | Runs isolated checks on a snapshot of your edits or a reconstructed patch. |
-| Fix a failure | Diagnoses the problem and proposes a repair. | Enforces retry limits and runs the required checks again on each new patch. |
-| Review the result | Explains the changes and flags potential defects. | Records the patch, check results and reviews. You can replay checks offline without the agent. |
-| Deliver the change | Prepares a PR description or responds to feedback. | Rechecks the patch and permissions before opening a PR or merging under your policy. |
-
-Already have a change? [Verify your local edits](#use-your-own-repository) without starting an agent.
-Choose [managed delivery](docs/github-delivery.md) when you want Factory to coordinate an approved issue through review.
+| What you need | What to use |
+| --- | --- |
+| **Write or debug code** | Use Codex or another coding agent to explore the repository, edit files and run tests as you work. |
+| **Check an existing change** | [Run `factory verify`](#use-your-own-repository) with your trusted profile. Inspect the patch and replay the checks without an agent or model login. |
+| **Delegate an approved issue** | Use [managed delivery](docs/github-delivery.md). The agent proposes patches. Factory enforces file limits, repair budgets and required reviews. Opening a PR and merging require separate permissions. |
 
 <a id="quickstart"></a>
 <a id="prerequisites"></a>
