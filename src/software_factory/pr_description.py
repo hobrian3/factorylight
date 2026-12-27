@@ -79,7 +79,7 @@ class Check(Public):
 
 class Approval(Public):
     approved: bool
-    candidate: str
+    candidate: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
     parent: str
     host: str
     target: str
@@ -145,7 +145,13 @@ def render(facts, titles, table):
             raise ValueError("Unapproved artifact link")
         lines.append(f"[{kind}]({url})")
     rows = "\n".join(item.row() for item in facts.checks)
-    lines.extend([f"## {verify}", f"{table}\n| --- | --- | --- |\n{rows}"])
+    lines.extend(
+        [
+            f"## {verify}",
+            f"Creation snapshot for candidate `{facts.candidate}`. See GitHub checks for the current head.",
+            f"{table}\n| --- | --- | --- |\n{rows}",
+        ]
+    )
     if facts.risks or facts.review or facts.rollback:
         lines.append(f"## {risk}")
         if facts.risks:

@@ -34,7 +34,9 @@ CHECK = dict(
     observation="The count was zero.",
     evidence="Empty queue assertion",
 )
-VERIFY = """## How to verify
+VERIFY = f"""## How to verify
+
+Creation snapshot for candidate `{PLAN["candidate"]}`. See GitHub checks for the current head.
 
 | Expected behavior | Check or test case | Result and evidence |
 | --- | --- | --- |
@@ -409,7 +411,8 @@ def test_cli_preview_and_reconcile(factory, remote, monkeypatch, tmp_path):
     assert plan["description_notice"] == pr.MISSING
     file = approve(tmp_path / "state" / key, plan)
     after = json.loads(factory("draft", key))
-    assert after["body"] == SMALL and not after["description_notice"]
+    assert after["body"] == SMALL.replace(PLAN["candidate"], plan["candidate"])
+    assert not after["description_notice"]
     assert remote.calls == before
     monkeypatch.setattr(drafts.updates, "offline", lambda: False)
     remote.fail = "pulls"
