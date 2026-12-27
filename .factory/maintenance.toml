@@ -5,7 +5,7 @@ suggestions = true
 [release]
 guide = "docs/reference.md"
 heading = "## Offline installation"
-version = "0.15.1"
+version = "0.18.0"
 archives = ["software-factory-VERSION-offline-linux-amd64.tar.gz", "software-factory-VERSION-offline-macos-arm64.tar.gz"]
 
 [[interfaces]]

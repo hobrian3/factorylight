@@ -58,7 +58,7 @@ workflow itself. Fork runs may need approval. Resolve merge conflicts before
 expecting a run.
 
 For a different repository,
-install the [read-only CI example](../.github/maintenance.example.yml) in
+copy the [read-only CI example](../examples/github-actions/maintenance.yml) into
 `.github/workflows` on an ephemeral runner with the audited CLI at the indicated
 absolute path. This separate self-hosted example uses `pull_request_target`
 and requires an Actions policy allowing that event. Keep it on a trusted
