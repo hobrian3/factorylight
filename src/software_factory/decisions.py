@@ -131,9 +131,14 @@ def recorded_refresh(db, b, action):
         require(action != "refresh", "missing_refresh")
         return None
     record = json.loads(row[0])
-    head = record.get("head") if action == "merge" else record["previous"]
     require(
-        head == b.head and record["grant_hash"] == b.grant_sha256, "refresh_changed"
+        record["grant_hash"] == b.grant_sha256
+        and (
+            record.get("head") == record["expected"] == b.head
+            if action == "merge"
+            else not record.get("head") and record["previous"] == b.head
+        ),
+        "refresh_changed",
     )
     return record
 
@@ -174,11 +179,28 @@ def candidate(out, db, folder, policy, gate, snapshot, refresh=None):
             require(claim["candidate"] == expected, "candidate_changed")
             if refresh is None:
                 refresh = recorded_refresh(db, b, gate.action)
+            # Empty base commits can move the PR head without changing tree bytes.
+            publication = strict_json(
+                (run.path / "issue-publication.json").read_bytes()
+            )
+            require(
+                publication["status"] == "submitted"
+                and publication["number"] == b.pr
+                and publication["commit"]
+                == (refresh["previous"] if refresh else b.head)
+                and publication["plan"]["host"] == key[0]
+                and publication["plan"]["repository_id"] == key[1]
+                and publication["plan"]["parent"] == local["base_commit"]
+                and publication["plan"]["candidate"] == local["candidate_sha256"],
+                "publication_changed",
+            )
     else:
         require(b.repository_id == local["repository_id"], "repository_changed")
     if refresh:
         require(
             refresh["base"] == b.base
+            and refresh["original_base"] == local["base_commit"]
+            and refresh["patch_sha256"] == local["patch_sha256"]
             and refresh["candidate"] == b.candidate_sha256
             and refresh["manifest_sha256"] == local["manifest_sha256"]
             and refresh["verification"]["status"] == "passed"

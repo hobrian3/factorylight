@@ -10,8 +10,12 @@ from software_factory.decision_rules import Gate, Snapshot
 from software_factory.execution import drafts
 
 
-@pytest.mark.parametrize("action", ["refresh", "merge"])
-def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
+@pytest.mark.parametrize(
+    "action,equal_tree", [("refresh", False), ("merge", False), ("merge", True)]
+)
+def test_current_refresh_receipt_and_head(
+    action, equal_tree, tmp_path, monkeypatch, repo
+):
     linked = tmp_path / "other-checkout"
     clone = tmp_path / "other-repository"
     workspace.git(repo, "worktree", "add", "--detach", str(linked))
@@ -20,10 +24,30 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
     issue_delivery.schema(db)
     old, new, base = (c * 40 for c in "abc")
     before, after, grant, revision, manifest = (c * 64 for c in "12345")
+    if equal_tree:
+        after = before
+    original = "f" * 40
+    publication = tmp_path / "issue-publication.json"
+    publication.write_text(
+        json.dumps(
+            dict(
+                status="submitted",
+                number=7,
+                commit=old,
+                plan=dict(
+                    candidate=before,
+                    parent=original,
+                    host="github.com",
+                    repository_id=5,
+                ),
+            )
+        )
+    )
     head = old if action == "refresh" else new
     run_id = "a" * 32
     key = ["github.com", 5, 6]
     run = SimpleNamespace(
+        path=tmp_path,
         report=dict(
             intake=key,
             issue_grant=dict(
@@ -37,7 +61,8 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
         execution_type="live",
         manifest_sha256=manifest,
         candidate_sha256=before,
-        base_commit=base,
+        patch_sha256="7" * 64,
+        base_commit=original,
     )
     monkeypatch.setattr(decisions.evidence, "verified_source", lambda *a: (run, local))
     monkeypatch.setattr(
@@ -51,6 +76,9 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
     record = dict(
         base=base,
         previous=old,
+        original_base=original,
+        patch_sha256=local["patch_sha256"],
+        expected=new,
         head=new if action == "merge" else None,
         candidate=after,
         tree="e" * 40,
@@ -118,8 +146,16 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
         with db:
             db.execute("DELETE FROM issue_refreshes WHERE run=?", (run_id,))
         snapshot.binding.candidate_sha256 = before
-        with pytest.raises(decisions.Blocked, match="candidate_changed"):
+        snapshot.binding.base = original
+        with pytest.raises(
+            decisions.Blocked,
+            match="publication_changed" if equal_tree else "candidate_changed",
+        ):
             read()
+        with db:
+            db.execute("UPDATE issue_deliveries SET head=?,candidate=?", (old, before))
+        snapshot.binding.head = old
+        assert read()[0][0]["reason"] == "verified_manifest"
     else:
         repo.rename(tmp_path / "displaced")
         clone.rename(repo)
