@@ -217,7 +217,30 @@ def load(repo, path, out, issue=None):
             and not source.stat().st_mode & 0o022,
             "Untrusted acceptance input",
         )
-    files = inputs(profile, spec, repo)
+    try:
+        files = inputs(profile, spec, repo)
+    except ValueError:
+        if not (p.decision_actions and isinstance(spec, Harness) and spec.data):
+            raise
+        from .harness.requirements import unique_object
+
+        # Accept a fully named suite, never a mix of named and aggregate cases.
+        files = inputs(profile, spec, repo, named=True)
+        cases = json.loads(files["cases.json"], object_pairs_hook=unique_object)
+        json.dumps(cases, allow_nan=False)
+        names = [case["check_id"] for case in cases]
+        require(
+            all(
+                isinstance(name, str)
+                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", name)
+                for name in names
+            )
+            and len(set(names)) == len(names)
+            and not set(names).intersection(spec.runtimes())
+            and len({json.dumps(case["input"], sort_keys=True) for case in cases})
+            == len(cases),
+            "Use distinct valid data check IDs and independent inputs",
+        )
     task = Task(
         id="issue",
         title="Issue",
@@ -970,6 +993,8 @@ def integrate(db, out, repo, path, p, key):
 
 
 def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
+    from .evidence import checked_database
+
     repo = repo.resolve()
     out = observations.home().resolve()
     path = path.absolute()
@@ -977,6 +1002,10 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
     require(not updates.offline(), "Online eligibility required")
     prefix = (p.host, p.repository_id)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        checked_database(out)
+    except FileNotFoundError:
+        pass  # First cycle creates the database in the private state directory.
     root = out / "issue-bases" / observations.digest(prefix)
     with (
         closing(connect(out)) as db,
@@ -1090,9 +1119,9 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
             count += 1
             d = status(db, key)
             try:
-                prerequisite(db, out, repo, p, d, "execute")
                 issue = validate(repo, path, out, p, d)
                 prerequisites(roles)
+                prerequisite(db, out, repo, p, d, "execute")
                 proposed = plan(
                     p, issue, roles.planner, *([mapping] if mapping else [])
                 )

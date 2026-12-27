@@ -352,7 +352,12 @@ coverage. Use `[]` when boundary or negative cases do not apply. Put the
 candidate-bound `factory trace` mapping in `mapping.toml` beside the snapshot.
 Set `mapping_sha256` to its exact digest. A missing or skipped observation
 cannot establish coverage. Static findings and reviewer judgments do not count
-as executed examples.
+as executed examples. The example requires an approved `maintenance_sha256`
+in the private issue grant and the matching `.factory/maintenance.toml` on
+that base. Without an assessment, the maintenance step needs human review.
+Legacy aggregate counts and Python command exit codes cannot establish named
+coverage. Match each `data/` suffix to a distinct `check_id` in the private
+data cases. Match `browser/` suffixes to recorded scenario check names.
 
 For external stages set top-level `evidence_sha256` to the approved digest of
 `STATE/evidence/policy.toml`. Add `stages = ["build"]` to the release gate, for
@@ -594,7 +599,7 @@ For **one delivery only**, add `--review enforced --draft-pr hobrian3/software-f
 
 For an unconfigured run, preview offline with `factory draft RUN_ID --target hobrian3/software-factory --base main`. For an authorized run use `factory draft RUN_ID`. Preview reconstructs the verified tree locally. A scripted enforced pass can demonstrate the preview and remains ineligible for submission. Live delivery and a separate live enforced review must both pass for automatic publication. No repair or replay can substitute for the exact passing attempt and its review.
 
-Factory checks the saved manifest, verification, patch, task scope, candidate, review, origin and remote base. Only changed candidate files and minimal Git/PR metadata go to GitHub. Review candidate content for sensitive data before authorizing this automation. The body excludes private reports, prompts and transcripts. Each branch uses the run ID and tree prefix. The worker serializes writes per state home and creates a draft without merging. A stale base requires a new verified delivery. GitHub does not atomically lock the base across API calls. Inspect any change reported during creation before proceeding.
+Factory checks the saved manifest, verification, patch, task scope, candidate, review, origin and remote base. By default, only changed candidate files and minimal Git/PR metadata go to GitHub. You can also approve [public facts](#public-pr-descriptions) for this candidate. Review candidate content for sensitive data before authorizing this automation. The body excludes private reports, prompts and transcripts. Each branch uses the run ID and tree prefix. The worker serializes writes per state home and creates a draft without merging. A stale base requires a new verified delivery. GitHub does not atomically lock the base across API calls. Inspect any change reported during creation before proceeding.
 
 The recorded verdict survives a publication failure. `FACTORY_OFFLINE=1` or `UV_OFFLINE=1` prevents remote draft calls. Inspect the run's private `draft.json` when present. In online mode, `factory draft RUN_ID --submit` explicitly continues or reconciles that run's original authorization. It checks existing branches and open or closed PRs, leaves conflicting refs untouched and holds unresolved writes for investigation. Check GitHub before taking any manual action. A missing response can leave an unattached commit or a branch without a PR. Do not submit a replacement blindly.
 
@@ -1096,7 +1101,7 @@ Omit `template_sha256` to approve the standard sections. To use repository
 terminology pin `.github/pull_request_template.md` from the approved base by
 SHA-256. Only three plain headings and a three-column header are read. Do not
 substitute an incompatible template. Use manual review instead. Never copy
-private text or logs. The operator approves public facts, not proof of acceptance.
+private text or logs. The operator approves public facts, not proof of acceptance. The rendered verification section identifies the creation-time candidate digest. Use GitHub checks for the current head.
 Preview again after changes. Changing or removing the approval stops the cached
 body. A fresh attempt without approval restores minimal rendering.
 Pause delivery to prevent writes. Factory never edits the existing body.

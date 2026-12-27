@@ -172,6 +172,14 @@ Supply protected observations separately. Inspect `execution_decision` and the
 that report, not existing actions in report-only mode. **Report-only does not
 pause delivery.** Keep execution and publication disabled during observation.
 
+When `decision_actions` selects at least one action, a private data profile
+may give **every** case a distinct `check_id`. Use 1–64 letters, digits,
+underscores or hyphens, starting with a letter or digit. Avoid runtime names.
+Use distinct inputs. Anonymous data profiles still work, but aggregate counts
+cannot prove named coverage. Do not mix named and anonymous cases. For
+`maintenance = true`, also pin `maintenance_sha256` in the grant to the
+approved `.factory/maintenance.toml` bytes on the selected base.
+
 Only after separate approval, use `enforce_decisions = true` for new reservations.
 Add `refresh` to `decision_actions` if it needs an extra prerequisite. This does
 not enable `refresh_stale`. Changing the private policy changes the grant digest.

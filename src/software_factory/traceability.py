@@ -249,11 +249,14 @@ def completeness(run: Run, raw: bytes | None, expected: list[dict] | None) -> di
         report["reason"].append("missing_or_invalid_expectations")
         return report
     report["evidence"] = "static"
-    if not isinstance(raw, bytes) or not raw or len(raw) > 64000:
-        report["reason"].append("missing_or_invalid_mapping")
-        return report
     try:
-        result = assess(run, raw)
+        result = (
+            assess(run, raw)
+            if isinstance(raw, bytes) and 0 < len(raw) <= 64000
+            else None
+        )
+        if result is None:
+            report["reason"].append("missing_or_invalid_mapping")
     except (
         OSError,
         ValueError,
@@ -265,6 +268,10 @@ def completeness(run: Run, raw: bytes | None, expected: list[dict] | None) -> di
         sqlite3.Error,
     ):
         report["reason"].append("invalid_trace_or_missing_observation")
+        result = None
+    if result is None:
+        # Invalid evidence cannot narrow the set of outstanding obligations.
+        report["missing"] = [row.id for row in plan.requirements]
         return report
 
     report.update(source=result["source"], mapping_sha256=result["mapping_sha256"])

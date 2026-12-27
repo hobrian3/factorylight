@@ -132,6 +132,7 @@ def test_absent_foreign_unknown_or_aggregate_evidence(recorded):
         result = completeness(recorded, invalid, EXPECTED)
         assert result["status"] == "unverified"
         assert result["evidence"] == "static"
+        assert result["missing"] == ["R1", "R2"]
         assert "private diagnostics" not in json.dumps(result)
     extra = raw.replace(b'"data/golden"]', b'"data/golden", "lint"]')
     assert completeness(recorded, extra, EXPECTED)["status"] == "unverified"

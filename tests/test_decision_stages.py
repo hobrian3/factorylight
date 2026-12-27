@@ -9,7 +9,7 @@ from test_evidence import evidence_case as evidence_case
 from test_evidence import release_case as release_case
 
 from software_factory import decisions, evidence, observations, workspace
-from software_factory.decision_rules import Gate, Policy, Snapshot, instant
+from software_factory.decision_rules import Gate, Policy, Snapshot
 
 NOW = "2026-12-23T12:00:00Z"
 
@@ -117,6 +117,28 @@ def test_release_does_not_wait_for_or_consult_deployment(stages_case, factory):
     assert history == dict(report, historical=True, matches=True)
 
 
+@pytest.mark.parametrize("change", ["pointer", "time"])
+def test_stage_change_during_signature_check(stages_case, monkeypatch, change):
+    case = stages_case
+    case["submit"]("artifact")
+    case["submit"]("deployment")
+    read = evidence.current_receipt
+
+    def verify(*args):
+        record, receipt = read(*args)
+        if receipt.stage == "deployment":
+            if change == "pointer":
+                private_write(
+                    case["root"] / "current-service=artifact.sha256", b"f" * 64
+                )
+            else:
+                monkeypatch.setattr(decisions, "now", lambda: "2026-12-23T13:00:01Z")
+        return record, receipt
+
+    monkeypatch.setattr(evidence, "current_receipt", verify)
+    case["check"]("deployment", "blocked" if change == "pointer" else "inconclusive")
+
+
 def test_signed_deployment_cannot_replace_artifact(stages_case, tmp_path):
     case = stages_case
     case["submit"]("deployment")
@@ -212,5 +234,4 @@ def test_invalid_scope_blocks_before_lookup(stages_case, action, selected, reaso
             gate,
             snapshot,
             case["local"],
-            instant(NOW),
         )

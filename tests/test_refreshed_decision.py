@@ -5,13 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from software_factory import decisions, issue_delivery
+from software_factory import decisions, issue_delivery, observations, workspace
 from software_factory.decision_rules import Gate, Snapshot
 from software_factory.execution import drafts
 
 
 @pytest.mark.parametrize("action", ["refresh", "merge"])
-def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch):
+def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch, repo):
+    linked = tmp_path / "other-checkout"
+    clone = tmp_path / "other-repository"
+    workspace.git(repo, "worktree", "add", "--detach", str(linked))
+    workspace.git(repo, "clone", "--local", str(repo), str(clone))
     db = decisions.connect(tmp_path)
     issue_delivery.schema(db)
     old, new, base = (c * 40 for c in "abc")
@@ -20,7 +24,8 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch):
     run_id = "a" * 32
     key = ["github.com", 5, 6]
     run = SimpleNamespace(
-        report=dict(intake=key, issue_grant=dict(digest=grant)), _saved="{}"
+        report=dict(intake=key, issue_grant=dict(repo=str(repo), digest=grant)),
+        _saved="{}",
     )
     local = dict(
         attempt=1,
@@ -59,7 +64,7 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch):
         action=action,
         valid_until="2030-01-01T00:00:00Z",
         binding=dict(
-            repository_id=grant,
+            repository_id=observations.repository_id(linked),
             issue=6,
             revision=revision,
             base=base,
@@ -78,12 +83,17 @@ def test_current_refresh_receipt_and_head(action, tmp_path, monkeypatch):
             tmp_path, db, None, None, Gate(action=action), snapshot, None
         )
 
-    source = read()[0]["source"]
+    rows, _ = read()
+    source = rows[0]["source"]
     assert source["candidate_sha256"] == after and source["base_commit"] == base
     assert source["original_manifest_sha256"] == manifest
     assert source["verification_sha256"] == decisions.digest(
         json.dumps(record["verification"]).encode()
     )
+    snapshot.binding.repository_id = observations.repository_id(clone)
+    with pytest.raises(decisions.Blocked, match="repository_changed"):
+        read()
+    snapshot.binding.repository_id = observations.repository_id(repo)
     snapshot.binding.head = "d" * 40
     with pytest.raises(decisions.Blocked, match="pr_changed"):
         read()

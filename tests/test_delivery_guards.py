@@ -1,14 +1,92 @@
 """Interleavings between the last GitHub reads and delivery dispatch."""
 
+import json
 from contextlib import closing
 
 import pytest
+from test_decisions import CLOCK, HASH, POLICY, example
 from test_issue_refresh import MERGE, UPDATE
 from test_issue_refresh import remote as remote
 from test_issue_revalidation import case as case
+from test_issue_revalidation import commit
 from test_issue_revalidation import real_policy as real_policy
 
+from software_factory import decisions
 from software_factory import issue_delivery as delivery
+from software_factory.workspace import git
+
+
+def test_withdrawal_during_approval_stops_planning(case, real_policy, monkeypatch):
+    path, _, _ = real_policy
+    rules = case.root / ".factory/decisions.toml"
+    rules.parent.mkdir()
+    rules.write_bytes(POLICY)
+    case.new = commit(case.root, "execution policy")
+    path.write_text(
+        f'decision_sha256 = "{decisions.digest(POLICY)}"\n'
+        'decision_actions = ["execute"]\nenforce_decisions = true\n'
+        + path.read_text().replace('"revision"', f'"{HASH}"')
+    )
+    p, signature, *_ = delivery.load(case.root, path, case.out, 81)
+    mirror = case.out / "issue-bases" / delivery.observations.digest(case.key[:2])
+    git(case.root, "clone", "--bare", str(case.root), str(mirror))
+    snapshot = example()
+    snapshot["binding"].update(
+        repository_id=p.checkout, issue=81, base=case.new, grant_sha256=signature
+    )
+    decision = case.out / "decisions" / p.checkout / "81-execute.json"
+    decision.parent.mkdir(mode=0o700, parents=True)
+    decision.write_text(json.dumps(snapshot))
+    decision.chmod(0o600)
+    monkeypatch.setattr(decisions, "now", lambda: CLOCK)
+    claim = dict(issue=81, revision=HASH, base=case.new, grant_hash=signature)
+    result = delivery.prerequisite(case.db, case.out, case.root, p, claim, "execute")
+    assert result["status"] == "passed"
+
+    def withdraw(*args):
+        decision.unlink()
+        return HASH, "maintainer"
+
+    item = dict(issue_id=81, number=1, eligible=True, revision=HASH)
+    monkeypatch.setattr(delivery.observations, "home", lambda: case.out)
+    monkeypatch.setattr(delivery.issue_intake, "sync_inbox", lambda *a: None)
+    monkeypatch.setattr(delivery.issue_intake, "read", lambda *a: [item])
+    monkeypatch.setattr(delivery.issue_intake, "approval", withdraw)
+    monkeypatch.setattr(delivery, "fetch", lambda *a: None)
+    monkeypatch.setattr(delivery, "prerequisites", lambda *a: None)
+    monkeypatch.setattr(delivery, "plan", lambda *a: pytest.fail("Planner called"))
+    monkeypatch.setattr(delivery.worker, "drain", lambda *a, **kw: None)
+    delivery.cycle(case.root, path)
+    assert not decision.exists()
+    with closing(delivery.connect(case.out)) as db:
+        saved = delivery.status(db, case.key)
+        assert saved["phase"] == "held" and saved["reason"].startswith("execute:")
+        assert saved["run"] is None
+
+
+@pytest.mark.parametrize("link", ["symlink", "hardlink", "dangling"])
+def test_preview_rejects_linked_database(case, real_policy, monkeypatch, link):
+    path, _, _ = real_policy
+    monkeypatch.setattr(delivery.observations, "home", lambda: case.out)
+    monkeypatch.setattr(delivery.issue_intake, "sync_inbox", lambda *a: None)
+    monkeypatch.setattr(delivery.issue_intake, "read", lambda *a: [])
+    target = case.root / "target"
+    if link != "dangling":
+        target.touch()
+    database = case.out / "tasks.sqlite3"
+    if link == "hardlink":
+        database.hardlink_to(target)
+    else:
+        database.symlink_to(target)
+    with pytest.raises(ValueError, match="unsafe_database"):
+        delivery.cycle(case.root, path, dry=True)
+    if link == "dangling":
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == b""
+    database.unlink()
+    assert delivery.cycle(case.root, path, dry=True)["mode"] == "preview"
+    assert database.is_file()
 
 
 def test_optional_approval_still_needs_exact_human_evidence(case, remote):

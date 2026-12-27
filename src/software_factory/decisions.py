@@ -39,7 +39,7 @@ def protected(path, expected):
     return raw
 
 
-def stages(out, db, policy, gate, snapshot, local, clock):
+def stages(out, db, policy, gate, snapshot, local):
     folder = out / "evidence"
     path = folder / "policy.toml"
     raw = protected(path, policy.evidence_sha256)
@@ -58,6 +58,21 @@ def stages(out, db, policy, gate, snapshot, local, clock):
     b = snapshot.binding
     if scopes == {"candidate"}:
         require(not b.artifact_sha256 and not b.build_ref, "unexpected_build")
+    # Complete the potentially slow signature checks before reading current
+    # pointers and sampling the clock for every selected stage.
+    receipts = {
+        name: evidence.current_receipt(
+            folder,
+            db,
+            snapshot.decisions[name],
+            b.run_id,
+            local,
+            policy.evidence_sha256,
+        )
+        for name in selected
+        if name in snapshot.decisions
+    }
+    clock = now()
     rows = []
     for name, scope in selected.items():
         key = snapshot.decisions.get(name)
@@ -72,9 +87,7 @@ def stages(out, db, policy, gate, snapshot, local, clock):
                 )
             )
             continue
-        record, receipt = evidence.current_receipt(
-            folder, db, key, b.run_id, local, policy.evidence_sha256
-        )
+        record, receipt = receipts[name]
         require(receipt.stage == name, "stage_mismatch")
         if scope != "candidate":
             require(
@@ -88,7 +101,7 @@ def stages(out, db, policy, gate, snapshot, local, clock):
                 and receipt.deployment_id == b.deployment_id,
                 "deployment_mismatch",
             )
-        result = evidence.current_result(folder, rules, record, receipt, clock)
+        result = evidence.current_result(folder, rules, record, receipt, instant(clock))
         status = {"PASS": "passed", "FAIL": "failed", "INCONCLUSIVE": "inconclusive"}[
             result["decision"]
         ]
@@ -107,7 +120,7 @@ def stages(out, db, policy, gate, snapshot, local, clock):
             )
         )
     protected(path, policy.evidence_sha256)
-    return rows
+    return rows, clock
 
 
 def recorded_refresh(db, b, action):
@@ -125,13 +138,18 @@ def recorded_refresh(db, b, action):
     return record
 
 
-def candidate(out, db, folder, policy, gate, snapshot, clock, refresh=None):
+def candidate(out, db, folder, policy, gate, snapshot, refresh=None):
     b = snapshot.binding
     run, local = evidence.verified_source(out / "evidence", db, b.run_id)
     require(local["attempt"] == b.attempt, "attempt_changed")
     if b.issue:
         from .issue_delivery import status
 
+        require(
+            observations.repository_id(run.report["issue_grant"]["repo"])
+            == b.repository_id,
+            "repository_changed",
+        )
         key = tuple(run.report["intake"])
         claim = status(db, key)
         require(
@@ -264,7 +282,10 @@ def candidate(out, db, folder, policy, gate, snapshot, clock, refresh=None):
             )
         )
     if gate.stages:
-        rows.extend(stages(out, db, policy, gate, snapshot, local, clock))
+        observations_rows, clock = stages(out, db, policy, gate, snapshot, local)
+        rows.extend(observations_rows)
+    else:
+        clock = now()
     require(
         db.execute(
             "SELECT status, report FROM tasks WHERE id=?", (b.run_id,)
@@ -272,7 +293,7 @@ def candidate(out, db, folder, policy, gate, snapshot, clock, refresh=None):
         == ("passed", run._saved),
         "source_changed",
     )
-    return rows
+    return rows, clock
 
 
 def conclude(record):
@@ -368,7 +389,6 @@ def check(
     require(gate, "action_not_configured")
     if not gate.stages:
         require(not b.artifact_sha256 and not b.build_ref, "unexpected_build")
-    clock = now()
     if action == "execute":
         require(
             issue and "issue" in gate.events and "scope" in gate.events,
@@ -378,12 +398,10 @@ def check(
             not b.run_id and not b.attempt and not b.candidate_sha256,
             "unexpected_candidate",
         )
-        rows = []
+        rows, clock = [], now()
     else:
         require(b.run_id and b.attempt and b.candidate_sha256, "missing_candidate")
-        rows = candidate(
-            out, db, folder, policy, gate, snapshot, instant(clock), refresh
-        )
+        rows, clock = candidate(out, db, folder, policy, gate, snapshot, refresh)
     protected(path, digest(raw))
     return store(
         db,
