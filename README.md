@@ -16,7 +16,7 @@
 </div>
 
 Software Factory is a local-first CLI that runs checks in Docker and saves a reviewable Git patch.
-Check edits from Piccolo, Codex or any editor, or delegate a task with a fixed repair budget.
+Check edits from any editor or coding agent, or delegate a task with a fixed repair budget.
 You can replay the checks offline without calling a model.
 
 <a id="who-is-it-for"></a>
@@ -37,7 +37,7 @@ Factory lets you keep [independent acceptance checks](docs/getting-started.md#5-
 | Review the result | Explains the changes and flags potential defects. | Records the patch, check results and reviews. You can replay checks offline without the agent. |
 | Deliver the change | Prepares a PR description or responds to feedback. | Rechecks the patch and permissions before opening a PR or merging under your policy. |
 
-Already working in Piccolo or Codex? [Verify your local edits](#use-your-own-repository) without starting another agent.
+Already have a change? [Verify your local edits](#use-your-own-repository) without starting an agent.
 Choose [managed delivery](docs/github-delivery.md) when you want Factory to coordinate an approved issue through review.
 
 <a id="quickstart"></a>
