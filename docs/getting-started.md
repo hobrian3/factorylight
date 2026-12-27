@@ -51,7 +51,7 @@ git log -1 --oneline
 factory onboard --repo .
 ```
 
-Expect `"language": "python"`, `"suggested_checks": ["pytest"]` and `"configured": false` in the JSON. The test filename supplies the hint. The preview writes nothing.
+Expect `"language": "python"`, `"suggested_checks": ["pytest"]` and `"configured": false` in the JSON. The test filename supplies the hint. The preview leaves project files unchanged. Factory can record the result in `tasks.sqlite3` in private state.
 
 ```sh
 factory onboard --repo . --write

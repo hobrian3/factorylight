@@ -73,7 +73,7 @@ See [local setup and Docker verification](docs/development.md) for prerequisites
 
 For the managed dependency tests, also preload `node:22-alpine`, use Docker BuildKit with host networking for the loopback trust probe and have OpenSSL on PATH.
 
-After [setup](docs/development.md#set-up-a-laptop), build the [browser image](docs/reference.md#browser-checks) and run `sh scripts/build-python-image.sh`, `sh examples/invoices/build-image.sh`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. Without Docker, run `uv run pytest -m 'not docker'` and report missing coverage. No model login is required.
+After [setup](docs/development.md#set-up-a-laptop), build the [browser image](docs/reference.md#browser-checks) and run `sh scripts/build-python-image.sh`, `sh scripts/build-examples-image.sh`, `sh examples/invoices/build-image.sh`, `uv run ruff check .`, `uv run ruff format --check .` and `uv run pytest`. Without Docker, run `uv run pytest -m 'not docker'` and report missing coverage. No model login is required.
 
 For self-development, use a stable installation and a separate committed snapshot. For a harness regression, run `uv run --offline pytest -q tests/test_queue.py::test_scripted_delivery`. Scripted demonstrations never count as autonomous self-development.
 

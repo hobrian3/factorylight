@@ -166,7 +166,7 @@ Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping s
 
 | Type | Contract |
 | --- | --- |
-| Shared runtime | Set `image`, relative `cwd`, public literal `env`, up to 4 CPUs, 64–4096 MiB of memory, and a 1–300 second timeout. Write under `/tmp`. |
+| Shared runtime | Set `image`, relative `cwd` and public literal `env`. Use `cpus` (greater than 0 through 4, default 1), `memory_mb` (64–4096 MiB, default 512) and `timeout_seconds` (1–300, default 30). Write under `/tmp`. |
 | Commands | Use argument arrays. Set `required = false` for optional commands. A command with `service = true` joins the application over loopback after HTTP readiness. Service checks without Chromium need a cached `python:3.12-slim` probe. |
 | Data | Supply 1–32 trusted input and expected-output pairs. Each pair starts a new container. The timeout covers the whole check. |
 | Legacy pytest | The host fixture `execute(data)` sends JSON to the container's stdin. The command must exit 0 with a single JSON value across stdout and stderr. Tests must exercise the container and cannot skip checks. |
@@ -193,6 +193,8 @@ factory run --demo --repo examples/annotations/.demo --task examples/annotations
 
 Compare `attempts/NNN/verification.json` and the private `evidence/` directories. The first proposal saves to the wrong record and loses the selection on refresh.
 
+Set the application's `ready_url` to a loopback HTTP URL with an explicit port, such as `http://127.0.0.1:8000/`. The browser's `memory_mb` defaults to 1024 MiB.
+
 Playwright scenarios use a fresh context per test. The application starts once per verification. Chromium runs in a separate container restricted to the approved origin. Set `width` and `height`, and optionally `headless = false` for Xvfb. An optional `baseline` names a reviewed PNG. Replay never updates it.
 
 Use synthetic data. Screenshots and accessibility text may expose sensitive content. Set `retention`, `screenshots`, and `tracing` to `never`, `on-failure`, or `always`. Retention defaults to failures and does not expire old files. Tracing defaults off. Disabling screenshots also suppresses visual differences and accessibility text. Repairs receive check summaries. Browser assertions and media stay private.
@@ -214,7 +216,9 @@ factory run --repo . --task ../tasks/task.toml \
   --agent copilot --review advisory --review-agent codex
 ```
 
-This example needs both providers. Review policy defaults to `off`. Select `advisory` or `enforced` to enable it. The reviewer defaults to Codex. Use `--review-agent copilot` with `run`, `review`, or `eval review --live` to switch. Choose models separately with `--agent-model` and `--review-model`.
+This example needs both providers. Review policy defaults to `off`. Select `advisory` or `enforced` to enable it. The reviewer defaults to Codex. Use `--review-agent copilot` to switch reviewers.
+
+For `run` and `eval compare`, select the implementer model with `--agent-model` and the reviewer model with `--review-model`. For `review`, use `--review-model`. For `eval review --live`, use `--model`.
 
 **Enabling review with `--demo` still requests a live reviewer.** For scripted review, also pass `--review-fixtures DIR` with numbered `1.json`, `2.json` responses in the review schema. Scripted proposals come from `fixtures/` beside the task or `--fixtures PATH`. The uv option `--offline` does not disable live providers. Update discovery also honors `UV_OFFLINE=1`.
 
@@ -576,7 +580,7 @@ Expect `verification_ready` to be true and `development passed`. A missing image
 
 ## Offline installation
 
-Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, tar with gzip support, a SHA-256 utility and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
+Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, `awk`, tar with gzip support, `sha256sum` or `shasum`, and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
 
 Choose the [latest stable release](https://github.com/hobrian3/software-factory/releases/latest)
 or an approved earlier release. Download `SHA256SUMS` and the matching archive
@@ -596,7 +600,12 @@ before extracting. Stop on any mismatch.
   set -eu
   set -- software-factory-*-offline-*.tar.gz
   [ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
-  awk -v archive="$1" '$2 == archive { print }' SHA256SUMS | shasum -a 256 -c -
+  awk -v archive="$1" '$2 == archive { print }' SHA256SUMS |
+    if command -v sha256sum >/dev/null; then
+      sha256sum -c -
+    else
+      shasum -a 256 -c -
+    fi
   tar -xzf "$1"
   cd software-factory-offline
   ./install.sh
@@ -844,6 +853,20 @@ Recurrence uses observed reopenings per resolution. Timing starts at first obser
 ### One-time setup
 
 [Bind a private policy to a checkout and state home](github-delivery.md#one-time-setup).
+
+This fragment shows the default limits and permissions. Set these keys at the top level of the full policy. Do not duplicate existing keys.
+
+```toml Grant
+jobs = 1
+batch = 2
+retries = 1
+timeout = 600
+execute = false
+publish = false
+merge = false
+revalidate_stale = false
+paused = false
+```
 
 ### Issue agents
 

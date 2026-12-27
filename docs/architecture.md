@@ -155,7 +155,7 @@ Candidate code runs in Docker with a read-only source mount, masked Git metadata
 
 ### Provider boundaries
 
-Each live agent runs in a separate process outside the checkout and receives selected text. The coding agent can receive failure diagnostics. A reviewer receives the task, criteria, diff, selected sources, guidance, and check outcomes. Private implementation messages and trusted test code stay out of the review request. [Provider](reference.md#live-agents) and [evidence details](reference.md#browser-checks)
+Each live agent runs in a separate process outside the checkout and receives selected text. The coding agent can receive failure diagnostics. A reviewer receives the task, criteria, diff, selected sources, guidance, and check outcomes. For maintenance version 3, the managed review includes dependency details only for selected sources. The complete static report stays in private state. Private implementation messages and trusted test code stay out of the review request. [Provider](reference.md#live-agents) and [evidence details](reference.md#browser-checks)
 
 ## State and recovery
 

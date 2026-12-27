@@ -24,6 +24,12 @@ class Permission(Model):
     model: Text | None = None
 
 
+def _validate_snapshot(verdict, findings):
+    require(
+        verdict != "passed" or not findings, "A snapshot pass must have no findings"
+    )
+
+
 def review(db, repo, root, path, result, trigger, valid):
     path = Path(path).absolute()
     raw = private(repo, path)
@@ -58,8 +64,12 @@ def review(db, repo, root, path, result, trigger, valid):
                 row[0],
                 "Previous review uncertain. Inspect before renewing authorization",
             )
-            return json.loads(row[0])
+            receipt = json.loads(row[0])
+            _validate_snapshot(receipt["verdict"], receipt["findings"])
+            return receipt
         require(not updates.offline(), "Offline. Use saved reviews only")
+        if trigger == "scheduled":
+            require(valid and valid(), "Watcher grant changed")
         require(
             db.execute(
                 "SELECT count(*) FROM maintenance_reviews WHERE owner=? AND grant_id=?",
@@ -96,6 +106,7 @@ def review(db, repo, root, path, result, trigger, valid):
         "Invalid review or changed permission",
     )
     assessment = ReviewResult.model_validate_json(response)
+    _validate_snapshot(assessment.verdict, assessment.findings)
     findings = []
     for item in assessment.findings:
         require(
@@ -111,6 +122,8 @@ def review(db, repo, root, path, result, trigger, valid):
                 line=item.line,
                 symbol=item.category + "-" + str(item.line),
                 severity="advisory",
+                reviewer_severity=item.severity,
+                confidence=item.confidence,
                 source="reviewer",
                 change="present",
                 action=item.recommendation,
@@ -128,6 +141,7 @@ def review(db, repo, root, path, result, trigger, valid):
         agent=grant.agent,
         model=grant.model,
         verdict=assessment.verdict,
+        summary=assessment.summary,
         findings=findings,
     )
     with db:

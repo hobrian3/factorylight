@@ -23,6 +23,23 @@ from .repair import handoff
 from .review_policy import assess, decide, validate_review
 
 
+def _architecture(doc, paths):
+    architecture = doc["architecture"].copy()
+    findings = [f for f in doc["findings"] if f["rule"].startswith("ARCH_")]
+    if doc["version"] >= 3:
+        # The private scan covers the repository, not just the review inputs.
+        for key in ("relationships", "imports"):
+            architecture[key] = [r for r in architecture[key] if r["source"] in paths]
+        for key in ("affected", "decisions", "diagrams"):
+            architecture[key] = [p for p in architecture[key] if p in paths]
+        findings = [f for f in findings if f["path"] in paths]
+    architecture["findings"] = [
+        {k: f[k] for k in ("rule", "path", "line", "symbol", "change")}
+        for f in findings[:20]
+    ]
+    return architecture
+
+
 def prepare(run: Run, *, standalone: bool):
     m = replay.recorded_manifest(run, running=not standalone)
     if run.report.get("execution_type") == "verification":
@@ -106,13 +123,8 @@ def prepare(run: Run, *, standalone: bool):
         }
     if doc := m["original"].get("maintenance"):
         if "architecture" in doc:
-            summary["architecture"] = dict(
-                doc["architecture"],
-                findings=[
-                    {k: f[k] for k in ("rule", "path", "line", "symbol", "change")}
-                    for f in doc["findings"]
-                    if f["rule"].startswith("ARCH_")
-                ][:20],
+            summary["architecture"] = _architecture(
+                doc, original.keys() | candidate.keys()
             )
             if doc["architecture"]["affected"]:
                 name = f"attempts/{m['attempt']:03d}/verification.json"

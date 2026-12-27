@@ -94,13 +94,13 @@ def integrity_failure(db, report, result):
         )
 
 
-def inspect_revision(repo, head, base=None):
+def inspect_revision(repo, head, base=None, *, examples=False):
     owner = observations.repository_id(repo)
     try:
-        if not owner:
+        if not owner or (base is not None and not base.strip()):
             raise ValueError
         head = workspace.revision(repo, head)
-        target = workspace.revision(repo, base) if base else head
+        target = workspace.revision(repo, base) if base is not None else head
         config, digest = rules.policy(repo, target)
         if base:
             bases = workspace.git(
@@ -109,9 +109,26 @@ def inspect_revision(repo, head, base=None):
             if len(bases) != 1:
                 raise ValueError
             base = bases[0].decode()
-        return dict(
+        result = dict(
             rules.compare(repo, owner, base, head, config, digest), target=target
         )
+        if examples:
+            from .examples import run as run_examples
+
+            evidence = run_examples(repo, head, config)
+            result["examples"] = evidence
+            outcomes = {item["status"] for item in evidence}
+            if not outcomes or "unverified" in outcomes:
+                result["examples_status"] = "unverified"
+                result["reason"].append(
+                    "examples_unavailable" if evidence else "no_approved_examples"
+                )
+            elif "failed" in outcomes:
+                result["examples_status"] = "failed"
+                result["reason"].append("example_mismatch")
+            else:
+                result["examples_status"] = "passed"
+        return result
     except ERRORS:
         return dict(
             repository=owner,
@@ -136,6 +153,14 @@ def show(result, as_json):
                 "Latest automatic assessment "
                 + json.dumps(result["latest_automatic"], sort_keys=True)
             )
+        if "architecture" in result:
+            typer.echo(
+                f"Architecture: {result['architecture'].get('impact')} · Guides: {result['documentation']} · Review: {result.get('review_status', 'unverified')}"
+            )
+        for item in result.get("examples", []):
+            typer.echo(
+                f"{item['file']} {item['heading']} · {item['identity']}: {item['status']} ({item['reason']})"
+            )
         for item in result["findings"]:
             typer.echo(
                 f"{item['change']} {item['rule']} {item['path']}:{item['line']} {item['symbol']} {item.get('before', '')} {item.get('after', '')} {item['action']}"
@@ -155,6 +180,7 @@ def reviewed(db, repo, root, path, result, trigger, valid=None):
         result["findings"].extend(receipt["findings"])
         result["review"] = {k: v for k, v in receipt.items() if k != "findings"}
         if receipt["verdict"] != "insufficient_evidence":
+            result["review_status"] = receipt["verdict"]
             return
     except (*ERRORS, Hold, KeyError, TypeError):
         pass
@@ -164,8 +190,8 @@ def reviewed(db, repo, root, path, result, trigger, valid=None):
     result["review_status"] = "unverified"
 
 
-def run(repo, head, base, as_json, release=None, review_policy=None):
-    result = inspect_revision(repo.resolve(), head, base)
+def run(repo, head, base, as_json, release=None, review_policy=None, *, examples=False):
+    result = inspect_revision(repo.resolve(), head, base, examples=examples)
     if result.get("policy"):
         with closing(connect(observations.home())) as db, db:
             schema(db)
@@ -182,27 +208,39 @@ def run(repo, head, base, as_json, release=None, review_policy=None):
                 db, result, "release" if release else "check" if base else "manual"
             )
     show(result, as_json)
+    if examples and result.get("examples_status") != "passed":
+        raise typer.Exit(1 if result.get("examples_status") == "failed" else 2)
 
 
 @app.command()
 def check(
     base: str = typer.Option(...),
     head: str = typer.Option(...),
+    examples: bool = typer.Option(
+        False,
+        "--examples",
+        help="Run approved examples in an isolated local CLI image.",
+    ),
     repo: Path = Path("."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Compare HEAD to its unique merge base with BASE using BASE policy."""
-    run(repo, head, base, as_json)
+    run(repo, head, base, as_json, examples=examples)
 
 
 @app.command()
 def assess(
     revision: str = typer.Option(...),
+    examples: bool = typer.Option(
+        False,
+        "--examples",
+        help="Run approved examples in an isolated local CLI image.",
+    ),
     repo: Path = Path("."),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Assess one immutable revision without changing the automatic checkpoint."""
-    run(repo, revision, None, as_json)
+    run(repo, revision, None, as_json, examples=examples)
 
 
 @app.command()
@@ -211,10 +249,23 @@ def release(
     revision: str = typer.Option(...),
     repo: Path = Path("."),
     review_policy: Path | None = None,
+    examples: bool = typer.Option(
+        False,
+        "--examples",
+        help="Run approved examples in an isolated local CLI image.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Dry-run a pinned pre-release assessment. Only --review-policy permits a reviewer call."""
-    run(repo.resolve(), revision, None, as_json, version, review_policy)
+    run(
+        repo.resolve(),
+        revision,
+        None,
+        as_json,
+        version,
+        review_policy,
+        examples=examples,
+    )
 
 
 @app.command()
@@ -283,7 +334,7 @@ def approved(root, base, expected):
 
 
 def candidate(root, base, selection, result, *, version=rules.VERSION):
-    if version not in (1, rules.VERSION):
+    if version not in (1, 2, rules.VERSION):
         raise ValueError("Unsupported maintenance evidence version")
     owner, digest = selection
     config = approved(root, base, digest)

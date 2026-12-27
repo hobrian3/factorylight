@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from test_maintenance import commit, configure
 
 from software_factory.maintenance import rules
@@ -106,8 +107,12 @@ def test_pinned_installer():
     assert gaps == {"missing_release_metadata"}
 
 
-def test_release_review(repo, factory, tmp_path, monkeypatch):
-    from software_factory import observations
+@pytest.mark.parametrize(
+    ("verdict", "severity"),
+    [("changes_requested", "critical"), ("passed", "medium"), ("passed", None)],
+)
+def test_release_review(repo, factory, tmp_path, monkeypatch, verdict, severity):
+    from software_factory import observations, updates
     from software_factory.agents.reviewer import CodexReviewer
 
     configure(repo)
@@ -120,17 +125,21 @@ def test_release_review(repo, factory, tmp_path, monkeypatch):
         assert guidance(request).startswith(
             "Read-only architecture and maintenance assessment"
         )
+        assert "Inspect the actual diff" not in guidance(request)
+        assert "diagrams and decisions" in guidance(request)
         assert list(request.candidate) == ["processor.py"]
         return json.dumps(
             dict(
                 schema_version=1,
-                verdict="changes_requested",
+                verdict=verdict,
                 summary="review",
-                findings=[
+                findings=[]
+                if severity is None
+                else [
                     dict(
                         file="processor.py",
                         line=1,
-                        severity="critical",
+                        severity=severity,
                         category="architecture",
                         evidence="run returns None",
                         impact="no output",
@@ -143,6 +152,7 @@ def test_release_review(repo, factory, tmp_path, monkeypatch):
         ).encode()
 
     monkeypatch.setattr(CodexReviewer, "review", provider)
+    monkeypatch.setattr(updates, "offline", lambda: False)
     path = tmp_path / "review.toml"
     path.write_text(
         f'repository="{observations.repository_id(repo)}"\npaths=["processor.py"]\ntriggers=["release"]\nagent="codex"\nbudget=1\ntimeout=20'
@@ -164,8 +174,25 @@ def test_release_review(repo, factory, tmp_path, monkeypatch):
             )
         )
 
-    assert "review" not in invoke() and not calls
-    assert invoke("--review-policy", path)["findings"][0]["source"] == "reviewer"
+    initial = invoke()
+    assert (
+        "review" not in initial
+        and not calls
+        and initial["review_status"] == "unverified"
+    )
+    assessed = invoke("--review-policy", path)
+    if verdict == "passed":
+        expected = "unverified" if severity else "passed"
+        assert assessed["review_status"] == expected
+        assert ("review" in assessed) == (severity is None)
+        assert invoke("--review-policy", path)["review_status"] == expected
+        assert len(calls) == 1
+        return
+    assert assessed["review_status"] == "changes_requested"
+    assert assessed["review"]["summary"] == "review"
+    finding = assessed["findings"][0]
+    assert finding["source"] == "reviewer" and finding["severity"] == "advisory"
+    assert finding["reviewer_severity"] == "critical"
     assert invoke("--review-policy", path)["status"] == "reported" and len(calls) == 1
     (repo / "README.md").write_text("other")
     commit(repo)
@@ -278,6 +305,52 @@ def test_consumes(existing):
     assert [k[2] for k in issues if k[0] == "REPEATED_SETUP"] == ["test_more.existing"]
 
 
+def test_managed_review_scopes_architecture():
+    from software_factory.execution.review import _architecture
+
+    paths = {"selected.py", "decision.md", "diagram.md"}
+    sources = ["private.py", "selected.py"]
+    rows = [
+        dict(source=source, module=module, line=1)
+        for source, module in zip(
+            sources, ["UNRELATED_SENTINEL", "approved"], strict=True
+        )
+    ]
+    doc = dict(
+        version=3,
+        architecture=dict(
+            affected=sources,
+            decisions=["decision.md"],
+            diagrams=["diagram.md"],
+            relationships=[
+                dict(source=r["source"], before=[r], after=[r]) for r in rows
+            ],
+            imports=rows,
+        ),
+        findings=[
+            dict(
+                rule="ARCH_IMPORT",
+                path=r["source"],
+                symbol=r["module"],
+                line=1,
+                change="present",
+            )
+            for r in rows
+        ],
+    )
+    summary = _architecture(doc, paths)
+    assert "UNRELATED_SENTINEL" not in json.dumps(summary)
+    assert summary["relationships"] == doc["architecture"]["relationships"][1:]
+    assert summary["imports"] == rows[1:]
+    assert summary["findings"] == doc["findings"][1:]
+    assert summary["affected"] == ["selected.py"]
+    assert len(doc["architecture"]["relationships"]) == 2
+    legacy = dict(affected=sources, decisions=["decision.md"], conformance="unverified")
+    assert _architecture(dict(doc, version=2, architecture=legacy), paths) == dict(
+        legacy, findings=doc["findings"]
+    )
+
+
 def test_legacy_maintenance_projection(repo):
     from software_factory.maintenance import candidate
     from software_factory.workspace import git
@@ -289,9 +362,42 @@ def test_legacy_maintenance_projection(repo):
     git(repo, "add", ".")
     digest = rules.policy(repo, base)[1]
     old = candidate(repo, base, ["a", digest], {"status": "passed"}, version=1)
+    prior = candidate(repo, base, ["a", digest], {"status": "passed"}, version=2)
     new = candidate(repo, base, ["a", digest], {"status": "passed"})
     assert old["version"] == 1 and not old["findings"]
-    assert new["version"] == 2 and new["findings"][0]["rule"] == "SETUP_UNUSED"
+    assert prior["version"] == 2 and prior["findings"][0]["rule"] == "SETUP_UNUSED"
+    assert "interfaces" not in prior and "architecture" not in prior
+    assert new["version"] == 3 and new["findings"] == prior["findings"]
+    assert new["architecture"]["conformance"] == "unverified"
+
+
+def test_non_python_change_keeps_base_review_paths(repo):
+    from software_factory.maintenance import inspect_revision
+
+    configure(repo)
+    policy = repo / rules.CONFIG
+    policy.write_text('version=1\n[review_paths]\n"ops"="guide.md"\n')
+    (repo / "guide.md").write_text("Test deployment procedure")
+    (repo / "ops").mkdir()
+    script = repo / "ops/action.yml"
+    script.write_text("name: before")
+    base = commit(repo)
+    script.write_text("name: after")
+    policy.write_text("version=1\n")
+    head = commit(repo)
+    result = inspect_revision(repo, head, base)
+    assert result["policy_changed"] and result["documentation"] == "unverified"
+    assert result["path_reviews"] == [
+        dict(
+            source="ops",
+            guide="guide.md",
+            paths=["ops/action.yml"],
+            total=1,
+            status="unverified",
+            reason="review_behavior_and_trust",
+        )
+    ]
+    assert not inspect_revision(repo, head)["path_reviews"]
 
 
 def test_architecture_reassessment(repo):
@@ -371,6 +477,7 @@ def test_scheduled_revocation(repo, tmp_path, monkeypatch):
             schedule.summary(db, p.checkout)["latest_automatic"]["review_status"]
             == "unverified"
         )
+        assert db.execute("SELECT count(*) FROM maintenance_reviews").fetchone()[0] == 0
     assert not calls
 
 

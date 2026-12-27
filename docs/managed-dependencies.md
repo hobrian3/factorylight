@@ -190,4 +190,4 @@ factory replay "$run_id"
 
 Expect a match. Change the disposable check to exit 1 and repeat both commands with the new run ID. Expect a matching failure. Keep the original CLI, images and state for runs with different harness fingerprints.
 
-`FACTORY_OFFLINE=1`, `UV_OFFLINE=1`, `PIP_NO_INDEX=1` or `NPM_CONFIG_OFFLINE=true` block preparation and skip connectivity probes. Use `FACTORY_OFFLINE=1` for Factory-wide offline operation.
+`FACTORY_OFFLINE=1`, `UV_OFFLINE=1`, `PIP_NO_INDEX=1` or `NPM_CONFIG_OFFLINE=true` block preparation and skip connectivity probes. `FACTORY_OFFLINE=1` does not prevent network access by agents or Docker. Enforce network isolation separately.

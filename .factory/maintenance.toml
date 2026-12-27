@@ -2,6 +2,19 @@ version = 1
 exclude = ["vendor", "generated"]
 suggestions = true
 
+# Path changes need judgment about reader actions, trust and external systems.
+[review_paths]
+".github/workflows" = "docs/development.md"
+".factory/config.toml" = "docs/reference.md"
+".factory/maintenance.toml" = "docs/maintenance.md"
+"scripts/offline" = "docs/reference.md"
+"scripts/offline.py" = "docs/reference.md"
+"src/software_factory/distribution.py" = "docs/reference.md"
+"src/software_factory/issue_delivery.py" = "docs/github-delivery.md"
+"src/software_factory/traceability.py" = "examples/spans/README.md"
+"src/software_factory/evidence_rules.py" = "docs/reference.md"
+"examples" = "examples/README.md"
+
 [release]
 guide = "docs/reference.md"
 heading = "## Offline installation"

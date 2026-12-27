@@ -84,6 +84,50 @@ single resolution. Each job still checks its pinned identity and later
 resolutions consult the engine again. Local feedback alone cannot approve
 a repair, delivery or merge.
 
+## Prepare the optional documentation examples
+
+Use a trusted checkout and a preloaded `software-factory-python:local` image
+with matching dependencies. Build the wheel from reviewed source, never from
+the revision under inspection. The self image provides distribution metadata,
+not the installed CLI. Use a local Linux Docker daemon at `/var/run/docker.sock`.
+The [offline build](../scripts/build-examples-image.sh) requires cached wheel
+build dependencies. It replaces the local `software-factory-examples:local` tag.
+
+```sh
+sh scripts/build-examples-image.sh
+```
+
+Use [maintenance](maintenance.md) with `--examples` only after you verify
+this local tag. The check compares committed snippets with fixed commands.
+It resolves the tag once and records the immutable `image_id` for each execution.
+It runs the installed CLI in offline mode with a fresh temporary state directory,
+no network and no host mounts. It does not test the candidate executable. Missing Docker
+or a missing image leaves execution unverified. Restore the prerequisite and
+repeat the check. Remove the image with `docker image rm software-factory-examples:local`
+when you no longer need it.
+
+## Check empty queue metrics
+
+In the isolated empty queue, request JSON metrics:
+
+```sh
+factory metrics
+```
+
+Expect exit 0 and zero runs for live, scripted and unknown agents.
+Each group has empty status counts and a null success rate.
+Replay reports zero executions and zero agent calls.
+
+## Check empty queue status
+
+In a separate isolated empty queue, list all runs:
+
+```sh
+factory status --json
+```
+
+Expect exit 0 and the JSON array `[]`. A populated queue has different results.
+
 ## PR self-verification
 
 The [advisory job](../.github/workflows/self-verify.yml) runs for changes to

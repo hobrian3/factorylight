@@ -25,10 +25,13 @@ Map one top-level Python function per command. Use literal defaults and conventi
 long flags derived from parameter names. For a settings class, replace `command`
 with `settings = ["jobs"]` listing public fields. Add a backticked command name
 and one row per default using the [reference table format](reference.md#maintenance).
-Defaults are JSON literals
-or symbolic references such as `@DEFAULT`. To validate a partial TOML example
+Use JSON strings, booleans, null and nonnegative scalar numbers for literal
+defaults. A name such as `@DEFAULT` checks the reference, not its value.
+Use `required` for a required option. Computed and container defaults need review. To validate a partial TOML example
 against selected class keys and literal types, label its fenced block `toml Grant`.
-Dynamic registration, aliases, custom converters, behavioral prose and unrelated
+Add `related = ["README.md"]` to check other guides for stale literal rows
+and flags without duplicating the table. Literal long option aliases are supported.
+Dynamic registration, short flags, custom converters, behavioral prose and unrelated
 languages need human review. Factory also [checks its public command index](reference.md#public-command-index).
 
 ## Check a change or a revision
@@ -46,6 +49,8 @@ Land the reviewed `.factory/maintenance.toml` on the target branch **before**
 enabling the PR check. The checker reads policy from `--base`. If only the
 head has a mapping, it exits 2 with `missing_history_policy_or_analysis`.
 Confirm the file exists at the target revision as well as checking history.
+`policy_changed` signals a proposed edit, not authorization. A full `assess`
+uses that revision's own mapping. Use it for previews, not as the PR gate.
 
 ## Cover every pull request
 
@@ -56,6 +61,17 @@ It verifies both SHAs without checking out candidate code or using provider
 credentials. Review workflow edits separately because the PR can change the
 workflow itself. Fork runs may need approval. Resolve merge conflicts before
 expecting a run.
+
+The separate advisory step runs `check --examples` against the approved base
+CLI. For local use, [prepare the image](development.md#prepare-the-optional-documentation-examples)
+from trusted source. Each `[[examples]]` record pins a file, heading, identity
+and expected JSON. Only `empty-metrics` and `empty-status` are supported.
+The checker matches the complete snippet before executing fixed arguments in
+a fresh, networkless container without host mounts. It never evaluates Markdown
+as shell input. Check `examples_status` and each `examples` entry separately:
+`not_run` is not a pass. An explicit run returns 1 on mismatch and 2 if
+unavailable, unless a static failure takes precedence. Rebuild the trusted
+image after an approved CLI change. A base run does not test the PR binary.
 
 For a different repository,
 copy the [read-only CI example](../examples/github-actions/maintenance.yml) into
@@ -99,7 +115,8 @@ change. Inspect the documentation decision and reviewer evidence with
 ## Interpret results
 
 Report mode adds no rejection. Only after local qualification, optionally set
-`enforce = ["DOC_DEFAULT"]` above the mapping tables and renew the digest.
+`enforce = ["DOC_DEFAULT"]` before the first table, including `[review_paths]`
+and `[release]`. Renew the digest.
 A selected violation fails the candidate, missing required evidence holds it.
 Other selectable rules are DOC_GUIDE, DOC_CONFIG, DOC_COMMAND, DOC_OPTION and
 DOC_LINK and DOC_INSTALL. Branch counts, complexity over ten and nesting over four stay advisory.
@@ -113,6 +130,15 @@ Read `status`, `reason` and `findings` together. An unverified check cannot
 establish that the change is clean. A full assessment lists existing problems.
 A PR check distinguishes introduced, worsened, pre-existing and resolved
 findings. Inspect the measured values before proposing a refactor.
+
+Read `interfaces` for each affected symbol, source lines, guide decision and
+evidence. An unmapped Python command or new field of a mapped settings class
+needs review. Use a top-level `[review_paths]` table to map an exact file or
+directory to a guide, for example `".github/workflows" = "docs/development.md"`.
+Inspect `path_reviews` for the first 32 changed files per mapping and the total.
+These are unverified impacts, not findings of architectural drift. Check runtime
+behavior, infrastructure, external services and claims against separate evidence.
+A `reported` static scan does not mean examples or review passed.
 
 ### Decide whether a guide needs work
 
@@ -196,10 +222,14 @@ rechecks stable major tags ending in `.0.0` during preparation. The command
 records a private assessment without changing the watcher checkpoint or Git.
 
 ```sh
-factory maintenance release v0.18.0 --repo . --revision HEAD --json
+factory maintenance release v0.19.0 --repo . --revision HEAD --examples --json
 ```
 
-For an optional independent review, put the following in a private mode 600
+For a designated release, verify the example image against the reviewed build.
+Record an independent engineering review of the exact diff, reports and diagrams.
+The optional provider review covers selected snapshot files, not the diff.
+If unavailable, mark that review outstanding. Never infer approval from exit zero.
+For provider review, put the following in a private mode 600
 file outside all checkouts. Substitute the repository value from status and
 select only non-sensitive tracked Python or Markdown files. Check the full
 contents before sharing them with the provider. Keep acceptance and operator
@@ -215,7 +245,7 @@ timeout = 90
 ```
 
 Only after authorizing a potentially billable call, run
-`factory maintenance release v0.18.0 --revision HEAD --review-policy "$private/review.toml" --json`.
+`factory maintenance release v0.19.0 --revision HEAD --examples --review-policy "$private/review.toml" --json`.
 For scheduled review add `scheduled` to the triggers and set the top-level
 `maintenance_review` in the private watcher policy to that absolute file path.
 Keep both options absent to disable calls. Codex and Copilot use the existing
@@ -242,7 +272,7 @@ A reviewer cannot install rules or change a deterministic verdict.
 
 Follow [the decision template](architecture.md#architecture-decisions).
 The [Factory mapping](../.factory/maintenance.toml) pins the Markdown bytes
-and forbids named Python imports in a specific source file. Set the digest
+and uses `forbidden` to restrict named Python imports in a specific source file. Set the digest
 using `sha256sum` after design approval. The example is a proposed policy.
 An edited decision cannot grant itself approval on a PR. A full assessment
 trusts the selected revision's reviewed policy. Keep mapping edits protected.
@@ -253,6 +283,28 @@ mapping. The first checks the record digest and section structure. The second
 matches exact module names and descendants, using literal relative or
 absolute spelling. List both forms. Dynamic loading, transitive dependencies,
 semantic contradictions and benchmark quality need independent review.
+
+For each documented boundary, map `component`, `diagram` and `relationships`
+as in the [policy](../.factory/maintenance.toml). Multiple import prefixes can
+identify one target. Inspect `architecture.relationships` for before and after
+locations and `architecture.imports` for other direct changes. A refactor within
+one group needs no diagram change. `no_update_required` covers imports only.
+
+Use one directed `A --> B` per line in a fenced Mermaid flowchart in the
+mapped guide. Explain it outside the fence: `A -> B: reason in plain words`.
+For removal, delete that edge and retain the flowchart.
+Write `A -/-> B: reason in plain words` on one line. A changed relationship requires an edge change
+and changed reasoning with at least three distinct words. `ARCH_DIAGRAM` and
+`ARCH_RATIONALE` check that structure, not rendering or truth. Review the
+actual design against the [decision](decisions/003-maintenance-evidence.md).
+
+1. Keep the approved record intact. Propose a new decision if the design changes.
+2. Review the new record and its digest separately. Preview the new mapping
+   on a trusted revision in report mode. Map future relationships before use.
+3. Land the approved mapping on the base first. Renew affected private grants.
+   Compare the implementation and diagram against that base, not its own policy.
+4. Test a real violation and its correction before enabling each rule. Revert
+   enforcement first for rollback. Retain approved history and watcher state.
 
 For a mapped source, include its decision in the task's read-only `context`.
 For managed issues, authorize the path in the private allowed list and
