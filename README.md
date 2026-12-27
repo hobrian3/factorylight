@@ -24,9 +24,21 @@ You can replay the checks offline without calling a model.
 
 ## Why Software Factory?
 
-A coding agent can misunderstand a business rule and write passing tests that repeat the same mistake.
-With Factory, you can keep [independent acceptance checks](docs/getting-started.md#5-add-independent-acceptance)
-outside the repository the agent can edit.
+**Use Codex or another coding agent to make a change. Use Factory to verify the exact patch against rules you control.**
+
+An agent can write code and tests that share the same misunderstanding.
+Factory lets you keep [independent acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the repository the agent can edit.
+
+| When you… | Your coding agent or harness | Software Factory |
+| --- | --- | --- |
+| Plan a change | Explores the codebase and proposes an approach. | Validates the task scope and applies your acceptance criteria and repair budget. |
+| Implement it | Edits files, writes tests and runs tools during the session. | Runs isolated checks on a snapshot of your edits or a reconstructed patch. |
+| Fix a failure | Diagnoses the problem and proposes a repair. | Enforces retry limits and runs the required checks again on each new patch. |
+| Review the result | Explains the changes and flags potential defects. | Records the patch, check results and reviews. You can replay checks offline without the agent. |
+| Deliver the change | Prepares a PR description or responds to feedback. | Rechecks the patch and permissions before opening a PR or merging under your policy. |
+
+Already working in Piccolo or Codex? [Verify your local edits](#use-your-own-repository) without starting another agent.
+Choose [managed delivery](docs/github-delivery.md) when you want Factory to coordinate an approved issue through review.
 
 <a id="quickstart"></a>
 <a id="prerequisites"></a>
