@@ -376,6 +376,8 @@ Use [maintenance rules](maintenance.md#architecture-conformance) to catch drift.
 
 The [v0.18 simplification proposal](decisions/002-harness-boundaries.md) compares role selection, installation and benchmarks before and after the change. It preserves the separate delivery and production approval boundaries.
 
+The [CI reuse decision](decisions/003-ci-reuse.md) describes when hosted Docker integration evidence can replace a repeated test step.
+
 ### Local alternatives
 
 A comparison owns no delivery rights. It holds the existing worker lock

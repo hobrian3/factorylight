@@ -128,6 +128,12 @@ factory status --json
 
 Expect exit 0 and the JSON array `[]`. A populated queue has different results.
 
+## Factory CI on merges and tags
+
+PRs run the full suite. Main can reuse Docker integration from the matching PR merge. Tags can reuse it from the exact main commit. All other checks still run. See the [CI decision](decisions/003-ci-reuse.md).
+
+Inspect **Check prior Docker evidence** for the source run ID. The runner image and architecture, Python, uv, Docker, buildx, Python and Node image IDs and browser package versions must match. Missing or conflicting evidence triggers Docker integration. Local test commands never use this shortcut.
+
 ## PR self-verification
 
 The [advisory job](../.github/workflows/self-verify.yml) runs for changes to

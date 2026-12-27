@@ -1,0 +1,15 @@
+name: Docker evidence
+on:
+  workflow_call:
+    inputs:
+      fingerprint:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  record:
+    name: docker-${{ inputs.fingerprint }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bind the successful job to the caller's tested commit
+        run: echo "Verified $GITHUB_SHA"

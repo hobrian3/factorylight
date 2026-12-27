@@ -9,6 +9,8 @@ Each minor release delivers a named engineering capability. Use patch versions f
 4. After tag approval, use the commands below with the verified main SHA. **Prepare release** calls the same verification job, checks the tag and package metadata, audits the standard distributions, verifies each native offline archive, and collects all four distributions and SHA256SUMS in the final workflow artifact. It has read-only repository permissions.
 5. Verify the downloaded checksums and release notes. In a separate copy of the notes, replace the pending verification paragraph with links to both successful runs. After publication approval, create the GitHub release against the existing tag. This procedure does not publish to a package registry.
 
+For a skipped Docker integration step, record the [prior Factory CI run](../../docs/development.md#factory-ci-on-merges-and-tags) from the verification log. Trace reuse from the tag through main to a successful Docker step. Stop if the evidence is incomplete. All packaging and native installer checks remain mandatory.
+
 ## Local validation
 
 ```sh
