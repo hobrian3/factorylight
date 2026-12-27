@@ -157,6 +157,53 @@ These are unverified impacts, not findings of architectural drift. Check runtime
 behavior, infrastructure, external services and claims against separate evidence.
 A `reported` static scan does not mean examples or review passed.
 
+For a completed comparison, read `assessment` in the maintenance JSON output.
+It summarizes existing evidence without changing recorded reports or exit codes.
+Inspect guides, decisions, diagrams, examples and relationship rationale together.
+`evidence.static` describes the scan. `evidence.executed` lists examples with
+an image identity and a completed result. A snippet mismatch can fail before
+execution. `evidence.reviewer` separates the verdict from semantic qualification.
+A pass cannot clear a static failure or replace required human review.
+
+Check `unresolved` for unmapped interfaces, import changes outside the relationship
+map and incomplete evidence. Review dynamic loading and cross-service links
+independently for affected boundaries and mapped paths. The scan cannot discover
+all such links. An empty list does not establish complete coverage. The summary
+requires matching interface evidence for `updated`. A cosmetic edit alone or
+missing historical mapping cannot prove that the reader has correct instructions.
+
+### Confirm a finding and verify a correction
+
+Use the same private state and repository as the scan. Select an active
+`observed` ID from `observations` and set `finding` to that ID.
+
+```sh
+factory maintenance cleanup list --repo .
+factory maintenance cleanup confirm "$finding" --repo .
+```
+
+Confirmation repeats the deterministic check at committed HEAD under the same
+policy. It records a local improvement proposal with its revision, path, finding
+and verification step. Repeated confirmations reuse the open proposal for that
+repository, rule, path, symbol, policy, observed value and retained reference.
+Inspect `improvements` in `list` for up to 100 entries and their observation states.
+These IDs cannot approve, queue or publish repairs. Use the separate
+[cleanup procedure](cleanup.md) for an authorized change. Preserve replacement
+coverage and obtain separate approval before retiring a test. `rescan` refuses
+both test-copy rules because disappearance cannot establish replacement coverage.
+
+For other rules, check the same ID at a descendant HEAD after a reviewed correction:
+
+```sh
+factory maintenance cleanup rescan "$finding" --repo .
+```
+
+Expect `resolved` and the checked commit. This records only the disappearance
+of that finding. It does not verify behavior or resolve a cleanup request.
+If the check fails, inspect current findings, policy, file presence and ancestry.
+Do not treat removal, dismissal, a changed measurement or an incomplete scan
+as a verified correction. Confirm a new observation separately if needed.
+
 ### Decide whether a guide needs work
 
 For a managed change, identify the mapped guide before planning and check
