@@ -111,6 +111,23 @@ def _constraints(node):
     return constraints
 
 
+def _setting_constraints(field):
+    """Compare validation separately from the literal default in the guide."""
+    value = field.value
+    keywords = value.keywords if isinstance(value, ast.Call) else ()
+    return ast.dump(field.annotation), sorted(
+        ast.dump(k) for k in keywords if k.arg != "default"
+    )
+
+
+def _changed_settings(previous, node, settings):
+    old, new = _fields(previous), _fields(node)
+    return any(
+        _setting_constraints(old[name]) != _setting_constraints(new[name])
+        for name in old.keys() & new.keys() & set(settings)
+    )
+
+
 def _unsupported_change(previous, node):
     if _positionals(previous) != _positionals(node):
         return True
@@ -287,6 +304,9 @@ def _mapped(item, before, after, previous, node, prior, values, current, gaps):
             and not removed
             and _unsupported_change(previous, node)
         )
+        or item.settings
+        and previous is not None
+        and _changed_settings(previous, node, item.settings)
     )
     if unsupported:
         gaps.add("unsupported_interface")

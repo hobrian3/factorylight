@@ -255,6 +255,29 @@ def literal(node):
     raise ValueError("unsupported_default")
 
 
+def _boolean(annotation, default):
+    """Recognize simple Typer flags without importing the target."""
+    if annotation is None:
+        return isinstance(default, ast.Constant) and type(default.value) is bool
+    match annotation:
+        case (
+            ast.Subscript(
+                value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"),
+                slice=ast.Tuple(elts=[inner, *_]),
+            )
+            | ast.Subscript(
+                value=ast.Name(id="Optional") | ast.Attribute(attr="Optional"),
+                slice=inner,
+            )
+        ):
+            return _boolean(inner, default)
+        case ast.BinOp(left=inner, op=ast.BitOr(), right=ast.Constant(value=None)):
+            return _boolean(inner, default)
+        case ast.BinOp(left=ast.Constant(value=None), op=ast.BitOr(), right=inner):
+            return _boolean(inner, default)
+    return isinstance(annotation, ast.Name) and annotation.id == "bool"
+
+
 def option_surface(command, args):
     """Read literal Typer long names, including required Annotated options."""
     values = {}
@@ -267,6 +290,7 @@ def option_surface(command, args):
             else []
         )
         names = []
+        explicit = False
         required = False
         for call in [*annotations, default]:
             if not isinstance(call, ast.Call):
@@ -278,6 +302,7 @@ def option_surface(command, args):
                 continue
             required = True
             for flag in call.args[1 if call is default else 0 :]:
+                explicit = True
                 if not isinstance(flag, ast.Constant) or not isinstance(
                     flag.value, str
                 ):
@@ -312,7 +337,14 @@ def option_surface(command, args):
             value = literal(default.args[0])
         else:
             value = literal(default)
-        for name in names or ["--" + arg.arg.replace("_", "-")]:
+        flag_name = arg.arg.replace("_", "-")
+        if not explicit and _boolean(arg.annotation, default):
+            # Typer generates a second spelling, not a second default.
+            negative = f"{command} --no-{flag_name}"
+            if negative in values:
+                raise ValueError("unsupported_flag")
+            values[negative] = None
+        for name in names or ["--" + flag_name]:
             key = f"{command} {name}"
             if not re.fullmatch(r"--[a-z][a-z0-9-]*", name) or key in values:
                 raise ValueError("unsupported_flag")
@@ -601,6 +633,8 @@ def analyze(files, gaps, config, version=VERSION):
                         interface.symbol,
                     )
         for key, value in values.items():
+            if value is None:  # Implicit negative spelling of a Boolean option.
+                continue
             rows = list(
                 re.finditer(
                     r"^\| `" + re.escape(key) + r"` \| `([^`\n]*)` \|", text, re.M

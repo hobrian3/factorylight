@@ -31,8 +31,13 @@ Use `required` for a required option. Computed and container defaults need revie
 against selected class keys and literal types, label its fenced block `toml Grant`.
 Add `related = ["README.md"]` to check other guides for stale literal rows
 and flags without duplicating the table. Literal long option aliases are supported.
+For an implicit `bool` option, examples can use `--classify` or `--no-classify`.
+Document the default once under `--classify`. An explicit `--classify` declaration
+does not imply a negative flag.
 The checker ignores HTML comments in mapped guides. It does not render Markdown.
 Changed required positional parameters, option types and bounds need review.
+A change to a mapped setting's type or `Field` constraints also needs review,
+even if its default stays the same.
 A matching default does not prove an explicit example value remains valid.
 A function alone cannot prove CLI registration in a full scan. Dynamic registration, short flags, custom
 converters, behavioral prose and unrelated languages need human review. Factory also [checks its public command index](reference.md#public-command-index).

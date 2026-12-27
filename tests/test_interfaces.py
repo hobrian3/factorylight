@@ -213,6 +213,79 @@ def test_stable_required_positional_does_not_invalidate_options(full):
     assert not current and not gaps and row["status"] == "no_update_required"
 
 
+@pytest.mark.parametrize(
+    "field,expected",
+    [
+        ("int = Field(default=512, le=2048)", "unverified"),
+        ("float = Field(default=512, le=4096)", "unverified"),
+        ("int = 512", "unverified"),
+        ("int = Field(512, le=4096)", "no_update_required"),
+        ("int = Field(default=256, le=4096)", "updated"),
+    ],
+)
+def test_setting_constraints_are_not_default_evidence(field, expected):
+    policy = rules.Policy(
+        version=1,
+        interfaces=[
+            dict(
+                source="app.py",
+                symbol="Runtime",
+                settings=["memory_mb"],
+                guide="Guide.md",
+            )
+        ],
+    )
+    before = {
+        "app.py": "class Runtime:\n memory_mb: int = Field(default=512, le=4096)",
+        "Guide.md": "| `Runtime.memory_mb` | `512` |",
+    }
+    after = {**before, "app.py": f"class Runtime:\n memory_mb: {field}"}
+    if expected == "updated":
+        after["Guide.md"] = before["Guide.md"].replace("512", "256")
+    gaps = set()
+    prior = rules.analyze(before, gaps, policy)[2]
+    current, _, values = rules.analyze(after, gaps, policy)
+    (row,) = interfaces.impact(before, after, policy, current, gaps, prior, values)
+    assert not current and row["status"] == expected
+    assert gaps == ({"unsupported_interface"} if expected == "unverified" else set())
+
+
+@pytest.mark.parametrize("path", ["Guide.md", "Tutorial.md"])
+@pytest.mark.parametrize(
+    "declaration,value,valid",
+    [
+        ("classify: bool = False", "false", True),
+        ("classify = False", "false", True),
+        ("classify: bool | None = None", "null", True),
+        ("classify: None | bool = False", "false", True),
+        ("classify: Optional[bool] = False", "false", True),
+        ("classify: bool = typer.Option(True)", "true", True),
+        ("classify: Annotated[bool, typer.Option()] = False", "false", True),
+        ('classify: bool = typer.Option(False, "--classify")', "false", False),
+        (
+            'classify: Annotated[bool, typer.Option("--classify")] = False',
+            "false",
+            False,
+        ),
+        ("classify: int = 0", "0", False),
+    ],
+)
+def test_negative_flag_requires_implicit_boolean(repo, path, declaration, value, valid):
+    changes = {
+        "app.py": f"@app.command()\ndef run({declaration}): pass",
+        "Guide.md": f"`demo run`\n| `demo run --classify` | `{value}` |\n",
+    }
+    changes[path] = changes.get(path, "") + "`demo run --no-classify`\n"
+    decisions, current, gaps = compare(repo, changes, full=True)
+    assert not gaps
+    assert set(current) == (
+        set() if valid else {("DOC_OPTION", path, "demo run --no-classify")}
+    )
+    assert decisions[0]["status"] == (
+        "no_update_required" if valid else "update_required"
+    )
+
+
 def test_unmapped_settings_and_stale_setting_row(repo):
     decisions, current, gaps = compare(
         repo,
