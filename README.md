@@ -16,14 +16,15 @@
 </div>
 
 Software Factory is a local-first CLI for verifying code changes and delivering approved GitHub issues.
-Use your editor or coding agent to write the code. Factory checks the exact patch against rules you control.
+Write code by hand or use any coding agent harness. Factory checks the resulting Git diff against rules you control.
+Local verification needs no agent integration or model login.
 
 <a id="who-is-it-for"></a>
 <a id="from-requirements-to-verified-software"></a>
 
 ## Why Software Factory?
 
-**If Codex already runs tests, why use Factory?**
+**If my coding agent already runs tests, why use Factory?**
 
 A coding agent can change both the code and its tests. If both reflect the same mistake, the tests can pass.
 With Factory, you can keep [acceptance checks](docs/getting-started.md#5-add-independent-acceptance) outside the agent’s editable files.
@@ -31,7 +32,7 @@ Factory runs those checks against the exact patch in Docker. Passing the project
 
 ## What you can do
 
-**Check your own changes without a coding agent**
+**Check changes from any editor or coding agent**
 
 - **Test uncommitted edits.** [`factory verify`](#use-your-own-repository) checks a snapshot and leaves your working tree untouched.
 - **Check application behavior.** Compare actual and expected data, run Playwright browser tests and detect screenshot changes.
@@ -178,7 +179,7 @@ flowchart LR
 
 | Feature | What you can do |
 | --- | --- |
-| [Managed tasks](docs/reference.md#task-inputs) | Draft a task, restrict editable files and set time and repair limits. Use [Codex or GitHub Copilot](docs/reference.md#live-agents) for live work. |
+| [Managed tasks](docs/reference.md#task-inputs) | Draft a task, restrict editable files and set time and repair limits. To have Factory invoke an agent directly, choose a [supported integration](docs/reference.md#live-agents). |
 | [Parallel execution](docs/reference.md#parallel-execution) | Run independent tasks concurrently, serialize conflicting file access, set task order and [resume blocked runs](docs/reference.md#retries-and-blockers). |
 | [Patch review](docs/reference.md#review-options) | Inspect the exact diff, request advisory or enforced review and authorize repairs for reproduced findings. [Local Pi issue review](docs/reference.md#local-issue-review-with-pi) is deprecated for new policies and cannot publish. |
 | [GitHub delivery](docs/github-delivery.md) | Sync and watch issues, draft plans and open [draft PRs](docs/reference.md#github-draft-prs). Opt into [stale PR rechecks](docs/github-delivery.md#stale-base-recheck) and [protected merging](docs/github-delivery.md#protected-merging) separately. |
