@@ -11,7 +11,7 @@
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=flat-square&logo=python&logoColor=white)](docs/reference.md#workstation-checks)
 [![BSD 3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-187968?style=flat-square)](LICENSE)
 
-[Quickstart](#install) · [Verify local edits](#use-your-own-repository) · [Examples](examples/README.md) · [Documentation](docs/README.md)
+[Quickstart](#install) · [Features](#features) · [Verify local edits](#use-your-own-repository) · [Examples](examples/README.md) · [Documentation](docs/README.md)
 
 </div>
 
@@ -137,14 +137,39 @@ flowchart LR
 <a id="github-issue-delivery"></a>
 <a id="repository-maintenance"></a>
 
-## Choose a workflow
+<a id="choose-a-workflow"></a>
 
-| Goal | Guide |
+## Features
+
+### Verify a change
+
+| Feature | What you can do |
 | --- | --- |
-| Link business rules to independent checks | [Requirement mapping](examples/spans/README.md) · [Test integrity](docs/reference.md#pytest-integrity) |
-| Delegate an approved issue | [GitHub issue delivery](docs/github-delivery.md) · [Parallel tasks and conflicts](docs/reference.md#parallel-execution) |
-| Reproduce a result or recover a blocked task | [Offline replay](docs/architecture.md#replay) · [Troubleshooting](docs/reference.md#troubleshooting) |
-| Check signed production evidence without deploying | [Evidence evaluation and readiness](docs/reference.md#generalized-evidence-assessment) |
-| Find outdated guides or propose test cleanup | [Repository maintenance](docs/maintenance.md) · [Test retirement](docs/cleanup.md) |
+| [Project setup](docs/reference.md#project-setup) | Discover project checks, diagnose Docker readiness and prepare [Python and npm dependencies](docs/managed-dependencies.md) from public or private registries. |
+| [Local verification](docs/reference.md#local-verification) | Check a snapshot of your edits in isolated Docker containers. Run project checks and trusted acceptance profiles separately. |
+| [Functional checks](docs/reference.md#check-configuration) | Run commands, compare structured data and test [browser behavior and screenshots](docs/reference.md#browser-checks) with Playwright. |
+| [Test integrity](docs/reference.md#pytest-integrity) | Compare pytest cases against a pinned baseline. Block a change if a previously passing case disappears, skips or fails. |
+| [Requirement mapping](docs/reference.md#requirement-mapping) | Link [business rules](examples/spans/README.md) to named checks. Trace each rule to [saved observations](docs/reference.md#trace-saved-observations) without rerunning the code. |
+| [Container images](docs/final-image.md) | Test an existing Linux image as its declared non-root numeric user to catch runtime failures that development checks miss. |
 
-[CLI reference](docs/reference.md) · [Architecture](docs/architecture.md) · [Optional skills](docs/reference.md#optional-shared-skills) · [Development guide](docs/development.md) · [Project guidelines](AGENTS.md)
+### Deliver a task
+
+| Feature | What you can do |
+| --- | --- |
+| [Managed tasks](docs/reference.md#task-inputs) | Draft a task, restrict editable files and set time and repair limits. Use [Codex or GitHub Copilot](docs/reference.md#live-agents) for live work. |
+| [Parallel execution](docs/reference.md#parallel-execution) | Run independent tasks concurrently, serialize conflicting file access, set task order and [resume blocked runs](docs/reference.md#retries-and-blockers). |
+| [Patch review](docs/reference.md#review-options) | Inspect the exact diff, request advisory or enforced review and authorize repairs for reproduced findings. [Local Pi issue review](docs/reference.md#local-issue-review-with-pi) is deprecated for new policies and cannot publish. |
+| [GitHub delivery](docs/github-delivery.md) | Sync and watch issues, draft plans and open [draft PRs](docs/reference.md#github-draft-prs). Opt into [stale PR rechecks](docs/github-delivery.md#stale-base-recheck) and [protected merging](docs/github-delivery.md#protected-merging) separately. |
+
+### Inspect results and maintain a project
+
+| Feature | What you can do |
+| --- | --- |
+| [History and replay](docs/architecture.md#replay) | Inspect attempts, patches and reviews. Replay saved checks offline. Share [verification bundles](docs/reference.md#bundle-commands) for verified legacy deliveries only. |
+| [Release readiness](docs/reference.md#generalized-evidence-assessment) | Evaluate candidate evidence and signed build and deployment receipts against policy. Check provenance, freshness and thresholds across stages. Your CI/CD system owns deployment and rollback. |
+| [Repository maintenance](docs/maintenance.md) | Check changes, PRs and releases for outdated guides and architecture violations. Compare Python components and prepare [approved test cleanup](docs/cleanup.md). |
+| [Operational improvements](docs/reference.md#evidence-driven-improvements) | Record findings, reproduce failures, link fixes and track whether problems recur. Export proposals or open approved issues. |
+| [Metrics](docs/reference.md#run-commands) and [benchmarks](docs/reference.md#evaluations) | Compare outcomes, retries and reported usage. Evaluate tests and reviewers against known defects and compare one-shot, repair and review runs. |
+| [Offline installation](docs/reference.md#offline-installation) | Use local archives, preloaded images and [corporate certificates](docs/reference.md#corporate-workstations). [Update or roll back](docs/reference.md#updates) the CLI and manage [optional skills](docs/reference.md#optional-shared-skills) separately. |
+
+[CLI reference](docs/reference.md) · [Architecture](docs/architecture.md) · [Troubleshooting](docs/reference.md#troubleshooting) · [Development guide](docs/development.md) · [Project guidelines](AGENTS.md)
