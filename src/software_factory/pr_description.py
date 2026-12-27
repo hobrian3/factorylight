@@ -166,6 +166,20 @@ def minimal(plan):
     return body
 
 
+class ApprovedBody(str):
+    """Keep the approval fingerprint local while previews serialize as plain text."""
+
+    def __new__(cls, body, raw):
+        value = super().__new__(cls, body)
+        value.digest = hashlib.sha256(raw.encode()).digest()
+        return value
+
+    def recheck(self, directory):
+        raw = github.read_private(directory / "pr-description.json")
+        if raw is None or hashlib.sha256(raw.encode()).digest() != self.digest:
+            raise ValueError("Private pr-description.json changed before publication")
+
+
 def describe(run, plan, changes, *, issue=None):
     """Return the exact proposed body and a local-only explanation, if needed."""
     if issue is not None and (type(issue) is not int or issue < 1):
@@ -188,7 +202,9 @@ def describe(run, plan, changes, *, issue=None):
                 Path(run.report["repo"]), plan["parent"], facts.template_sha256
             )
             body = render(facts, titles, table)
-            return (f"Closes #{issue}\n\n" if issue else "") + body, None
+            if issue:
+                body = f"Closes #{issue}\n\n" + body
+            return ApprovedBody(body, raw), None
     except (ValueError, OSError, CalledProcessError):
         raise ValueError(
             "Check private pr-description.json permissions, candidate, destination, "

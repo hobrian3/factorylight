@@ -5,7 +5,7 @@ from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
-from test_drafts import OPTIONS
+from test_drafts import OPTIONS, TARGET
 from test_drafts import remote as remote
 from test_maintenance import commit
 
@@ -287,6 +287,114 @@ def test_legacy_linked(tmp_path, example):
         "Independent verification and enforced review passed. Repairs: 0.\n\n"
         "Run abc · Candidate " + PLAN["candidate"]
     )
+
+
+@pytest.mark.parametrize("issue", [None, 7], ids=["draft", "issue"])
+@pytest.mark.parametrize(
+    "blocked,expected",
+    [
+        ("commit", "pending"),
+        ("ref", "commit_created"),
+        ("pr", "branch_created"),
+        ("withdraw", "branch_created"),
+        ("replace", "branch_created"),
+        ("remove", "branch_created"),
+    ],
+)
+def test_publication_preflight_retry(
+    tmp_path, remote, monkeypatch, issue, blocked, expected
+):
+    plan = dict(
+        PLAN, target=TARGET, parent=remote.base, branch="factory/test", tree="c" * 40
+    )
+    run = SimpleNamespace(path=tmp_path, report=dict(repo=remote.repo))
+    receipt = tmp_path / ("issue-publication.json" if issue else "draft.json")
+    file = approve(tmp_path, plan, issue=issue)
+    writes = []
+    pulls = []
+
+    def api(endpoint, payload=None, **kwargs):
+        route = endpoint.removeprefix(f"repos/{TARGET}/")
+        if payload is not None:
+            writes.append(route)
+            if route != "git/trees":
+                intent = {
+                    "git/commits": "commit_uncertain",
+                    "git/refs": "ref_uncertain",
+                    "pulls": "pr_uncertain",
+                }[route]
+                assert json.loads(receipt.read_text())["status"] == intent
+        if route == "git/trees":
+            return {"sha": plan["tree"]}
+        if route.startswith("pulls?"):
+            return pulls
+        if route == "pulls":
+            assert payload["draft"] is (issue is None)
+            assert payload["body"] == ("Closes #7\n\n" if issue else "") + SMALL
+            pulls.append(
+                dict(
+                    number=1,
+                    draft=payload["draft"],
+                    body=payload["body"],
+                    head=dict(
+                        sha=remote.commit,
+                        ref=plan["branch"],
+                        repo=dict(full_name=TARGET),
+                    ),
+                    base=dict(ref="main", sha=remote.base),
+                )
+            )
+            raise OSError("lost response")
+        result = remote(endpoint, payload, **kwargs)
+        if route == "git/ref/heads/" + plan["branch"]:
+            if blocked == "withdraw":
+                approve(tmp_path, plan, issue=issue, approved=False)
+            elif blocked == "replace":
+                approve(tmp_path, plan, issue=issue, review="New facts.")
+            elif blocked == "remove":
+                file.unlink()
+        return result
+
+    def authorize():
+        if blocked == {1: "commit", 2: "ref", 3: "pr"}.get(len(writes)):
+            raise ValueError("approval pending")
+
+    def send():
+        state = json.loads(receipt.read_text())
+        body = None
+        if state["status"] != "pr_uncertain":
+            body, _ = pr.describe(run, plan, [], issue=issue)
+        drafts.submit(
+            receipt,
+            plan,
+            [],
+            state,
+            authorize=authorize,
+            issue_body=(body or "Closes #7") if issue else None,
+            draft_body=None if issue else body,
+        )
+
+    monkeypatch.setattr(drafts.github, "api", api)
+    receipt.write_text(json.dumps(dict(plan=plan, status="pending")))
+    with pytest.raises(ValueError, match="approval pending|pr-description.json"):
+        send()
+    assert json.loads(receipt.read_text())["status"] == expected
+    assert not pulls
+    blocked = "restored"
+    approve(tmp_path, plan, issue=issue)
+    with pytest.raises(OSError, match="lost response"):
+        send()
+    assert json.loads(receipt.read_text())["status"] == "pr_uncertain"
+    pulls[0]["body"] = "Human edit"
+    approve(tmp_path, plan, issue=issue, approved=False)
+    send()
+    assert json.loads(receipt.read_text())["status"] == "submitted"
+    assert pulls[0]["body"] == "Human edit"
+    assert writes == ["git/trees"] * (2 if expected == "pending" else 1) + [
+        "git/commits",
+        "git/refs",
+        "pulls",
+    ]
 
 
 def test_cli_preview_and_reconcile(factory, remote, monkeypatch, tmp_path):
