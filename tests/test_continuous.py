@@ -347,6 +347,52 @@ def test_managed_review_scopes_architecture():
     assert len(doc["architecture"]["relationships"]) == 2
 
 
+@pytest.mark.parametrize("change", ["pre_existing", "resolved"])
+def test_managed_review_scopes_shared_diagram(change, tmp_path, monkeypatch):
+    from software_factory.execution.review import _architecture
+
+    files = {"private.py": "import hidden\n", "diagram.md": "# Guide"}
+    config = rules.Policy(
+        version=1,
+        boundaries=[
+            dict(
+                source="private.py",
+                decision="decision.md",
+                sha256="0" * 64,
+                diagram="diagram.md",
+                component="PrivateSource",
+                relationships={"hidden": "HiddenTarget"},
+            )
+        ],
+    )
+
+    def snapshot(_, revision, policy):
+        if revision == "head" and change == "resolved":
+            return {**files, "private.py": "pass\n"}, set(), []
+        return files, set(), []
+
+    monkeypatch.setattr(rules, "snapshot", snapshot)
+    monkeypatch.setattr(rules, "git", lambda *_: b"private.py\0")
+    doc = rules.evaluate(tmp_path, "repo", "base", "head", config, "digest", 3)
+    findings = [f for f in doc["findings"] if f["change"] == change]
+    assert {f["rule"] for f in findings if f["path"] == "diagram.md"} == {
+        "ARCH_DIAGRAM",
+        "ARCH_RATIONALE",
+    }
+    summary = _architecture(doc, {"diagram.md"})
+    assert summary["relationships"] == summary["imports"] == summary["findings"] == []
+    assert "PrivateSource" not in json.dumps(summary)
+    assert "HiddenTarget" not in json.dumps(summary)
+    selected = _architecture(doc, set(files))
+    assert {f["rule"] for f in selected["findings"] if f["change"] == change} == {
+        "ARCH_DIAGRAM",
+        "ARCH_RATIONALE",
+    }
+    rows = doc["architecture"]["relationships"]
+    rows.append(dict(rows[0], source="other.py"))
+    assert not _architecture(doc, set(files))["findings"]
+
+
 @pytest.mark.parametrize("version", [2, 3])
 def test_managed_review_serialized_scope(version, tmp_path, monkeypatch):
     from types import SimpleNamespace

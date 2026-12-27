@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 
 from software_factory import replay
 from software_factory.artifacts import Run, connect, write
+from software_factory.evidence import classify_run
 from software_factory.traceability import Mapping, assess, observations, trace
 from software_factory.workspace import git
 
@@ -172,6 +173,22 @@ def test_many_to_many_named_browser_and_data(recorded, monkeypatch):
     }
 
 
+def test_classification_rejects_misfiled_report(recorded):
+    from software_factory.cli import app
+
+    state = recorded.path.parent
+    foreign = "f" * 32
+    with closing(connect(state)) as db, db:
+        db.execute(
+            "INSERT INTO tasks SELECT ?,status,report FROM tasks WHERE id=?",
+            (foreign, recorded.path.name),
+        )
+    result = CliRunner().invoke(
+        app, ["inspect", foreign, "--out", str(state), "--classify"]
+    )
+    assert result.exit_code == 2 and "Incomplete run evidence" in result.output
+
+
 def test_classified_inspect_is_a_historical_projection(recorded):
     from software_factory.cli import app
 
@@ -192,14 +209,26 @@ def test_classified_inspect_is_a_historical_projection(recorded):
     assert "classification" not in json.loads(invoke(app, args).output)
 
 
-@pytest.mark.parametrize("kind", ["scripted", "live"])
-def test_review_classification_requires_bound_artifact(recorded, kind):
-    from software_factory.evidence import classify_run
-
+@pytest.fixture
+def delivery(recorded, repo):
     report = recorded.report
-    report["review_mode"] = "advisory"
+    candidate = replay.tree_hash(repo)
+    report.update(
+        execution_type="scripted", review_mode="advisory", candidate_sha256=candidate
+    )
+    attempt = report["attempts"][-1]
+    attempt["candidate_sha256"] = candidate
+    write(recorded.path / "attempts/001/verification.json", dict(attempt, output=""))
+    replay.record(recorded, repo, attempt)
+    return recorded
+
+
+def save_review(run, kind, **changes):
+    report = run.report
     review = dict(
         review_id="a" * 32,
+        run_id=report["run_id"],
+        candidate_sha256=report["candidate_sha256"],
         attempt=1,
         mode="advisory",
         execution_type=kind,
@@ -207,18 +236,107 @@ def test_review_classification_requires_bound_artifact(recorded, kind):
         patch_sha256=report["patch_sha256"],
         status="completed",
     )
-    folder = recorded.path / "reviews"
+    review.update(changes)
+    for key in ("candidate_sha256", "run_id"):
+        if review[key] is None:
+            del review[key]
+    folder = run.path / "reviews"
     folder.mkdir()
     path = folder / (review["review_id"] + ".json")
     write(path, review)
     report["reviews"] = [dict(review, artifact_sha256=sha(path.read_bytes()))]
-    row = classify_run(recorded)["evidence"][-1]
+    return path, review
+
+
+@pytest.mark.parametrize("kind", ["scripted", "live"])
+def test_review_classification_requires_bound_artifact(delivery, kind):
+    path, review = save_review(delivery, kind)
+    row = classify_run(delivery)["evidence"][-1]
     assert row["properties"] == (
         ["probabilistic_ai"] if kind == "live" else ["scripted"]
     )
     write(path, dict(review, attempt=2))
     with pytest.raises(ValueError, match="integrity mismatch"):
-        classify_run(recorded)
+        classify_run(delivery)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"run_id": "b" * 32},
+        {"run_id": None},
+        {"candidate_sha256": None},
+        {"candidate_sha256": "0" * 64},
+        {"attempt": True},
+    ],
+)
+def test_foreign_or_incomplete_review_identity(delivery, changes):
+    save_review(delivery, "live", **changes)
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("candidate_sha256", "0" * 64),
+        ("patch_attempt", 2),
+        ("patch_sha256", "0" * 64),
+        ("base_commit", "0" * 40),
+    ],
+)
+def test_classification_checks_report_even_without_review(delivery, field, value):
+    delivery.report[field] = value
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+
+
+def test_legacy_delivery_without_attempt_digest_remains_inspectable(recorded):
+    from software_factory.cli import app
+
+    # Older deliveries recorded a tree digest on the report but not the attempt.
+    recorded.report.update(
+        execution_type="scripted",
+        candidate_sha256=replay.recorded_manifest(recorded)["candidate_sha256"],
+    )
+    state = recorded.path.parent
+    with closing(connect(state)) as db, db:
+        db.execute(
+            "UPDATE tasks SET report=? WHERE id=?",
+            (json.dumps(recorded.report), recorded.path.name),
+        )
+    args = ["inspect", recorded.path.name, "--out", str(state)]
+    invoke = CliRunner().invoke
+    assert invoke(app, [*args, "--classify"]).exit_code == 2
+    assert json.loads(invoke(app, args).output) == recorded.report
+
+
+def test_classification_requires_final_attempt_identity(delivery):
+    attempt = delivery.report["attempts"][-1]
+    delivery.report["attempts"].append(dict(attempt, number=2))
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+    delivery.report["attempts"].pop()
+    del attempt["candidate_sha256"]
+    with pytest.raises(ValueError, match="candidate"):
+        classify_run(delivery)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("exit_code", False), ("exit_code", 0.0), ("passed", True), ("total", 1.0)],
+)
+def test_passing_observations_require_integer_counts_and_exit_codes(field, value):
+    check = dict(
+        name="data",
+        status="passed",
+        exit_code=0,
+        checks=dict(passed=1, total=1, cases={"a": "passed"}),
+    )
+    target = check if field == "exit_code" else check["checks"]
+    target[field] = value
+    with pytest.raises(ValueError, match="invalid_check_results"):
+        observations(dict(status="passed", project_checks=[check]), 1)
 
 
 def test_cli_json_and_text(recorded, tmp_path):

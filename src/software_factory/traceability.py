@@ -84,7 +84,9 @@ def observations(result, attempt):
         if name not in ("browser", "data"):
             continue
         if result.get("status") == "passed" and (
-            check["status"] != "passed" or check.get("exit_code") != 0
+            check["status"] != "passed"
+            or type(check.get("exit_code")) is not int
+            or check["exit_code"] != 0
         ):
             raise ValueError("invalid_check_results")
         outcomes = check.get("checks", {})
@@ -103,7 +105,9 @@ def observations(result, attempt):
             if not outcomes or any(value != "passed" for value in outcomes.values()):
                 raise ValueError("invalid_check_results")
             if name == "data" and any(
-                check["checks"].get(key) != len(outcomes) for key in ("passed", "total")
+                type(check["checks"].get(key)) is not int
+                or check["checks"][key] != len(outcomes)
+                for key in ("passed", "total")
             ):
                 raise ValueError("invalid_check_results")
         for case, value in outcomes.items():

@@ -126,7 +126,7 @@ def review(db, repo, root, path, result, trigger, valid):
                 rule="REVIEW",
                 path=item.file,
                 line=item.line,
-                symbol=item.category + "-" + str(item.line),
+                symbol=f"{item.rule if binding else item.category}-{item.line}",
                 severity="advisory",
                 reviewer_severity=item.severity,
                 confidence=item.confidence,

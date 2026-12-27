@@ -541,6 +541,8 @@ def inspect(run_id: str, out: Output = DEFAULT, classify: bool = False):
                 run = Run.load(out, db, run_id)
                 report = run.report
                 if classify:
+                    if report["run_id"] != run_id:
+                        raise ValueError("Incomplete run evidence")
                     report = dict(report, classification=evidence.classify_run(run))
             typer.echo(json.dumps(report, indent=2))
         except (KeyError, TypeError, OSError, IndexError) as exc:

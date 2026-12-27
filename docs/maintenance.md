@@ -405,7 +405,9 @@ adjudicated_sha256 = "REVIEWED_CLAIMS_SHA256"
 
 Follow [the release procedure](#prepare-a-release) for release or scheduled use.
 Inspect `semantic`, `review_status` and advisory findings separately from static
-results. Missing or stale pins cannot authorize a new rubric review.
+results. History distinguishes different rubric criteria on the same source line.
+Use the full scan for individual claims about the same criterion and line.
+Missing or stale pins cannot authorize a new rubric review.
 Recalibrate when repository identity, agent, model, policy, rubric, corpus,
 thresholds, timeout, reviewer or adapter source, prompt or schema changes. Reassess representativeness if
 scope or provider behavior changes. Use fresh held-out cases after tuning.

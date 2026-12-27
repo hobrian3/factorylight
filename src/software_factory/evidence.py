@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import typer
 
-from .artifacts import Run, connect, now
+from .artifacts import Run, connect, now, outcome_fields
 from .evidence_rules import Evidence, Policy, Receipt, evaluate, strict_json
 from .evidence_source import private, read, source
 from .observations import home
@@ -327,11 +327,50 @@ def readiness_report(folder, db, run_id, policy, decisions, fixture):
 def classify_run(run):
     """Describe retained evidence only. Do not change the saved verdict or its inputs."""
     from .execution.review_policy import validate_review
-    from .replay import recorded_manifest
+    from .replay import read_checked, recorded_manifest
 
     manifest = recorded_manifest(run)
     environment = manifest["environment"]
     original = manifest["original"]
+    report = run.report
+    number = len(report["attempts"])
+    attempt = report["attempts"][-1]
+    artifacts = manifest["artifacts"]
+    candidate = manifest["candidate_sha256"]
+    patch = artifacts["change.patch"]
+    name = f"attempts/{number:03d}/verification.json"
+    if name not in artifacts:
+        raise ValueError("Missing final candidate verification")
+    saved = json.loads(read_checked(run.path / name, artifacts[name]))
+    # Local verification records the tree digest only in the manifest. Delivery
+    # histories without candidate identities remain readable via plain inspect.
+    local = report.get("execution_type") == "verification"
+    if (
+        manifest["run_id"] != run.path.name
+        or not re.fullmatch(r"[0-9a-f]{32}", manifest["run_id"])
+        or not isinstance(candidate, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", candidate)
+        or manifest["base_commit"] != report["base_commit"]
+        or manifest["repo"] != report["repo"]
+        or any(
+            type(value) is not int or value != number
+            for value in (
+                manifest["attempt"],
+                report.get("patch_attempt"),
+                attempt["number"],
+                saved["number"],
+            )
+        )
+        or patch != artifacts[f"attempts/{number:03d}/change.patch"]
+        or any(item["patch_sha256"] != patch for item in (report, attempt, saved))
+        or any(outcome_fields(item) != original for item in (attempt, saved))
+        or any(
+            item.get("candidate_sha256") != candidate
+            for item in (report, attempt, saved)
+            if not local or "candidate_sha256" in item
+        )
+    ):
+        raise ValueError("Verification does not match the recorded candidate")
     rows = [
         dict(
             properties=["deterministic_execution"],
@@ -369,6 +408,13 @@ def classify_run(run):
     for review in run.report.get("reviews", []):
         if review.get("standalone") or review.get("attempt") != manifest["attempt"]:
             continue
+        if (
+            type(review["attempt"]) is not int
+            or review.get("run_id") != manifest["run_id"]
+            or review.get("candidate_sha256") != candidate
+            or report.get("candidate_sha256") != candidate
+        ):
+            raise ValueError("Review evidence does not match the verified candidate")
         validate_review(run, review, manifest)
         rows.append(
             dict(

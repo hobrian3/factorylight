@@ -294,7 +294,7 @@ This example uses temporary state. For [durable findings and correction links](f
 
 ### Evidence classification
 
-`factory inspect RUN_ID --classify` checks retained manifest inputs and matching final-attempt review artifacts before adding `classification`. Missing evidence or an image-only run returns 2. Omit the flag to inspect the original report. Stage evaluation, inspection and replay also describe the original decision in JSON. Neither projection changes stored data or grants approval.
+`factory inspect RUN_ID --classify` checks retained manifest inputs and matching final-attempt review artifacts before adding `classification`. Missing or inconsistent evidence, including older delivery records without candidate identity, returns 2. Image-only runs also return 2. Omit the flag to inspect the original report. Stage evaluation, inspection and replay also describe the original decision in JSON. Neither projection changes stored data or grants approval.
 
 Read the [evidence boundaries](architecture.md#verification) with the candidate, policy, verifier, clock and limitations. A signed measurement authenticates its source at evaluation time. It does not prove the measurement was accurate.
 

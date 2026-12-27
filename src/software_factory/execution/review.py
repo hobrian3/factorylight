@@ -29,6 +29,15 @@ def _architecture(doc, paths):
     for key in ("affected", "decisions", "diagrams"):
         if key in architecture:
             architecture[key] = [p for p in architecture[key] if p in paths]
+    # A shared diagram can describe excluded sources. Resolved findings may
+    # use the previous direction, and several sources can own the same edge.
+    owners = {}
+    for row in architecture.get("relationships", []):
+        if row.get("diagram") in paths:
+            for arrow in ("->", "-/->"):
+                symbol = f"{row['component']} {arrow} {row['target']}"
+                owners.setdefault((row["diagram"], symbol), set()).add(row["source"])
+    selected_edges = {edge for edge, sources in owners.items() if sources <= paths}
     if "relationships" in architecture:
         architecture["relationships"] = [
             {
@@ -49,6 +58,10 @@ def _architecture(doc, paths):
         if f["rule"].startswith("ARCH_")
         and f["path"] in paths
         and (f["rule"] != "ARCH_DESIGN" or f["symbol"] in paths)
+        and (
+            f["rule"] not in ("ARCH_DIAGRAM", "ARCH_RATIONALE")
+            or (f["path"], f["symbol"]) in selected_edges
+        )
     ]
     architecture["findings"] = [
         {k: f[k] for k in ("rule", "path", "line", "symbol", "change")}

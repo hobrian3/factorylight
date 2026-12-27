@@ -8,6 +8,7 @@ from test_maintenance import commit, configure
 
 from software_factory import observations, updates
 from software_factory.agents.reviewer import CodexReviewer, guidance
+from software_factory.evaluation import summarize
 from software_factory.maintenance import rubric, rules
 
 
@@ -93,12 +94,21 @@ def release(repo, factory, tmp_path, monkeypatch):
             )
         )
 
-    def prepare(risk="normal"):
+    def prepare(risk="normal", *, diagrams=False):
+        if diagrams:
+            cases = json.loads(corpus.read_bytes())
+            cases[1]["expected"]["rule"] = "diagrams"
+            corpus.write_text(json.dumps(cases))
         with policy.open("a") as stream:
             stream.write(
                 "\n[rubric.boundaries]\ndomain='architecture'\n"
                 f"requirement='Keep stdout writes outside run'\nrisk='{risk}'\n"
             )
+            if diagrams:
+                stream.write(
+                    "\n[rubric.diagrams]\ndomain='architecture'\n"
+                    "requirement='Document stdout flows'\nrisk='normal'\n"
+                )
         (repo / "processor.py").write_text("def run(limit=1):\n    print(0)\n")
         (repo / "README.md").write_text("excluded repository content")
         commit(repo)
@@ -298,6 +308,21 @@ def finding():
     )
 
 
+def test_same_source_line_keeps_both_criteria(release, factory, repo):
+    case = release(diagrams=True)
+    case.response.update(
+        verdict="changes_requested",
+        findings=[finding(), dict(finding(), rule="diagrams")],
+    )
+    scan = case.invoke()
+    history = json.loads(factory("maintenance", "cleanup", "list", "--repo", repo))
+    for items in (scan["findings"], history["observations"]):
+        assert sorted(f["criterion"] for f in items if f["rule"] == "REVIEW") == [
+            "boundaries",
+            "diagrams",
+        ]
+
+
 def test_exact_evidence_is_advisory(release):
     case = release()
     case.response.update(verdict="changes_requested", findings=[finding()])
@@ -341,17 +366,91 @@ def test_unsupported_claim_has_no_authority(release, change):
     assert not result["findings"]
 
 
+def test_identical_repeats_cannot_have_one_extra_finding():
+    cases = [SimpleNamespace(expected=True if i < 5 else None) for i in range(10)]
+    metrics = calibration("unused")["metrics"]
+    metrics.update(reviews=20, repeated_candidates=10)
+    metrics["candidate"].update(tp=10, tn=10)
+    metrics["finding"].update(tp=10, fp=1, precision=10 / 11)
+    assert not rubric._complete_metrics(metrics, cases)
+    metrics["consistency"] = 0.9
+    assert rubric._complete_metrics(metrics, cases)
+
+
+def test_mixed_defect_and_control_need_two_inconsistent_cases():
+    cases = [SimpleNamespace(expected=True if i < 2 else None) for i in range(4)]
+    metrics = calibration("unused")["metrics"]
+    metrics["candidate"].update(
+        tp=3, tn=3, fp=1, fn=1, precision=0.75, recall=0.75, false_positive_rate=0.25
+    )
+    metrics["finding"].update(tp=3, fp=1, fn=1, precision=0.75, recall=0.75)
+    metrics["consistency"] = 0.75
+    assert not rubric._complete_metrics(metrics, cases)
+    metrics["consistency"] = 0.5
+    assert rubric._complete_metrics(metrics, cases)
+    metrics["consistency"] = 0.25
+    assert not rubric._complete_metrics(metrics, cases)
+
+
+def test_consistency_uses_sorted_findings_not_first_match_severity():
+    cases = [SimpleNamespace(expected=True if i < 2 else None) for i in range(4)]
+    rows = []
+    for i, case in enumerate(cases):
+        for iteration in range(2):
+            items = [] if case.expected is None else [finding()]
+            if i == 0:
+                items.append(finding() | {"severity": "low"})
+                if iteration:
+                    items.reverse()
+            rows.append(
+                dict(
+                    outcome="tp" if items else "tn",
+                    severity_correct=bool(items and items[0]["severity"] == "critical"),
+                    review=dict(
+                        patch_sha256=str(i),
+                        verdict="changes_requested" if items else "passed",
+                        findings=items,
+                        duration_seconds=0,
+                        usage=None,
+                    ),
+                )
+            )
+    metrics = summarize(rows)
+    assert metrics["consistency"] == 1
+    assert metrics["finding"]["severity_accuracy"] == 0.75
+    assert rubric._complete_metrics(metrics, cases)
+    metrics["finding"].update(fp=0, precision=1.0)
+    assert not rubric._complete_metrics(metrics, cases)
+
+
+@pytest.mark.parametrize("changed_trigger", ["release", "scheduled"])
+def test_dispatch_prompt_invalidates_calibration(release, monkeypatch, changed_trigger):
+    case = release()
+    original = rubric.request
+
+    def changed(context, head, criteria, trigger):
+        request = original(context, head, criteria, trigger)
+        if trigger == changed_trigger:
+            request.verification["extra"] = True
+        return request
+
+    monkeypatch.setattr(rubric, "request", changed)
+    assert case.invoke()["review_status"] == "unverified"
+    assert not case.calls
+
+
 def test_calibration_revoked_before_dispatch(release, monkeypatch):
     case = release()
     original = rubric.request
 
     def withdraw(context, head, criteria, trigger):
-        if trigger == "release":
+        if trigger == "release" and "processor.py" in context:
             case.report.unlink()
         return original(context, head, criteria, trigger)
 
     monkeypatch.setattr(rubric, "request", withdraw)
     assert case.invoke()["review_status"] == "unverified"
+    assert not case.report.exists()
     assert not case.calls
 
 

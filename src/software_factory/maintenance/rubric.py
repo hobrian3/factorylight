@@ -73,11 +73,14 @@ def load(repo, permission):
 
 
 def identity(policy, grant):
-    template = request({}, "snapshot", policy.rubric, "evaluation")
+    prompts = {}
+    for trigger in ("evaluation", "release", "scheduled"):
+        template = request({"sample.py": "pass"}, "snapshot", policy.rubric, trigger)
+        prompts[trigger] = reviewer.guidance(template) + template.model_dump_json()
     adapter = "copilot.py" if grant.agent == "copilot" else "codex.py"
     return digest(
         dict(
-            version=2,
+            version=3,
             repository=grant.repository,
             agent=grant.agent,
             model=grant.model,
@@ -86,7 +89,8 @@ def identity(policy, grant):
             thresholds=grant.thresholds.model_dump(),
             timeout=grant.timeout,
             rubric=policy.model_dump()["rubric"],
-            prompt=reviewer.guidance(template) + template.model_dump_json(),
+            prompts=prompts,
+            rubric_source=sha(Path(__file__).read_bytes()),
             adapter=sha(Path(reviewer.__file__).with_name(adapter).read_bytes()),
             reviewer=sha(Path(reviewer.__file__).read_bytes()),
             schema=SemanticReview.model_json_schema(),
@@ -259,7 +263,19 @@ def _complete_metrics(metrics, cases):
             i / count for i in range(count + 1)
         }:
             return False
-    return True
+    # Each mixed outcome needs a distinct inconsistent defect or control.
+    inconsistent = len(cases) - round(metrics["consistency"] * len(cases))
+    if inconsistent < int(tp % repeat != 0) + int(fp % repeat != 0):
+        return False
+    correct = round(f["severity_accuracy"] * tp)
+    if not inconsistent:
+        # Identical signatures repeat every finding. Sorting can hide a change
+        # in which severity matches first, but only with extra findings.
+        if f["fp"] % repeat or (correct % repeat and f["fp"] == fp):
+            return False
+    # Without an FP, FN or wrong severity, each review has the same signature
+    # as every other correct review of that case.
+    return inconsistent <= f["fp"] + fn + (tp - correct)
 
 
 def calibrated(repo, policy, fingerprint, grant):
