@@ -192,8 +192,12 @@ def test_watcher_rechecks_binding(private_case, repo, field, value, monkeypatch)
     mirror = out / "issue-bases" / observations.digest((p.host, p.repository_id))
     workspace.git(repo, "clone", "--bare", str(repo), str(mirror))
 
+    monkeypatch.setattr(issue_delivery, "same_grant", lambda *args: True)
+
     def watch():
-        return issue_delivery.prerequisite(db, out, repo, p, claim, "execute")
+        return issue_delivery.prerequisite(
+            db, out, repo, p, claim, "execute", path=path
+        )
 
     assert watch()["status"] == "passed"
     s["binding"][field] = value

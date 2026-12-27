@@ -477,7 +477,9 @@ def check_roles(p, d, report):
     return roles
 
 
-def prerequisite(db, out, repo, p, d, action, *, run=None, refresh=None, preview=False):
+def prerequisite(
+    db, out, repo, p, d, action, *, path, run=None, refresh=None, preview=False
+):
     if action not in getattr(p, "decision_actions", ()):
         return
     from .decisions import evaluate
@@ -509,6 +511,9 @@ def prerequisite(db, out, repo, p, d, action, *, run=None, refresh=None, preview
         root=repo if preview else root,
         refresh=refresh,
     )
+    # Signature checks and persistence can outlive a grant, even in report mode.
+    if not preview:
+        require(same_grant(repo, path, out, p, d), "Policy changed during decision")
     if not preview and p.enforce_decisions and result["status"] != "passed":
         missing = next(row for row in result["steps"] if row["status"] != "passed")
         raise Pending(
@@ -535,7 +540,15 @@ def recheck(run):
         "Issue policy or runtime changed",
     )
     roles = check_roles(current, d, r)
-    prerequisite(run.db, run.path.parent, Path(guard["repo"]), current, d, "execute")
+    prerequisite(
+        run.db,
+        run.path.parent,
+        Path(guard["repo"]),
+        current,
+        d,
+        "execute",
+        path=Path(guard["path"]),
+    )
     if roles.reviewer.agent == "pi":
         require(
             r.get("review_runtime") == pi.runtime(run.path.parent)[3]
@@ -857,7 +870,7 @@ def integrate(db, out, repo, path, p, key):
             "Delivery evidence changed during publication",
         )
         if not d["pr"]:
-            prerequisite(db, out, repo, p, d, "create", run=run)
+            prerequisite(db, out, repo, p, d, "create", path=path, run=run)
 
     try:
         require(
@@ -965,7 +978,9 @@ def integrate(db, out, repo, path, p, key):
             same_grant(repo, path, out, p, d),
             "Permission withdrawn",
         )
-        prerequisite(db, out, repo, p, d, "merge", run=run, refresh=refreshed)
+        prerequisite(
+            db, out, repo, p, d, "merge", path=path, run=run, refresh=refreshed
+        )
         save(db, key, "merge_uncertain", "Reconcile remote state before continuing")
         result = github.api(
             prefix + str(d["pr"]) + "/merge",
@@ -1074,7 +1089,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                         base=base,
                     )
                     item["execution_decision"] = prerequisite(
-                        db, out, repo, p, claim, "execute", preview=True
+                        db, out, repo, p, claim, "execute", path=path, preview=True
                     )
                 if isinstance(spec, Harness) and spec.test_integrity:
                     item["test_integrity"] = spec.test_integrity.model_dump()
@@ -1121,7 +1136,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
             try:
                 issue = validate(repo, path, out, p, d)
                 prerequisites(roles)
-                prerequisite(db, out, repo, p, d, "execute")
+                prerequisite(db, out, repo, p, d, "execute", path=path)
                 proposed = plan(
                     p, issue, roles.planner, *([mapping] if mapping else [])
                 )
@@ -1174,7 +1189,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                     return False
                 prerequisites(check_roles(p, d, run.report))
                 validate(repo, path, out, p, d)
-                prerequisite(db, out, repo, p, d, "execute")
+                prerequisite(db, out, repo, p, d, "execute", path=path)
                 return True
             except Pending as exc:
                 save(db, key, "queued", str(exc))

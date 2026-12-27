@@ -40,7 +40,9 @@ def test_withdrawal_during_approval_stops_planning(case, real_policy, monkeypatc
     decision.chmod(0o600)
     monkeypatch.setattr(decisions, "now", lambda: CLOCK)
     claim = dict(issue=81, revision=HASH, base=case.new, grant_hash=signature)
-    result = delivery.prerequisite(case.db, case.out, case.root, p, claim, "execute")
+    result = delivery.prerequisite(
+        case.db, case.out, case.root, p, claim, "execute", path=path
+    )
     assert result["status"] == "passed"
 
     def withdraw(*args):
@@ -98,6 +100,65 @@ def test_optional_approval_still_needs_exact_human_evidence(case, remote):
     remote.reviews = {}
     assert remote.tick()["reason"] == "Incomplete refresh reviews"
     assert not remote.writes
+
+
+@pytest.mark.parametrize("action", ["execute", "create", "refresh", "merge"])
+@pytest.mark.parametrize("enforce", [False, True])
+def test_pause_during_decision_blocks_dispatch(
+    case, remote, monkeypatch, action, enforce
+):
+    path = remote.path
+    path.write_text(
+        f'decision_sha256 = "{HASH}"\ndecision_actions = ["{action}"]\n'
+        f"enforce_decisions = {str(enforce).lower()}\n" + path.read_text()
+    )
+    policy, digest, *_ = delivery.load(case.root, path, case.out, 81)
+    delivery.save(case.db, case.key, "published", grant_hash=digest)
+
+    def tick():
+        delivery.integrate(case.db, case.out, case.root, path, policy, case.key)
+        return delivery.status(case.db, case.key)
+
+    if action == "merge":
+        assert tick()["phase"] == "pending"
+        remote.checks.append(remote.success)
+        remote.reviews.append(remote.approval)
+
+    def pause(*args, **kwargs):
+        path.write_text("paused = true\n" + path.read_text())
+        return {"status": "passed"}
+
+    monkeypatch.setattr(decisions, "evaluate", pause)
+    if action == "execute":
+        with pytest.raises(delivery.Hold, match="paused"):
+            delivery.prerequisite(
+                case.db,
+                case.out,
+                case.root,
+                policy,
+                delivery.status(case.db, case.key),
+                action,
+                path=path,
+            )
+        return
+    if action == "create":
+        remote.remote_base = case.old
+        delivery.save(case.db, case.key, "queued", pr=None, head=None)
+        case.publication.unlink()
+        monkeypatch.setattr(
+            delivery.drafts,
+            "submit",
+            lambda *a, **kw: pytest.fail("Unexpected publication"),
+        )
+        monkeypatch.setattr(
+            delivery.drafts.pr_description,
+            "describe",
+            lambda *a, **kw: ("Closes #1", None),
+        )
+    state = tick()
+    assert path.read_text().startswith("paused = true")
+    assert remote.writes == ([UPDATE] if action == "merge" else [])
+    assert "paused" in state["reason"].lower()
 
 
 def test_merge_gate_after_final_pr_read(case, remote, monkeypatch):

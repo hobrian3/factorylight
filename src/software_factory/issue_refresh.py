@@ -375,6 +375,7 @@ def refresh(db, out, repo, path, p, claim, run):
                 p,
                 {**claim, "base": evidence["base"]},
                 "refresh",
+                path=path,
                 run=run,
                 refresh=evidence,
             )
