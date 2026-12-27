@@ -103,13 +103,7 @@ class Approval(Public):
 def layout(repo, parent, digest):
     if not digest:
         return HEADINGS, TABLE
-    # No checkout, filters, working-tree lookup, replacement refs or lazy fetch.
-    git = ("--no-lazy-fetch", "--no-replace-objects")
-    name = ".github/pull_request_template.md"
-    entry = workspace.git(repo, *git, "ls-tree", "-l", parent, "--", name).split()
-    if not entry or entry[0] not in (b"100644", b"100755") or int(entry[3]) > 8192:
-        raise ValueError("Missing base template")
-    blob = workspace.git(repo, *git, "cat-file", "blob", entry[2].decode())
+    blob = workspace.base_blob(repo, parent, ".github/pull_request_template.md", 8192)
     if hashlib.sha256(blob).hexdigest() != digest:
         raise ValueError("Base template changed")
     lines = re.sub(r"<!--.*?-->", "", blob.decode(), flags=re.S).splitlines()

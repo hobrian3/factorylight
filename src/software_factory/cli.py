@@ -17,6 +17,7 @@ from uuid import uuid4
 import typer
 
 from . import (
+    decisions,
     dependencies,
     distribution,
     evidence,
@@ -60,6 +61,7 @@ from .workspace import git, revision, safe_file
 app = typer.Typer(pretty_exceptions_enable=False)
 app.add_typer(skills, name="skills")
 app.add_typer(evidence.app, name="evidence")
+app.add_typer(decisions.app, name="decision")
 app.command("trace")(trace)
 app.add_typer(improvements.app, name="improvements")
 app.add_typer(issue_intake.app, name="issues")
@@ -93,7 +95,14 @@ def factory(ctx: typer.Context):
         protect(
             ctx,
             notify=ctx.invoked_subcommand
-            not in ("draft", "improvements", "issues", "maintenance", "evidence"),
+            not in (
+                "draft",
+                "improvements",
+                "issues",
+                "maintenance",
+                "evidence",
+                "decision",
+            ),
         )
 
 

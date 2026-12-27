@@ -6,7 +6,7 @@ from .models import Proposal, Task
 from .test_quality import test_path
 
 
-def git(root: Path, *args: str, commit_date: str | None = None) -> bytes:
+def git(root: Path, *args: str, commit_date: str | None = None, offline=False) -> bytes:
     return subprocess.run(
         ["git", "--literal-pathspecs", *args],
         cwd=root,
@@ -16,6 +16,15 @@ def git(root: Path, *args: str, commit_date: str | None = None) -> bytes:
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_OPTIONAL_LOCKS": "0",
+            **(
+                {
+                    "GIT_ALLOW_PROTOCOL": "",
+                    "GIT_NO_LAZY_FETCH": "1",
+                    "GIT_NO_REPLACE_OBJECTS": "1",
+                }
+                if offline
+                else {}
+            ),
             **(
                 {"GIT_AUTHOR_DATE": commit_date, "GIT_COMMITTER_DATE": commit_date}
                 if commit_date
@@ -29,7 +38,15 @@ def git(root: Path, *args: str, commit_date: str | None = None) -> bytes:
     ).stdout
 
 
-def revision(repo: Path, ref: str = "HEAD") -> str:
+def base_blob(repo, parent, name, limit):
+    """Read a regular file at a trusted commit. No filters, links or lazy fetch."""
+    entry = git(repo, "ls-tree", "-l", parent, "--", name, offline=True).split()
+    if not entry or entry[0] not in (b"100644", b"100755") or int(entry[3]) > limit:
+        raise ValueError("Missing or invalid approved base file")
+    return git(repo, "cat-file", "blob", entry[2].decode(), offline=True)
+
+
+def revision(repo: Path, ref: str = "HEAD", *, offline=False) -> str:
     if (
         Path(git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
         != repo
@@ -37,7 +54,14 @@ def revision(repo: Path, ref: str = "HEAD") -> str:
         raise ValueError("Expected Git repository root")
     try:
         return (
-            git(repo, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+            git(
+                repo,
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                ref + "^{commit}",
+                offline=offline,
+            )
             .decode()
             .strip()
         )

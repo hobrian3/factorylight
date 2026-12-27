@@ -337,6 +337,16 @@ def refresh(db, out, repo, path, p, claim, run):
         ):
             require(delivery.status(db, key) == claim, "Refresh reservation changed")
             evidence.update(result)
+            delivery.prerequisite(
+                db,
+                out,
+                repo,
+                p,
+                {**claim, "base": evidence["base"]},
+                "refresh",
+                run=run,
+                refresh=evidence,
+            )
             with db:
                 db.execute(
                     "UPDATE issue_refreshes SET evidence=? WHERE run=?",

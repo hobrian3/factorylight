@@ -76,6 +76,9 @@ class Grant(Model):
     merge: bool = False
     revalidate_stale: bool = False
     refresh_stale: bool = Field(False, strict=True)
+    decision_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+    decision_actions: list[Literal["execute", "create", "refresh", "merge"]] = []
+    enforce_decisions: bool = False
     paused: bool = False
     jobs: int = Field(1, ge=1, le=4)
     retries: int = Field(1, ge=0, le=3)
@@ -94,6 +97,10 @@ class Grant(Model):
 
     @model_validator(mode="after")
     def exclusive_model(self):
+        if bool(self.decision_sha256) != bool(self.decision_actions) or (
+            self.enforce_decisions and not self.decision_actions
+        ):
+            raise ValueError("Pin the approved base policy and select actions")
         if self.model and {"agents", "issue_agents"} & self.model_fields_set:
             raise ValueError(MIGRATION)
         for choices in (dict(self.agents), *self.issue_agents.values()):
@@ -447,6 +454,46 @@ def check_roles(p, d, report):
     return roles
 
 
+def prerequisite(db, out, repo, p, d, action, *, run=None, refresh=None, preview=False):
+    if action not in getattr(p, "decision_actions", ()):
+        return
+    from .decisions import evaluate
+
+    expected = dict(
+        grant_sha256=d["grant_hash"],
+        policy_sha256=p.decision_sha256,
+        revision=d["revision"],
+    )
+    if run:
+        expected.update(
+            run_id=run.path.name,
+            attempt=len(run.report["attempts"]),
+            candidate_sha256=refresh["candidate"]
+            if refresh
+            else run.report["candidate_sha256"],
+        )
+    if action in ("merge", "refresh"):
+        expected.update(head=d["head"], pr=d["pr"])
+    root = out / "issue-bases" / observations.digest((p.host, p.repository_id))
+    result = evaluate(
+        repo,
+        out,
+        db,
+        action,
+        d["issue"],
+        d["base"],
+        expected=expected,
+        root=repo if preview else root,
+        refresh=refresh,
+    )
+    if not preview and p.enforce_decisions and result["status"] != "passed":
+        missing = next(row for row in result["steps"] if row["status"] != "passed")
+        raise Pending(
+            f"{action}: {missing['step']} {missing['reason']}. {missing['next_action']}"
+        )
+    return result
+
+
 def recheck(run):
     r = run.report
     if not (guard := r.get("issue_grant")):
@@ -465,6 +512,7 @@ def recheck(run):
         "Issue policy or runtime changed",
     )
     roles = check_roles(current, d, r)
+    prerequisite(run.db, run.path.parent, Path(guard["repo"]), current, d, "execute")
     if roles.reviewer.agent == "pi":
         require(
             r.get("review_runtime") == pi.runtime(run.path.parent)[3]
@@ -770,6 +818,8 @@ def integrate(db, out, repo, path, p, key):
     prefix = f"repos/{p.target}/pulls/"
 
     def authorize():
+        if not d["pr"]:
+            prerequisite(db, out, repo, p, d, "create", run=run)
         validate(repo, path, out, p, d, writing=True)
         if r["attempts"][-1].get("test_integrity"):
             drafts.verified(run)
@@ -877,6 +927,7 @@ def integrate(db, out, repo, path, p, key):
             checks(p, d, pr, refreshed=refreshed["protection"])
         else:
             checks(p, d, pr)
+        prerequisite(db, out, repo, p, d, "merge", run=run, refresh=refreshed)
         authorize()
         latest = github.api(prefix + str(d["pr"]), host=p.host)
         require(latest == pr, "PR changed during preflight")
@@ -971,7 +1022,26 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                     prerequisites(roles)
                 except Unavailable as exc:
                     item["prerequisites"] = str(exc)
-                spec = parse(load(repo, path, out, item["issue_id"])[3])
+                _, signature, _, profile, _ = load(repo, path, out, item["issue_id"])
+                spec = parse(profile)
+                if p.decision_actions:
+                    claim = dict(
+                        issue=item["issue_id"],
+                        revision=item["revision"],
+                        base=base,
+                        grant_hash=signature,
+                    )
+                    item["decision_context"] = dict(
+                        repository_id=p.checkout,
+                        policy_sha256=p.decision_sha256,
+                        grant_sha256=signature,
+                        issue=claim["issue"],
+                        revision=claim["revision"],
+                        base=base,
+                    )
+                    item["execution_decision"] = prerequisite(
+                        db, out, repo, p, claim, "execute", preview=True
+                    )
                 if isinstance(spec, Harness) and spec.test_integrity:
                     item["test_integrity"] = spec.test_integrity.model_dump()
                 item["agents"] = {
@@ -1015,6 +1085,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
             count += 1
             d = status(db, key)
             try:
+                prerequisite(db, out, repo, p, d, "execute")
                 issue = validate(repo, path, out, p, d)
                 prerequisites(roles)
                 proposed = plan(
@@ -1033,7 +1104,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                     proposed,
                     guard=dict(repo=str(repo), path=str(path), digest=signature),
                 )
-            except Unavailable as exc:
+            except (Pending, Unavailable) as exc:
                 save(db, key, "held", str(exc))
             except Hold as exc:
                 save(db, key, "needs_clarification", str(exc))
@@ -1063,6 +1134,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                 if not same_grant(repo, path, out, p, d):
                     return False
                 prerequisites(check_roles(p, d, run.report))
+                prerequisite(db, out, repo, p, d, "execute")
                 validate(repo, path, out, p, d)
                 return True
             except Hold as exc:
