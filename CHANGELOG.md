@@ -2,6 +2,10 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.21.0 — Downstream pull request automation
+
+- Start with reports on downstream pull requests. Review the protected checks and policy before enabling automatic merges. [Release notes](.github/releases/v0.21.0.md)
+
 ## v0.20.0 — Verified Autonomous Delivery
 
 - Inspect delivery stage decisions and refresh stale work without carrying earlier approvals to a changed revision.

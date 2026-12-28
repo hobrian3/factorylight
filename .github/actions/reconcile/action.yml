@@ -1,0 +1,45 @@
+name: Reconcile protected downstream PRs
+description: Assess current GitHub evidence without a checkout or a candidate artifact
+inputs:
+  mode:
+    description: Operator mode (report or merge)
+    required: true
+  pin:
+    description: Reviewed FactoryLight source commit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Load locked dependencies outside the workspace
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        GH_TOKEN: ''
+      run: |
+        archive=software-factory-0.20.0-offline-linux-amd64.tar.gz
+        curl -fsSL --max-time 60 --retry 2 "https://github.com/hobrian3/factorylight/releases/download/v0.20.0/$archive" -o "$archive"
+        echo "c3567ef05984dde56589efa7ce75ed3ce039923aa02026d7a4fcaa82c64d4c7b  $archive" | sha256sum -c -
+        tar -xzf "$archive" software-factory-offline/wheels
+        python3.12 -I -m venv controller
+        controller/bin/python -I -m pip --isolated install --no-index --no-cache-dir software-factory-offline/wheels/*.whl
+    - name: Reconcile current GitHub metadata
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        FACTORYLIGHT_MODE: ${{ inputs.mode }}
+        FACTORYLIGHT_PIN: ${{ inputs.pin }}
+        FACTORYLIGHT_ACTION_REF: ${{ github.action_ref }}
+        FACTORYLIGHT_ACTION_REPOSITORY: ${{ github.action_repository }}
+        FACTORYLIGHT_PATH: ${{ github.action_path }}
+        FACTORY_UPDATE_CHECK: '0'
+      run: |
+        controller/bin/python -I -B - <<'PY'
+        import os, sys
+        from pathlib import Path
+        source = Path(os.environ['FACTORYLIGHT_PATH']).resolve().parents[2] / 'src'
+        if not (source / 'software_factory/downstream.py').is_file():
+            raise SystemExit('Missing pinned controller source')
+        sys.path.insert(0, str(source))
+        from software_factory.downstream import main
+        raise SystemExit(main())
+        PY

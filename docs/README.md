@@ -23,6 +23,7 @@ Already have a project? [Check your workstation](reference.md#workstation-checks
 | Delegate a change | [Task inputs](reference.md#task-inputs) · [Run commands](reference.md#run-commands) | The files the agent may change and the checks the candidate must pass |
 | Work on several issues | [Parallel execution](reference.md#parallel-execution) | Which tasks can overlap and which must wait |
 | Review a proposed patch | [Review options](reference.md#review-options) · [Independent review](architecture.md#independent-review) | The review verdict, verification results and unresolved findings |
+| Verify ordinary PRs | [Downstream setup](downstream.md) · [Live pilot plan](downstream-pilot.md) | Separate read-only acceptance from protected merge eligibility |
 | Connect a GitHub repository | [Issue inbox](github-delivery.md#github-issue-inbox) · [Issue delivery](github-delivery.md#github-issue-delivery) | Separate permissions for running work, opening a PR and merging |
 | Reproduce a result | [Replay](architecture.md#replay) · [Portable bundles](reference.md#bundle-commands) | The saved candidate, inputs and runtime needed to repeat the checks |
 | Recover a blocked run | [Retries and blockers](reference.md#retries-and-blockers) · [Troubleshooting](reference.md#troubleshooting) | What blocked the run and when it is safe to resume |

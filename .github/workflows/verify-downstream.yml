@@ -1,0 +1,166 @@
+name: FactoryLight downstream verification
+on:
+  workflow_call:
+permissions:
+  contents: read
+
+jobs:
+  acceptance:
+    name: FactoryLight acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Require a pull request merge event
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = pull_request
+          [[ $NUMBER =~ ^[1-9][0-9]*$ ]]
+          test "$GITHUB_REF" = "refs/pull/$NUMBER/merge"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          path: target
+      - name: Install the verified Linux release outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=software-factory-0.20.0-offline-linux-amd64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/hobrian3/factorylight/releases/download/v0.20.0/$archive" -o "$archive"
+          echo "c3567ef05984dde56589efa7ce75ed3ce039923aa02026d7a4fcaa82c64d4c7b  $archive" | sha256sum -c -
+          tar -xzf "$archive" software-factory-offline/wheels
+          python3.12 -I -m venv verifier
+          verifier/bin/python -I -m pip --isolated install --no-index --no-cache-dir software-factory-offline/wheels/*.whl
+      - name: Verify the exact merge against approved base blobs
+        working-directory: ${{ runner.temp }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FACTORY_OFFLINE: '1'
+          FACTORY_UPDATE_CHECK: '0'
+          GIT_NO_REPLACE_OBJECTS: '1'
+        run: |
+          python3.12 -I - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+          import tomllib
+
+          def require(condition):
+              if not condition:
+                  raise ValueError
+
+          def unique(pairs):
+              result = dict(pairs)
+              require(len(result) == len(pairs))
+              return result
+
+          def strict(raw):
+              return json.loads(raw.decode(), object_pairs_hook=unique, parse_constant=lambda _: require(False))
+
+          def run(*args):
+              return subprocess.run(args, check=True, capture_output=True, stdin=subprocess.DEVNULL).stdout
+
+          def digest(raw):
+              return hashlib.sha256(raw).hexdigest()
+
+          def verify():
+              target = Path(os.environ['GITHUB_WORKSPACE']) / 'target'
+              base, head, merge = (os.environ[k] for k in ('BASE_SHA', 'HEAD_SHA', 'GITHUB_SHA'))
+              require(all(re.fullmatch('[0-9a-f]{40}', sha) for sha in (base, head, merge)))
+
+              def git(*args):
+                  return run('git', '--literal-pathspecs', '-C', target, *args)
+
+              def clean():
+                  require(git('rev-list', '--parents', '-1', 'HEAD').decode().split() == [merge, base, head])
+                  require(not git('status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=all'))
+                  require(all(row.startswith(b'H ') for row in git('ls-files', '-v', '-z').split(b'\0')[:-1]))
+
+              clean()
+
+              # The controller routes control changes to humans. Never read proposed
+              # acceptance inputs or apply checkout filters to approved blobs.
+              def blob(name):
+                  path = '.factory/' + name
+                  entry = git('ls-tree', '-l', '-z', base, '--', path).split()
+                  require(entry[:2] == [b'100644', b'blob'] and int(entry[3]) <= 4_000_000)
+                  return git('cat-file', 'blob', entry[2].decode())
+
+              raw = blob('ci.toml')
+              profile = tomllib.loads(raw.decode())
+              require(set(profile) == {'version', 'harness'} and type(profile['version']) is int and profile['version'] == 1)
+              harness = profile['harness']
+              require(set(harness) == {'capabilities', 'data'} and harness['capabilities'] == ['data'])
+              data = harness['data']
+              require(set(data) <= {'image', 'command', 'cases', 'timeout_seconds'})
+              command = data['command']
+              require(isinstance(command, list) and 1 <= len(command) <= 128)
+              require(all(isinstance(arg, str) and arg and '\0' not in arg for arg in command))
+              timeout = data.get('timeout_seconds', 30)
+              require(type(timeout) is int and 1 <= timeout <= 300)
+              image = data['image']
+              require(re.fullmatch(r'docker\.io/library/[a-z0-9][a-z0-9_-]*@sha256:[0-9a-f]{64}', image))
+              name = data['cases']
+              require(re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*\.json', name))
+              fixture = blob(name)
+              cases = strict(fixture)
+              require(isinstance(cases, list) and 1 <= len(cases) <= 32)
+              require(all(isinstance(c, dict) and set(c) == {'input', 'expected'} for c in cases))
+
+              state = Path(tempfile.mkdtemp(dir=Path.cwd()))
+              os.environ['FACTORY_HOME'] = str(state / 'runs')
+              approved = state / 'base' / '.factory'
+              approved.mkdir(parents=True)
+              policy = approved / 'ci.toml'
+              policy.write_bytes(raw)
+              (approved / name).write_bytes(fixture)
+              run('docker', 'pull', image)
+              identity = run('docker', 'image', 'inspect', '--format', '{{.Id}}', image).decode().strip()
+              require(re.fullmatch('sha256:[0-9a-f]{64}', identity))
+              report = strict(run('verifier/bin/factory', 'verify', '--repo', target, '--verification', policy, '--json'))
+              clean()
+              empty = digest(b'')
+              require(type(report['schema_version']) is int and report['schema_version'] == 3)
+              require(report['harness_version'] == '0.20.0' and report['status'] == 'passed')
+              require(report['agent'] == 'none' and report.get('agent_calls', []) == [])
+              require(report['mode'] == 'independent')
+              require(report['execution_type'] == 'verification' and report['repo'] == str(target))
+              require(report['base_commit'] == merge and report['verification_sha256'] == digest(raw))
+              require(report['tests_sha256'] == report['task_sha256'] == report['patch_sha256'] == empty)
+              require(report['extra_inputs'] == {'cases.json': digest(fixture)})
+              require(report['runtime_images'] == {'data': identity} and report['image_id'] == identity)
+              attempt, = report['attempts']
+              require(type(attempt['number']) is int and attempt['number'] == 1)
+              require(type(report['patch_attempt']) is int and report['patch_attempt'] == 1)
+              require(attempt['patch_sha256'] == empty)
+              check, = attempt['project_checks']
+              require(check['name'] == 'data' and check['required'] is True)
+              for item in (attempt, check):
+                  require(item['status'] == 'passed' and type(item['exit_code']) is int and item['exit_code'] == 0)
+              counts = check['checks']
+              require(set(counts) == {'passed', 'total'})
+              require(all(type(n) is int and n == len(cases) for n in counts.values()))
+              return (f'FactoryLight 0.20.0 passed {len(cases)} independent data cases on `{merge}`.\n\n'
+                      f'Base `{base}` · head `{head}`\n\nProfile `{digest(raw)}` · cases `{digest(fixture)}`\n\n'
+                      'Check native CI and the separate merge decision. Acceptance does not authorize merging.\n')
+
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+              try:
+                  summary.write(verify())
+              except Exception:
+                  summary.write('FactoryLight could not confirm independent acceptance.\n')
+                  for key in ('BASE_SHA', 'HEAD_SHA', 'GITHUB_SHA'):
+                      value = os.environ.get(key, '')
+                      if re.fullmatch('[0-9a-f]{40}', value):
+                          summary.write(f'\n{key}: `{value}`\n')
+                  summary.write('\nCheck the merge parents and reproduce the approved data cases in isolation.\n')
+                  raise SystemExit(1) from None
+          PY
+      - name: FactoryLight verified ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} ${{ github.sha }}
+        run: echo 'Independent acceptance passed.'

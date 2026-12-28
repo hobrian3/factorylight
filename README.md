@@ -22,6 +22,9 @@ FactoryLight turns business requirements and GitHub issues into independently ve
 Write code by hand or use any coding agent harness. FactoryLight’s local-first CLI checks the resulting Git diff against rules you control.
 Local verification needs no agent integration or model login.
 
+**Already use GitHub pull requests?** Preview [downstream verification](docs/downstream.md) with `factory onboard --repo . --github-ci`.
+Keep your editor and CI. Test ordinary PRs against approved base cases. Optional protected merging starts disabled and needs [live qualification](docs/downstream-pilot.md).
+
 <a id="who-is-it-for"></a>
 <a id="from-requirements-to-verified-software"></a>
 

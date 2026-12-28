@@ -1,0 +1,243 @@
+# Qualify downstream verification and merging on GitHub
+
+**Plan only. No live result or approval is recorded here.** Use
+`hobrian3/software-factory-pilot` only after its owner confirms it is disposable.
+Otherwise obtain explicit approval for a named disposable repository. Do not
+use FactoryLight itself, a production repository or a repository with deployments.
+Use synthetic changes and no live models. The pilot tests GitHub enforcement,
+not just the local decision logic.
+
+## Agree on scope and stop conditions
+
+Record the repository ID, owner, protected default branch, starting commit,
+operator, independent reviewer, time window and recovery owner in private state.
+Save the original workflows, policy, required checks, protections, App grants
+and environment settings without secret values. Inventory open PRs and other
+mergers, including the [issue watcher](github-delivery.md).
+
+Obtain direct operator approval for each remote change. Confirm the repository,
+target and reviewed revision before each push, PR creation or update and merge.
+Approve settings, App access, fault tests and rollback separately. For a controller
+merge, authorize the exact test PR and current revision before enabling that
+opportunity. Isolate it from other eligible PRs. Stop on any change of scope,
+revision or authority. Neither a green check nor this plan grants permission.
+
+Stop if evidence is missing, another merger could act, a secret becomes visible,
+or GitHub permits a prohibited merge. [Disable the controller](#disable-and-recover)
+before investigation. Keep all existing checks and reviews.
+
+## Verify the published pin
+
+1. Wait for publication in `hobrian3/factorylight`. Obtain the approved release
+   tag and independently reviewed full commit ID from the release record.
+2. Read `GET /repos/hobrian3/factorylight/git/ref/tags/TAG`. For each `tag`
+   object, read `GET /repos/hobrian3/factorylight/git/tags/OBJECT_SHA` and
+   follow its `object`. Require a final `commit` and an exact 40-hex match
+   with the approved commit. Do not pin an annotated tag object.
+3. Confirm that commit belongs to the upstream protected history and passed
+   release checks. Inspect `.github/workflows/verify-downstream.yml`,
+   `.github/actions/reconcile/action.yml` and their dependencies at that commit.
+   Check the verifier archive digest against the published checksum for the
+   version it actually downloads. Stop on a missing file or mismatch.
+4. Replace `SHA` below with that lowercase commit ID. Never substitute a branch, tag, PR head,
+   guessed future SHA or the commit of a different verifier release.
+
+## Install verification first
+
+Use a matching trusted CLI in a clean local copy of the approved base. Confirm
+`factory onboard --help` lists the options. Use `--base BRANCH` if the default
+branch is not `main`. First establish `.factory/ci.toml` and its approved JSON
+data cases on the protected base. Check the image digest and trusted command.
+The caller generator does not install this profile. Preview without `--write`. Then
+review the local files from this command before any publication:
+
+```sh
+factory onboard --github-ci --repo . --factorylight-sha SHA --write
+```
+
+Check that **FactoryLight PR** has job `verify` calling
+`hobrian3/factorylight/.github/workflows/verify-downstream.yml@SHA`.
+Keep PR permissions read-only. Never pass App credentials, inherited secrets
+or a write token to verification. Never run PR code on the host. Review the
+trusted base checks and confirm an intentional regression fails. Land the
+caller through normal review before collecting its identity.
+
+### Bind the required check to a real run
+
+Use an approved same-repository test PR. Read these REST paths under
+`/repos/OWNER/REPO/` in the **pilot**, not upstream. Follow pagination.
+
+1. Read `actions/workflows/factorylight-pr.yml` by the protected caller's filename.
+   Verify its path, active state, name and exact contents at the base commit.
+   Record its numeric `id` as `workflow_id`. Zero is unresolved. Do not use
+   the reusable workflow ID, a run ID or a check ID.
+2. Read `pulls/N` and the current base ref. Record `BASE` and `HEAD`. Read
+   `git/ref/pull/N/merge` and verify `git/commits/MERGE` has those parents
+   in that order. `MERGE` is the temporary test commit, not the landed commit.
+   Wait for fresh evidence if any ref moves or the test merge is absent.
+3. Read `actions/runs/RUN_ID`. Match the repository, `pull_request` event,
+   PR, head, path and `workflow_id`. Check `referenced_workflows` for the
+   single object with `path` equal to
+   `hobrian3/factorylight/.github/workflows/verify-downstream.yml@SHA` and
+   `sha` equal to the pin. The only optional field is `ref`, also equal to the pin.
+4. Read `actions/runs/RUN_ID/attempts/ATTEMPT/jobs` for the current attempt.
+   Require a completed successful run with exactly one successful job. Check
+   that the final non-post step is the only marker. Require success and the name
+   exactly `FactoryLight verified BASE HEAD MERGE`. Substitute the three full
+   40-hex IDs with single ASCII spaces. Do not accept log text or a skipped step.
+5. Match the job's `check_run_url` to `check-runs/CHECK_ID` in this repository.
+   Confirm the head, suite, success, exact `check_name` of
+   `verify / FactoryLight acceptance` and GitHub Actions provider `app.id`
+   (`actions_app_id`, expected `15368`). This is **not** the merger App ID.
+   Stop on a discrepancy or duplicate identity. Do not trust a display name alone.
+6. Record that context and GitHub Actions source for the enforcement step
+   below. Do not require the new check before bootstrap changes are complete.
+   The verifier uses the approved base inputs. The controller escalates changes
+   under `.github` and `.factory`. Review these separately.
+   Never bypass existing protections. Stop if no approved maintenance path exists.
+
+### Prepare branch protection
+
+Require PRs and **Require branches to be up to date before merging**. Enforce the
+rules for administrators too. Verify no App, user or team can bypass them.
+Block force pushes and deletion. Preserve other CI and review requirements.
+Do not use a merge queue with the synchronous merge endpoint.
+
+## Add the controller in report mode
+
+Preview the controller variant in a clean copy. If existing files conflict,
+compare the output in a separate disposable copy. Never overwrite local edits.
+
+```sh
+factory onboard --github-ci --repo . --controller --factorylight-sha SHA --write
+```
+
+Compare `.github/workflows/factorylight-pr.yml` and
+`.github/workflows/factorylight-reconcile.yml` byte for byte with the trusted templates. **FactoryLight
+reconciliation** must use `hobrian3/factorylight/.github/actions/reconcile@SHA`
+and pass the same `pin`. Review `.factory/merge.toml` on the protected base:
+
+- Use `version = 1`, `mode = "report"`, the exact `base`, `factorylight_sha`
+  and observed `workflow_id`, `check_name` and `actions_app_id`.
+- Restrict `auto_paths` to the synthetic low-risk case. Review `manual_paths`,
+  `hold_labels`, `max_files` and `max_changed_lines`. Keep sensitive files
+  outside automatic scope. Reserve unrelated and watcher-owned PR numbers
+  in `reserved_prs`. Stop competing automation and native auto-merge. Set
+  `ownership_confirmed = true` only after the owner verifies exclusive control.
+
+### Limit the GitHub App and environment
+
+Use a dedicated GitHub App with one installation on **only this repository**.
+Restrict installation tokens to that repository. Verify the installation's
+actual grants and the issued token scope without printing tokens. Do not use
+an owner-wide installation, PAT, personal credentials or bypass privileges.
+
+| Repository permission | Report | Merge | Purpose |
+| --- | --- | --- | --- |
+| Metadata | Read | Read | Repository identity and reviewer permission |
+| Pull requests | Read | Read | PR state and file list |
+| Actions | Read | Read | Caller, run, attempt and jobs |
+| Checks | Read | Read | Check identity and conclusion |
+| Commit statuses | Read | Read | Detect required name collisions |
+| Administration | Read | Read | Branch protection |
+| Environments | Read | Read | Deployment branch policy |
+| Variables | Read | Read | Nonsecret controls |
+| Contents | Read | Read and write | Trusted files, refs and merge request |
+| All other permissions | None | None | No workflow, secret or settings writes |
+
+Contents write is broader than merge permission. Keep the App read-only until
+report results and protections pass. Do not rely on a mode string to contain
+a write-capable private key.
+
+Create the `factorylight-merge` environment **before**
+adding credentials. Under **Selected branches and tags**, allow only one exact
+branch rule for the protected default branch. No tags, wildcards, PR refs or
+other branches. Check the environment and its `deployment-branch-policies`
+through the API. Restrict who can edit workflows, the environment and its rules.
+A branch rule alone does not restrict which workflow can request credentials.
+Review every workflow that can run on that ref. Preserve required reviewers
+and prevent self-approval and administrator bypass where available.
+
+Store `FACTORYLIGHT_APP_PRIVATE_KEY` only as an environment secret. Set
+`FACTORYLIGHT_APP_CLIENT_ID` to the dedicated App's client ID. Set the
+repository variable `FACTORYLIGHT_MODE` to `report`. Do not shadow either
+variable at another scope. Never place the key in a variable, repository secret,
+artifact or log. Supply the short-lived installation token as `GH_TOKEN` only
+to the trusted controller. Do not consume PR code, caches or artifacts there.
+Test a disallowed ref without secrets before provisioning the key. Stop if
+protection is unavailable or if another workflow could obtain the key.
+
+## Run the trial and measure it
+
+1. Land report mode through review. Inspect any interrupted controller runs.
+   Start with an approved new manual dispatch in report mode on the default
+   branch. Never rerun an older controller attempt. Confirm
+   that the controller did not change any PR or ref. Record protection gaps.
+2. With separate approval, disable reconciliation and stage `mode = "merge"`
+   in the reviewed policy while the App remains read-only. Keep the repository
+   variable at `report`. Complete all bootstrap changes before enforcement.
+3. Require the observed check from GitHub Actions with strict protection.
+   Confirm that GitHub blocks the failing control. Enable reconciliation in
+   report mode only. Compare decisions with independent GitHub evidence.
+   If a mode mismatch blocks reporting, stop. Never bypass the check.
+4. Only after a successful report trial, isolate the approved test. Obtain
+   separate authorization for Contents write and `FACTORYLIGHT_MODE=merge`.
+   Recheck current revisions, permissions and protections before each live
+   case. Never relax a control to force progress.
+
+| Planned case | Required observation |
+| --- | --- |
+| Ordinary, small allowed change | Report identifies eligibility without a write. Merge mode lands the approved head once after all checks and reviews pass. Verify the resulting base commit and actor. |
+| Failed CI | Break a synthetic requirement. Confirm GitHub blocks the PR and the controller leaves it open. Require fresh success after repair. |
+| Sensitive change | Change a manual-only fixture or apply a hold label. Even with green CI, require human review and no controller merge. |
+| Stale concurrent work | Verify two PRs on one base. Advance the base with the approved first PR. The second must not land on old evidence. Repeat with a changed head. |
+| Later progress | Leave a held PR open. Confirm a later independent approved PR can progress. Refresh the stale PR and require new evidence and approval. |
+| Missing authority or evidence | Withhold access or omit the workflow ID in a disposable report test. Require no merge. Never grant bypass to repair it. |
+| Lost merge response | Use an isolated fault simulation unless separately authorized and safe. Exercise both accepted and unaccepted requests. Require reconciliation before any retry and no duplicate merge. |
+
+For each case record expected versus actual outcome, PR and run URLs, attempt,
+check ID, policy revision, pin, three input SHAs, approvals, actor and resulting
+commit. Record UTC times for opening, checks, eligibility, first decision and
+merge or hold. Measure time to decision and merge, waiting cycles, retries,
+manual interventions, runner minutes and recovery time. Compare these with a
+manual baseline on equivalent changes. Count eligible, merged, held, failed,
+stale, blocked and uncertain decisions separately from unique PRs. Count missed
+holds, unauthorized merges and duplicates. Require zero of each. Record sample
+sizes, unresolved cases and reasons. Separate simulated, live and unexecuted
+cases. Never claim live qualification from fixtures or a green workflow alone.
+
+## Disable and recover
+
+1. Disable **FactoryLight reconciliation** in Actions. Set the repository
+   variable `FACTORYLIGHT_MODE` to `report`. Cancel queued and active
+   runs. Suspend the App installation and revoke outstanding access. Rotate
+   exposed keys. Keep verification and required checks active. Cancellation
+   does not undo an accepted merge.
+2. For a lost response, inspect `pulls/N`, `pulls/N/merge`, base history,
+   merged commit and actor. Compare the approved head, timestamps and run
+   evidence. A timeout is not a rejection. Do not replay the request. If the
+   result remains uncertain, keep writes disabled and escalate to the owner.
+3. If unmerged, resolve the cause and recheck current refs, CI, policy and
+   approval before a fresh decision. The merge API guards the head SHA, not
+   the base SHA or target branch. Prevent competing retargets during the trial.
+   Never substitute a client check for strict server protection.
+4. Restore read-only grants through review. After resolving every uncertain
+   operation, resume with an approved **new** manual report dispatch. Automatic
+   runs require a successful predecessor. Verify the protected caller, prior
+   job and controller summary before considering renewed write authority.
+   For full rollback,
+   remove controller credentials and installation. Restore the prior policy
+   and callers through an approved PR only if the maintenance path permits it.
+   Otherwise leave the controller disabled and escalate. Coordinate changes first
+   so no required check disappears or loses equivalent protection. Revert an
+   unwanted merge through a separate reviewed PR, never a history rewrite.
+5. Verify the final base, checks, environment, App access and absence of new
+   controller writes against the baseline. Record residual risks. Require new
+   approval before reactivation.
+
+## GitHub references
+
+- [Secure use](https://docs.github.com/en/actions/reference/security/secure-use), [Git references](https://docs.github.com/en/rest/git/refs) and [annotated tags](https://docs.github.com/en/rest/git/tags)
+- [Workflows](https://docs.github.com/en/rest/actions/workflows), [runs](https://docs.github.com/en/rest/actions/workflow-runs), [jobs](https://docs.github.com/en/rest/actions/workflow-jobs) and [check runs](https://docs.github.com/en/rest/checks/runs)
+- [App permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps), [installation token scope](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app) and [environment rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+- [Protected branches](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) and [merge API](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request)

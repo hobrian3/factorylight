@@ -45,6 +45,13 @@ def approvals(p, d, pr, policy):
         f"repos/{p.target}/pulls/{d['pr']}/reviews?per_page=100", host=p.host
     )
     require(isinstance(rows, list) and len(rows) < 100, "Incomplete refresh reviews")
+    approved = approved_users(rows, d, pr)
+    reviews = policy["required_pull_request_reviews"] or {}
+    if len(approved) < max(1, reviews.get("required_approving_review_count", 0)):
+        raise Pending("Waiting for fresh human approval on current head")
+
+
+def approved_users(rows, d, pr):
     approved = set()
     for row in rows:  # GitHub lists reviews in chronological order.
         user = row["user"]
@@ -58,9 +65,7 @@ def approvals(p, d, pr, policy):
                 and row["author_association"] in ("OWNER", "MEMBER", "COLLABORATOR")
             ):
                 approved.add(user["id"])
-    reviews = policy["required_pull_request_reviews"] or {}
-    if len(approved) < max(1, reviews.get("required_approving_review_count", 0)):
-        raise Pending("Waiting for fresh human approval on current head")
+    return approved
 
 
 def refresh_commit(source, tree, previous, base, date=None):
