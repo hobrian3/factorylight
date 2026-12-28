@@ -146,6 +146,71 @@ The terminal and `factory inspect RUN_ID` show the latest coverage. Each complet
 
 Keep the original approval files unchanged for resume. Changes to the mapping, spec, profile or data cases require a new submission. Replay uses pinned copies and rechecks only the candidate, with references into the separate replay JSON. The baseline and review stay historical. Runs without requirements have no coverage section.
 
+### Share named checks in an approved run
+
+For many-to-many links, replace the **external mapping** in step 2 with version 2.
+Keep the same committed spec, profile and cases. For the spans example:
+
+```toml
+version = 2
+spec = "specs/span-export/spec.md"
+
+[[requirements]]
+id = "R1"
+criteria = "Keep distinct spans in input order within a trace."
+stages = ["baseline", "candidate"]
+evidence_source = "verification"
+checks = ["distinct-spans"]
+case_types = { distinct-spans = "regression" }
+exclusions = { end-to-end = "This contract covers exported data, not the downstream collector." }
+baseline = { distinct-spans = "expected_failure" }
+
+[[requirements]]
+id = "R2"
+criteria = "Preserve each child's parent ID, including within a shared trace."
+stages = ["baseline", "candidate"]
+evidence_source = "verification"
+checks = ["distinct-spans", "parent-link"]
+case_types = { distinct-spans = "regression", parent-link = "positive" }
+baseline = { distinct-spans = "expected_failure", parent-link = "must_pass" }
+```
+
+Name each spec ID once. Keep each check once in the case file. Reuse its ID
+with the same baseline wherever it applies. Include both baseline controls
+across the plan. Each of 1–32 requirements needs at least one check. Keep at
+most 32 links in total so the reviewer summary can include all of them.
+Both stages in the order shown and the verification source are mandatory.
+Write a single printable line of criteria (1–1,024 characters). State what the
+operator can observe. The operator must confirm that the checks prove it.
+
+Three links here mean two distinct checks and two requirements. If only
+`parent-link` passes, neither requirement passes. If only `distinct-spans`
+passes, R1 passes and R2 fails. Inspect `coverage.checks` for unique check
+counts and `coverage.requirements` for every link. Version 1 remains unchanged.
+
+Select relevant cases in the approved plan. `case_types` assigns a named check
+one of `positive`, `negative`, `boundary`, `regression`, `integration` or
+`end-to-end`. Untyped checks remain `required`. No category applies by default.
+To exclude a category, classify every check in the row and give a printable
+reason (1–512 characters) in `exclusions`. An exclusion cannot cancel a required
+check. It never counts as a pass or permits a runtime skip.
+
+Approval rejects duplicate or unmapped requirement IDs and missing required data
+checks. Humans must resolve ambiguous wording. During verification compare each
+link's `expected` criteria with `observed` (the recorded named verdict, not the
+private input or payload). `null` means no result. `coverage.unobserved` lists
+those links even before execution. `coverage.exclusions` lists approved reasons.
+
+Inspect `coverage.findings` for advisory signals from recorded checks. These
+include empty runs, observed skips, conflicting counts or outcomes, weak Python
+assertions and fewer test definitions in a compared file. A missing previously
+passing test does not prove deletion. Static skip markers do not prove a skip.
+`inconsistent_pytest_report` can mean malformed phases or contradictory results.
+An empty findings list does not prove correctness. Replay recomputes
+observations, not the original static review. Inspect the original attempt for
+`test_quality_flags` and `test_integrity` when available.
+For issue delivery, use the [approved base policy](#action-prerequisites) instead.
+
 ### Trace saved observations
 
 Use `factory trace RUN_ID --requirements PATH [--out STATE] [--json]` to link several requirements to the same check or several checks to one requirement. This report does not replace the approved mapping above. Use a regular mapping file without additional hard links. Its path must not contain `..` or symbolic links. Use a passed run and its final verified candidate digest from the private manifest. For example, replace the placeholders with the run ID and digest and use names recorded by that run:
@@ -167,6 +232,10 @@ Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping s
 Exit 0 means Factory produced a report. It does not mean the trace is complete or that acceptance passed. For example, omit the R2 row above. R1 can still be `supported`, but `unmapped` lists R2 and `data/parent-link` even though R1 references that check. Compare the approved requirement IDs and checks, not just the check names.
 
 `unmapped` is `[]` when no approved pairs are missing and `null` when there is no approved mapping to compare. `acceptance` stays `not_assessed`. Invalid inputs, unknown names or inconsistent passing evidence return 2.
+
+For a separate [mandatory mapping decision](#mandatory-mapping-eligibility),
+use `factory decision check` with `--require-mappings`. Do not use the trace
+exit code as an eligibility check.
 
 ## Check configuration
 
@@ -302,7 +371,7 @@ Read the [evidence boundaries](architecture.md#verification) with the candidate,
 
 ### Action prerequisites
 
-`factory decision check ACTION --repo PATH [--issue ID] [--base REV] [--head SHA] [--run-id ID] [--candidate-sha256 DIGEST] [--out STATE] [--json]`
+`factory decision check ACTION --repo PATH [--issue ID] [--base REV] [--head SHA] [--run-id ID] [--candidate-sha256 DIGEST] [--require-mappings] [--out STATE] [--json]`
 
 `factory decision replay DECISION_ID [--out STATE] [--json]`
 
@@ -342,8 +411,14 @@ maintenance = true
 action = "merge"
 events = { ci = "hosted", approval = "reviewer" }
 
+[expected]
+version = 2
+
 [[expected.requirements]]
 id = "R1"
+criteria = "Shipping is free from $50, paid below $50. Reject negative totals."
+stages = ["create"]
+evidence_source = "verification"
 checks = ["data/standard"]
 boundary = ["data/below50", "data/exactly50"]
 negative = ["data/invalid"]
@@ -380,6 +455,94 @@ that base. Without an assessment, the maintenance step needs human review.
 Legacy aggregate counts and Python command exit codes cannot establish named
 coverage. Match each `data/` suffix to a distinct `check_id` in the private
 data cases. Match `browser/` suffixes to recorded scenario check names.
+
+#### Mandatory mapping eligibility
+
+After preparing the protected policy and snapshot above, check the exact
+candidate. For the `create` example, use the approved issue ID and base:
+
+```sh
+factory decision check create --repo . --issue "$ISSUE_ID" --base "$BASE" --run-id "$RUN" --candidate-sha256 "$CANDIDATE" --require-mappings --json
+```
+
+`--require-mappings` blocks an action without `coverage = true` (exit 2).
+Omitting the flag never disables configured mappings. In `steps`, the
+`requirements` step with `reason = "named_cases"` reports `eligible` separately
+from the trace. Only a complete mapping with passing evidence for every
+mandatory link qualifies. Inspect `coverage.requirements` for the named cases.
+An absent step, a missing `eligible` field or a historical replay is not a
+current pass. The command exits for **all** action prerequisites: 0 passed,
+1 failed, 2 blocked, 3 unresolved. Even when the mappings qualify, an expired
+snapshot or another prerequisite can prevent the action. No result grants permission.
+
+A test count, 100% code coverage or a favorable review cannot establish that
+an obligation holds. A test can execute a branch without checking its result.
+For example, a test for $75 cannot decide whether $50 qualifies for free shipping.
+If the policy omits that boundary, automation cannot infer the intended rule.
+A person must resolve unspecified business intent, approve the expected outcome
+and add the independent case before relying on the result.
+
+#### Reuse requirements across issues
+
+The outer decision policy stays at version 1. Existing `expected` rows without
+an inner version still apply to every coverage gate. For `expected.version = 2`,
+use the same stable ID for the same obligation across issues. Include observable
+criteria as [above](#share-named-checks-in-an-approved-run). `stages` selects one
+or more actions: `create`, `merge`, `release` or `deployment`. Each selected
+action must enable `coverage` and each coverage action needs at least one row.
+Do not use candidate results for `execute` or reuse them for a refreshed tree.
+
+For `verification`, supply a candidate trace for the applicable verification
+rows. Include every approved run ID in the policy, even if it applies to a
+different action. Keep all approved run links in the trace. Factory rejects
+unknown IDs and missing approved links. One trace can cover several actions.
+Only the selected rows contribute results.
+Keep at most 128 requirements, 128 links per requirement and 256 links per
+action after overrides. The existing 1 MiB decision record limit also applies.
+
+For external evidence, use `evidence_source = "stage/build"` with the exact
+check IDs from that stage instead of trace names. Select `build` in the gate's
+`stages`. Factory checks current evidence, not an old pass or another stage with
+the same check name. Artifact and deployment receipts require signatures.
+Candidate-only receipts retain their existing operator trust boundary.
+Every named check is required for the mapping.
+`total_checks` counts distinct source and check pairs for the action.
+`passed_checks` requires all links for that pair. Inspect each row for the
+criteria, applicable stages, source, override flag and individual case results.
+Apply the same `case_types` and `exclusions` rules to `checks`. The separate
+`boundary` and `negative` lists already select their types. Keep both lists,
+even when empty. `omitted_required_case` identifies a missing link, not an
+approved exclusion. Inspect the decision JSON for the named observation or
+stage measurement and its reasons. No observation means no credit.
+
+To change one issue, append a complete replacement in the same approved base
+policy. Use the GitHub issue ID, not its display number. Here issue ID 81
+also needs a zero-total boundary case. Replace
+the illustrative digest with the exact approved issue revision. Add the
+independent `zero` case and its trace link for that issue.
+
+```toml
+[[expected.overrides]]
+issue = 81
+revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+id = "R1"
+criteria = "Shipping is paid for zero through $49.99, free from $50. Reject negative totals."
+stages = ["create"]
+evidence_source = "verification"
+checks = ["data/standard"]
+case_types = { "data/standard" = "positive" }
+exclusions = { integration = "Carrier integration has a separate release gate." }
+boundary = ["data/zero", "data/below50", "data/exactly50"]
+negative = ["data/invalid"]
+```
+
+Keep the same ID and action set. Never take overrides from issue text, a
+candidate trace or a snapshot. An unknown ID, duplicate replacement or stale
+revision blocks evaluation of the affected mapping. Renew the private policy
+pin and snapshot after approval. To revert, remove the replacement through
+the same approval process. Historical replay retains the old decision.
+
+#### Bind external stages and action records
 
 For external stages set top-level `evidence_sha256` to the approved digest of
 `STATE/evidence/policy.toml`. Add `stages = ["build"]` to the release gate, for
@@ -426,10 +589,24 @@ For refresh and merge include `pr` and `head`. For builds add
 private approval digest as `grant_sha256`. The collector owns that approval.
 
 ```sh
+factory decision check execute --repo . --issue 200 --brief
 factory decision check execute --repo . --issue 200 --json
 factory decision check merge --repo . --issue 200 --base "$BASE" --head "$HEAD_SHA" --run-id "$RUN" --candidate-sha256 "$CANDIDATE" --json
 factory decision replay "$DECISION" --json
 ```
+
+For local inspection, supply `--run-id "$RUN"` for a candidate action and the
+same protected binding as CI. Factory checks the persisted run and current
+records. It does not select the latest pass. `execute` precedes the run.
+Use `--brief` for the verdict, one next step and the decision ID when stored.
+Omit it for all prerequisites. `--json` always returns the complete report.
+
+`next_step` contains `step`, `reason`, `owner`, `next_action` and `step_index`.
+The index selects the first entry in `steps` with the overall status, starting
+at zero. For example, a failure takes priority over a pending check. On a pass,
+`step` is `authority` and the index is null. Check the separate grant and
+protections. **No result grants permission.** Replay describes the original
+assessment only. Its guidance does not apply to current work.
 
 A protected CI job can consume `check` directly. Supply immutable identities
 from trusted CI context, not a PR body. Do not include that job among its own
@@ -918,6 +1095,11 @@ attacker controlling both the archive and checksum file could replace both.
 3. Check `factory status` and replay a known run. Matching Python patch, verifier,
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
+
+For the 0.20.0 upgrade, use `factory replay RUN_ID` on a retained 0.19.0 run.
+Check `matches`, not just the exit code. A reproduced failure still exits 1.
+[Eligible earlier runs](architecture.md#replay) keep their original checks and
+version 1 mappings. Keep the newer reader for version 2 mappings after rollback.
 
 For a managed upgrade, run `factory update --rollback` or `./install.sh --rollback`
 to restore the previous tool. This leaves newer execution data intact. If the

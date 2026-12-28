@@ -58,11 +58,15 @@ def test_withdrawal_during_approval_stops_planning(case, real_policy, monkeypatc
     monkeypatch.setattr(delivery, "prerequisites", lambda *a: None)
     monkeypatch.setattr(delivery, "plan", lambda *a: pytest.fail("Planner called"))
     monkeypatch.setattr(delivery.worker, "drain", lambda *a, **kw: None)
+    preview = delivery.cycle(case.root, path, dry=True)
+    assert preview["issues"][0]["execution_decision"] == result
+    assert result["next_step"]["step"] == "authority" and not result["authorized"]
     delivery.cycle(case.root, path)
     assert not decision.exists()
     with closing(delivery.connect(case.out)) as db:
         saved = delivery.status(db, case.key)
         assert saved["phase"] == "held" and saved["reason"].startswith("execute:")
+        assert "integrity" in saved["reason"] and "operator:" in saved["reason"]
         assert saved["run"] is None
 
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import typer
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from .artifacts import Run
 from .evidence import readonly
@@ -18,6 +18,17 @@ from .evidence_source import read, source
 from .harness.requirements import coverage, outcomes, reproduced
 from .models import Model
 from .observations import home
+
+
+class AmbiguousRequirement(ValueError):
+    pass
+
+
+def ambiguous_requirement(exc):
+    return isinstance(exc, ValidationError) and any(
+        isinstance(err.get("ctx", {}).get("error"), AmbiguousRequirement)
+        for err in exc.errors(include_input=False)
+    )
 
 
 class Requirement(Model):
@@ -47,7 +58,7 @@ class Mapping(Model):
     def unique_requirements(self):
         ids = [row.id for row in self.requirements]
         if len(set(ids)) != len(ids):
-            raise ValueError("Duplicate requirement ID")
+            raise AmbiguousRequirement("Duplicate requirement ID")
         return self
 
 
@@ -224,11 +235,17 @@ class ExpectedPlan(Model):
     @model_validator(mode="after")
     def unique_requirements(self):
         if len({row.id for row in self.requirements}) != len(self.requirements):
-            raise ValueError("Duplicate expected requirement ID")
+            raise AmbiguousRequirement("Duplicate expected requirement ID")
         return self
 
 
-def completeness(run: Run, raw: bytes | None, expected: list[dict] | None) -> dict:
+def completeness(
+    run: Run,
+    raw: bytes | None,
+    expected: list[dict] | None,
+    *,
+    other_ids: frozenset[str] = frozenset(),
+) -> dict:
     """Compare independently protected expectations with saved candidate evidence.
 
     The caller authenticates both inputs. A pass describes observed cases only,
@@ -266,7 +283,13 @@ def completeness(run: Run, raw: bytes | None, expected: list[dict] | None) -> di
         AttributeError,
         RecursionError,
         sqlite3.Error,
-    ):
+    ) as exc:
+        if ambiguous_requirement(exc):
+            report["reason"].append("ambiguous_requirement")
+        elif str(exc) == "duplicate_check_result":
+            report["reason"].append("ambiguous_check_result")
+        elif str(exc) == "unknown_check_reference":
+            report["reason"].append("unmapped_check")
         report["reason"].append("invalid_trace_or_missing_observation")
         result = None
     if result is None:
@@ -276,7 +299,8 @@ def completeness(run: Run, raw: bytes | None, expected: list[dict] | None) -> di
 
     report.update(source=result["source"], mapping_sha256=result["mapping_sha256"])
     mapped = {row["id"]: row for row in result["requirements"]}
-    if mapped.keys() - {row.id for row in plan.requirements}:
+    selected_ids = {row.id for row in plan.requirements}
+    if mapped.keys() - selected_ids - other_ids:
         report["reason"].append("unexpected_requirement")
     for row in plan.requirements:
         actual = mapped.get(row.id)
@@ -301,7 +325,9 @@ def completeness(run: Run, raw: bytes | None, expected: list[dict] | None) -> di
         report["reason"].append("missing_requirement")
     if report["weakened"]:
         report["reason"].append("weakened_link")
-    statuses = {row["status"] for row in mapped.values()}
+    # A single trace can retain the full run plan across action stages. Only
+    # selected rows contribute outcomes. Missing approved links still fail above.
+    statuses = {mapped[key]["status"] for key in mapped.keys() & selected_ids}
     if "failed" in statuses:
         report["reason"].append("failed_check")
     if report["reason"]:

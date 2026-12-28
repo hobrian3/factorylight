@@ -88,6 +88,10 @@ def test_ci_green_for_b_approval_for_a():
     row = next(r for r in rows if r["step"] == "approval")
     assert row["record"]["head"] == A and row["record"]["expected_head"] == B
     assert B in row["next_action"]
+    next_step = d.guidance(dict(steps=rows, status=verdict(rows)))["next_step"]
+    assert (
+        next_step["owner"] == "reviewer" and next_step["next_action"] == "Review " + B
+    )
     s["events"]["approval"]["head"] = B
     assert verdict(order(gate, Snapshot.model_validate(s), instant(CLOCK))) == "passed"
 
@@ -142,6 +146,50 @@ def private_case(repo, tmp_path, monkeypatch):
     db.close()
 
 
+def test_next_step_matches_preview_watcher_and_ci(
+    private_case, repo, factory, monkeypatch
+):
+    db, out, s, save, path = private_case
+    # A later failure outranks a pending event, independent of input order.
+    s["events"]["issue"]["status"] = "pending"
+    s["events"]["scope"]["status"] = "failed"
+    save()
+    args = ("decision", "check", "execute", "--repo", repo, "--issue", 7)
+    ci = json.loads(factory(*args, "--json", code=1))
+    assert ci["next_step"] == dict(
+        step="scope",
+        owner="operator",
+        reason="recorded_outcome",
+        next_action="Investigate the failure before requesting a new check",
+        step_index=1,
+    )
+    assert not ci["authorized"]
+    brief = factory(*args, "--brief", code=1)
+    assert "scope" in brief and "operator" in brief and "failed" in brief
+    assert "issue:" not in brief and "no write authority" in brief
+    p = SimpleNamespace(
+        host="example",
+        repository_id=4,
+        decision_actions=["execute"],
+        decision_sha256=d.digest(POLICY),
+        enforce_decisions=True,
+    )
+    claim = dict(issue=7, base=s["binding"]["base"], revision=HASH, grant_hash=HASH)
+    mirror = out / "issue-bases" / observations.digest((p.host, p.repository_id))
+    workspace.git(repo, "clone", "--bare", str(repo), str(mirror))
+    monkeypatch.setattr(issue_delivery, "same_grant", lambda *args: True)
+    watch = (db, out, repo, p, claim, "execute")
+    assert issue_delivery.prerequisite(*watch, path=path, preview=True) == ci
+    with pytest.raises(issue_delivery.Pending, match="scope.*operator"):
+        issue_delivery.prerequisite(*watch, path=path)
+    p.enforce_decisions = False
+    assert issue_delivery.prerequisite(*watch, path=path) == ci
+    # The derived view does not change immutable decision identity.
+    (payload,) = db.execute("SELECT payload FROM action_decisions_v1").fetchall()[0]
+    assert d.digest(payload.encode()) == ci["decision_id"]
+    assert "next_step" not in json.loads(payload)["result"]
+
+
 def test_cli_old_decision_not_present_authority(
     factory, repo, private_case, monkeypatch
 ):
@@ -150,6 +198,8 @@ def test_cli_old_decision_not_present_authority(
     (repo / ".factory/decisions.toml").write_text("candidate removes all requirements")
     before = json.loads(factory(*args))
     assert before["status"] == "passed" and not before["authorized"]
+    assert before["next_step"]["step"] == "authority"
+    assert before["next_step"]["step_index"] is None
     s["events"]["issue"]["status"] = "failed"
     del s["events"]["scope"]
     save()
@@ -162,7 +212,7 @@ def test_cli_old_decision_not_present_authority(
     assert old["matches"] and old["historical"] and not old["authorized"]
     assert old["steps"] == before["steps"]
     plain = factory("decision", "replay", before["decision_id"])
-    assert "Historical result" in plain and CLOCK in plain
+    assert "Historical result" in plain and CLOCK in plain and "Next:" not in plain
     with db:
         db.execute("UPDATE action_decisions_v1 SET payload='{}'")
     factory("decision", "replay", before["decision_id"], "--json", code=2)
@@ -240,6 +290,9 @@ def test_outcomes(private_case, repo, factory, status, code):
     )
     assert report["status"] == status and not report["authorized"]
     assert report["steps"][0]["next_action"]
+    assert report["next_step"]["step_index"] == 0
+    assert report["next_step"]["owner"] == "maintainer"
+    assert report["next_step"]["next_action"] != "Resolve the recorded outcome"
 
 
 @pytest.mark.parametrize("location", ["root", "sibling", "common"])
@@ -252,7 +305,21 @@ def test_reject_state_before_opening_database(location, repo, tmp_path, factory)
     state.mkdir(mode=0o700)
     database = state / "tasks.sqlite3"
     database.touch(mode=0o600)
-    factory("decision", "check", "execute", "--repo", repo, "--out", state, code=2)
+    result = json.loads(
+        factory(
+            "decision",
+            "check",
+            "execute",
+            "--repo",
+            repo,
+            "--out",
+            state,
+            "--json",
+            code=2,
+        )
+    )
+    assert result["next_step"]["reason"] == "invalid_state_or_revision"
+    assert result["next_step"]["owner"] == "operator"
     assert database.read_bytes() == b""
 
 

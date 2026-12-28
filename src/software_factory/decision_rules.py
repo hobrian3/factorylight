@@ -4,13 +4,14 @@ from datetime import datetime, timedelta
 from graphlib import TopologicalSorter
 from typing import Annotated, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from .evidence_rules import FileIdentifier as Name
 from .evidence_rules import Identifier
 from .evidence_rules import Sha256 as Digest
+from .harness.requirements import BusinessRequirement
 from .models import Model
-from .traceability import ExpectedPlan
+from .traceability import AmbiguousRequirement, ExpectedPlan, ExpectedRequirement
 
 Action = Literal["execute", "create", "refresh", "merge", "release", "deployment"]
 Commit = Annotated[str, Field(pattern=r"^[a-f0-9]{40}([a-f0-9]{24})?$")]
@@ -46,10 +47,89 @@ class Gate(Model):
         return self
 
 
+class MappedRequirement(BusinessRequirement):
+    stages: list[Literal["create", "merge", "release", "deployment"]] = Field(
+        min_length=1, max_length=4
+    )
+    evidence_source: str = Field(
+        pattern=r"^(verification|stage/[A-Za-z0-9][A-Za-z0-9_.-]{0,95})$"
+    )
+    checks: list[str] = Field(min_length=1, max_length=128)
+    boundary: list[str] = Field(max_length=128)
+    negative: list[str] = Field(max_length=128)
+
+    def links(self):
+        return self.model_dump(include={"id", "checks", "boundary", "negative"})
+
+    @model_validator(mode="after")
+    def complete(self):
+        names = self.checks + self.boundary + self.negative
+        if (self.boundary and "boundary" in self.exclusions) or (
+            self.negative and "negative" in self.exclusions
+        ):
+            raise ValueError("required_case_excluded")
+        if len(self.stages) != len(set(self.stages)):
+            raise ValueError("duplicate_requirement_stage")
+        if self.evidence_source == "verification":
+            ExpectedRequirement.model_validate(self.links())
+        else:
+            TypeAdapter(list[Identifier]).validate_python(names)
+            if len(names) > 128 or len(names) != len(set(names)):
+                raise ValueError("invalid_required_checks")
+        return self
+
+
+class IssueOverride(MappedRequirement):
+    issue: int = Field(gt=0)
+    revision: Digest
+
+
+class ApprovedPlan(Model):
+    version: int = Field(ge=2, le=2)
+    requirements: list[MappedRequirement] = Field(min_length=1, max_length=128)
+    overrides: list[IssueOverride] = Field(default_factory=list, max_length=128)
+
+    @model_validator(mode="after")
+    def consistent(self):
+        rows = {row.id: row for row in self.requirements}
+        if len(rows) != len(self.requirements):
+            raise AmbiguousRequirement("duplicate_requirement")
+        seen = set()
+        revisions = {}
+        for row in self.overrides:
+            key = row.issue, row.id
+            if (
+                key in seen
+                or revisions.setdefault(row.issue, row.revision) != row.revision
+                or row.id not in rows
+                or set(row.stages) != set(rows[row.id].stages)
+            ):
+                raise ValueError("invalid_issue_override")
+            seen.add(key)
+        return self
+
+    def select(self, action, binding):
+        rows = {row.id: row for row in self.requirements if action in row.stages}
+        for row in self.overrides:
+            if row.issue == binding.issue and row.id in rows:
+                if binding.revision != row.revision:
+                    raise ValueError("stale_issue_override")
+                rows[row.id] = row
+        # Shared observations still need one evidence link per obligation.
+        if (
+            sum(
+                len(r.checks) + len(r.boundary) + len(r.negative) for r in rows.values()
+            )
+            > 256
+        ):
+            raise ValueError("too_many_requirement_links")
+        return list(rows.values())
+
+
 class Policy(Model):
     version: Literal[1]
     gates: list[Gate] = Field(min_length=1, max_length=6)
-    expected: ExpectedPlan | None = None
+    expected: ExpectedPlan | ApprovedPlan | None = None
     evidence_sha256: Digest | None = None
 
     @model_validator(mode="after")
@@ -58,6 +138,15 @@ class Policy(Model):
             raise ValueError("duplicate_action")
         if any(g.coverage for g in self.gates) and not self.expected:
             raise ValueError("expected_selection_required")
+        if isinstance(self.expected, ApprovedPlan):
+            gates = {g.action: g for g in self.gates if g.coverage}
+            if set(gates) != {s for r in self.expected.requirements for s in r.stages}:
+                raise ValueError("requirement_stage_not_covered")
+            for row in self.expected.requirements + self.expected.overrides:
+                if row.evidence_source != "verification":
+                    source = row.evidence_source.removeprefix("stage/")
+                    if any(source not in gates[s].stages for s in row.stages):
+                        raise ValueError("unselected_evidence_source")
         if any(g.stages for g in self.gates) and not self.evidence_sha256:
             raise ValueError("evidence_policy_required")
         return self

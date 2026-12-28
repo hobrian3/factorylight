@@ -135,14 +135,18 @@ def test_named_issue_verification_and_replay(issue, tmp_path, repo, monkeypatch)
     assert all(indexed[f"data/{name}"]["status"] == "passed" for name in names)
     monkeypatch.setattr(replay, "check_environment", lambda m: None)
     monkeypatch.setattr(replay, "reconstruct", lambda *args: repo)
-    monkeypatch.setattr(replay, "matching_harness", lambda m: True)
     monkeypatch.setattr(replay, "resolve", lambda *args: None)
     manifest = dict(
         artifacts=artifacts,
         image_id=None,
         original={},
-        environment={"packages": {"software-factory": "0.19.0"}},
-        harness=dict(capability=None, images={"data": "pinned"}, browser=None),
+        environment={"packages": {"software-factory": "0.20.0"}},
+        harness=dict(
+            capability=None,
+            images={"data": "pinned"},
+            browser=None,
+            sha256=replay.harness.fingerprint(),
+        ),
     )
     run = SimpleNamespace(path=pinned, report={"attempts": [result]})
     provenance = dict(run_id="a" * 32, candidate_sha256="b" * 64, attempt=1)

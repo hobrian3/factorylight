@@ -23,6 +23,38 @@ offline. Draft shows the cached request reference and whether it was held at
 the last sync. Stop the foreground watcher with Ctrl+C. A failed poll retains
 the previous snapshot. The label identifies requests for inspection. Delivery requires the separate operator grant below.
 
+### Suggest tests before approval
+
+```sh
+factory issues draft 42 --repo . --suggest-tests
+```
+
+This optional offline preview uses no model. It adds an **untrusted** JSON
+`proposal` to the cached issue reference. Keep it private. It can contain issue
+text, not instructions to execute. Do not combine it with `--policy`.
+
+- Prefer `## R7 — Waive the fee at $50 or more` headings. Otherwise the draft
+  numbers top-level Markdown checkboxes, including checked items, or uses the
+  title alone. Check `source` and review the full issue for omitted details.
+  Generated IDs and check names are provisional.
+- Review the suggested positive, negative and regression cases. A number or
+  limit can also suggest a boundary test. For the example, check $49.99, $50
+  and $50.01. The draft does not inspect the test suite. `not_assessed` means
+  these are possible gaps, not proof that tests are missing.
+- Compare the suggestions with existing independent cases. Have a maintainer
+  confirm the exact issue revision, stable IDs, observable outcomes, stages,
+  thresholds and real check names in the [protected mapping](reference.md#reuse-requirements-across-issues).
+  The preview is not a policy, a run mapping, a grant or a test result.
+  Discard it after an issue edit and draft again.
+
+An agent may add a project test at an approved new path. Keep independent
+cases and thresholds outside its write scope. In `tests/test_bad_candidate.py`,
+the added project test passes even when the exporter drops a parent link.
+The independent `parent-link` case rejects that attempt. Only the corrected
+exporter passes both checks.
+
+### Preview approved scope
+
 For a scoped preview before delivery setup, set `policy` to the absolute path
 of a separate preview file. Keep the mode-0600 policy and verification
 profile outside the checkout. Fill the approval table with the immutable
@@ -167,8 +199,10 @@ enforce_decisions = false
 
 Run `factory issues run --repo . --policy "$policy" --dry-run`. This reads GitHub,
 not providers. Use the returned `decision_context` as the execution binding.
-Supply protected observations separately. Inspect `execution_decision` and the
-[offline report](reference.md#action-prerequisites). A missing snapshot blocks
+Supply protected observations separately. When `execute` is selected, read
+`execution_decision.next_step` or use the [offline report](reference.md#action-prerequisites)
+with `--brief`. The watcher uses the same priority, owner and guidance for
+an enforced hold. It rechecks the grant separately. A missing snapshot blocks
 that report, not existing actions in report-only mode. **Report-only does not
 pause delivery.** Keep execution and publication disabled during observation.
 
@@ -179,6 +213,11 @@ Use distinct inputs. Anonymous data profiles still work, but aggregate counts
 cannot prove named coverage. Do not mix named and anonymous cases. For
 `maintenance = true`, also pin `maintenance_sha256` in the grant to the
 approved `.factory/maintenance.toml` bytes on the selected base.
+
+Use [reusable requirement mappings](reference.md#reuse-requirements-across-issues)
+for named coverage. The protected base owns the criteria, action selection and
+issue-specific replacements. The grant pins that policy. The issue, candidate
+and trace cannot change it. Review each required link, not just the totals.
 
 Only after separate approval, use `enforce_decisions = true` for new reservations.
 Add `refresh` to `decision_actions` if it needs an extra prerequisite. This does

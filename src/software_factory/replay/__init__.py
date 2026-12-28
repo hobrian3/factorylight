@@ -102,17 +102,44 @@ def read_checked(path, expected):
     return data
 
 
-def matching_harness(manifest):
+def matching_harness(manifest, *, allow_legacy=False):
     recorded = manifest["harness"]["sha256"]
     current = harness.fingerprint()
-    # Only the resolver changed. Bind both audited fingerprints to this transition.
-    return recorded == current or (
-        manifest["environment"]["packages"]["software-factory"]
-        in {"0.14.0", "0.15.0", "0.15.1"}
+    if recorded == current:
+        return True
+    # Direct transitions to the audited mapping reader, never a transitive chain.
+    if (
+        current != "8c04946e2cb6387f11a0320cb92485ed5cacaa90be75e3f4011080fe470fc964"
+        or version("software-factory") != "0.20.0"
+    ):
+        return False
+    if "requirements" in manifest:
+        from ..harness.requirements import Mapping
+
+        try:
+            mapping = manifest["requirements"]
+            Mapping.model_validate(mapping)
+        except ValueError:
+            return False
+        if type(mapping["version"]) is not int:
+            return False
+    source = manifest["environment"]["packages"]["software-factory"]
+    if source in {"0.16.0", "0.16.1", "0.17.0", "0.18.0", "0.19.0"}:
+        return (
+            recorded
+            == "91d258fedacad6fe3cfabd77a212ef2abfac51273557721b8bd6b2e67a474a47"
+        )
+    if source in {"0.14.0", "0.15.0", "0.15.1"}:
+        return (
+            recorded
+            == "c22281e97bec7d32cb0926e650a782afc520306e949114f7a6135a5cccee0149"
+        )
+    return (
+        allow_legacy
+        and source
+        in {"0.9.2", "0.10.0", "0.11.0", "0.11.1", "0.11.2", "0.12.0", "0.13.0"}
         and recorded
-        == "c22281e97bec7d32cb0926e650a782afc520306e949114f7a6135a5cccee0149"
-        and current
-        == "91d258fedacad6fe3cfabd77a212ef2abfac51273557721b8bd6b2e67a474a47"
+        == "6471c3b41b87c599a6612906c072ef423ff91d83e2b3f8ee04bb8729be4aebc2"
     )
 
 
@@ -414,16 +441,9 @@ def verify_snapshot(candidate, snapshot, run, manifest, *, replay=False):
             from ..harness.local import select
 
             spec = select(spec, meta["capability"])
-            legacy = (
-                not spec.test_integrity
-                and manifest["environment"]["packages"]["software-factory"]
-                in {"0.9.2", "0.10.0", "0.11.0", "0.11.1", "0.11.2", "0.12.0", "0.13.0"}
-                and meta["sha256"]
-                == "6471c3b41b87c599a6612906c072ef423ff91d83e2b3f8ee04bb8729be4aebc2"
-            )
-            if (not legacy and not matching_harness(manifest)) or set(
-                meta["images"]
-            ) != set(spec.runtimes()):
+            if not matching_harness(
+                manifest, allow_legacy=not spec.test_integrity
+            ) or set(meta["images"]) != set(spec.runtimes()):
                 raise ValueError(
                     "Harness environment mismatch. Use the original Factory build and profile."
                 )

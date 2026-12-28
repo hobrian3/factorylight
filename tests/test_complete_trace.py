@@ -2,11 +2,12 @@ import json
 
 import pytest
 from test_traceability import approved as approved
-from test_traceability import mapping
+from test_traceability import cli, mapping
 from test_traceability import recorded as recorded
 
 from software_factory import replay
 from software_factory.artifacts import write
+from software_factory.decisions import mapping_decision
 from software_factory.traceability import assess, completeness
 
 EXPECTED = [
@@ -31,6 +32,39 @@ def test_complete_trace_reports_observations_not_approval(recorded):
     assert result["requirements"][0]["cases"][1] == dict(
         kind="boundary", **legacy["requirements"][0]["checks"][0]
     )
+
+
+def test_successful_trace_is_not_mapping_eligibility(recorded, tmp_path):
+    complete = mapping(recorded)
+    partial = complete.rsplit(b"[[requirements]]", 1)[0]
+    for raw, eligible in [(partial, False), (complete, True)]:
+        report = cli(recorded, tmp_path, raw, "--json")
+        assert report.exit_code == 0
+        assert json.loads(report.output) == assess(recorded, raw)
+        assert json.loads(report.output)["acceptance"] == "not_assessed"
+        coverage = completeness(recorded, raw, EXPECTED)
+        # The same two passing checks occur in both reports. Only one links R2.
+        coverage.update(total_checks=2, passed_checks=2, reviewer="approved")
+        decision = mapping_decision(coverage)
+        assert decision["eligible"] is eligible
+        assert decision["status"] == ("passed" if eligible else "failed")
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [[], [dict(status="passed")], [dict(status="unverified", evidence="lint")]],
+)
+def test_aggregate_or_reviewer_cannot_supply_named_proof(cases):
+    result = mapping_decision(
+        dict(
+            status="passed",
+            reviewer="approved",
+            total_checks=100,
+            passed_checks=100,
+            requirements=[dict(id="R1", cases=cases)],
+        )
+    )
+    assert result["eligible"] is False and result["status"] == "inconclusive"
 
 
 def test_omitted_requirement_is_not_absence_of_work(recorded):

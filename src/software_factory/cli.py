@@ -155,7 +155,18 @@ def outcome(run: Run):
         typer.echo(
             f"Requirements {trace['passed']}/{trace['total']} passed · patch {trace['patch_sha256'] or 'unverified'}"
         )
+        if checks := trace.get("checks"):
+            typer.echo(f"Checks {checks['passed']}/{checks['total']} passed")
+        for finding in trace.get("findings", []):
+            typer.echo(f"Advisory: {finding}")
+        for requirement, excluded in trace.get("exclusions", {}).items():
+            for kind, reason in excluded.items():
+                typer.echo(f"{requirement} excluded {kind}: {reason}")
         for row in trace["requirements"]:
+            if "kind" in row:
+                typer.echo(
+                    f"{row['id']} {row['kind']} · expected: {row['expected']} · observed: {row['observed'] or 'not observed'}"
+                )
             typer.echo(
                 f"{row['id']} {row['check_id']} · baseline {row['baseline']} ({row['baseline_evidence'] or '-'}) · candidate {row['candidate']} ({row['candidate_evidence'] or '-'})"
             )

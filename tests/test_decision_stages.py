@@ -15,7 +15,7 @@ NOW = "2026-12-23T12:00:00Z"
 
 
 @pytest.fixture
-def stages_case(release_case, repo, factory, monkeypatch):
+def stages_case(release_case, repo, factory, monkeypatch, request):
     case = release_case
     local = case["local"]
     config = f"""version = 1
@@ -27,6 +27,10 @@ def stages_case(release_case, repo, factory, monkeypatch):
     action = "deployment"
     stages = ["artifact", "deployment"]
     """.encode()
+    if hasattr(request, "param"):
+        config = (
+            config.replace(b"[[gates]]", b"[[gates]]\ncoverage = true") + request.param
+        )
     rules = repo / ".factory/decisions.toml"
     rules.parent.mkdir(exist_ok=True)
     rules.write_bytes(config)
@@ -90,9 +94,142 @@ def stages_case(release_case, repo, factory, monkeypatch):
         check=check,
         submit=submit,
         binding=binding,
-        rules=Policy.model_validate(tomllib.loads(config.decode())),
+        rules=tomllib.loads(config.decode()),
     )
     return case
+
+
+@pytest.mark.parametrize(
+    "stages_case",
+    [
+        b"[expected]\nversion = 2\n"
+        + 2
+        * b"""
+[[expected.requirements]]
+id = "R1"
+criteria = "Private criterion"
+stages = ["release", "deployment"]
+evidence_source = "stage/artifact"
+checks = ["healthy"]
+boundary = []
+negative = []
+"""
+    ],
+    indirect=True,
+)
+def test_duplicate_protected_requirement_blocks_without_disclosing_criteria(
+    stages_case,
+):
+    result = stages_case["check"]("release", "blocked")
+    assert result["steps"][0]["reason"] == "ambiguous_requirement"
+    assert "Private criterion" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    "stages_case",
+    [
+        b"""
+[expected]
+version = 2
+[[expected.requirements]]
+id = "R1"
+criteria = "The artifact passes its health check."
+stages = ["release", "deployment"]
+evidence_source = "stage/artifact"
+checks = ["healthy"]
+boundary = []
+negative = []
+[[expected.requirements]]
+id = "R2"
+criteria = "The running service passes its health check."
+stages = ["deployment"]
+evidence_source = "stage/deployment"
+checks = ["healthy"]
+case_types = { healthy = "integration" }
+boundary = []
+negative = []
+"""
+    ],
+    indirect=True,
+)
+def test_requirement_stages_are_distinct_and_historical(stages_case, factory, repo):
+    case = stages_case
+    artifact = case["submit"]("artifact")
+    release = case["check"]("release")
+    checked = json.loads(
+        factory(
+            "decision",
+            "check",
+            "release",
+            "--repo",
+            repo,
+            "--require-mappings",
+            "--json",
+        )
+    )
+    assert checked == release
+    assert checked["steps"][1]["eligible"] is True
+    coverage = release["steps"][1]["coverage"]
+    assert coverage["total_checks"] == coverage["passed_checks"] == 1
+    assert [r["id"] for r in coverage["requirements"]] == ["R1"]
+    assert (
+        coverage["requirements"][0]["cases"][0]["evidence"] == artifact["decision_id"]
+    )
+    pending = case["check"]("deployment", "inconclusive")["steps"][1]
+    assert pending["eligible"] is False
+    missing = pending["coverage"]
+    assert missing["status"] == "unverified" and missing["passed_checks"] == 1
+    assert missing["requirements"][1]["cases"][0]["reasons"] == ["missing_stage"]
+    case["submit"]("deployment", value=False, code=1)
+    rejected = case["check"]("deployment", "failed")["steps"][1]
+    assert rejected["eligible"] is False
+    failed = rejected["coverage"]
+    assert failed["total_checks"] == 2 and failed["passed_checks"] == 1
+    link = failed["requirements"][1]["cases"][0]
+    assert link["status"] == "failed" and link["kind"] == "integration"
+    assert link["expected"]["threshold"] is True
+    assert link["observed"]["value"] is False
+    replay = json.loads(factory("decision", "replay", release["decision_id"], "--json"))
+    assert replay == dict(release, historical=True, matches=True)
+
+
+def test_require_mappings_blocks_unconfigured_gate(stages_case, factory, repo):
+    stages_case["submit"]("artifact")
+    ordinary = stages_case["check"]("release")
+    assert all("eligible" not in row for row in ordinary["steps"])
+    result = json.loads(
+        factory(
+            "decision",
+            "check",
+            "release",
+            "--repo",
+            repo,
+            "--require-mappings",
+            "--json",
+            code=2,
+        )
+    )
+    assert result["status"] == "blocked" and not result["authorized"]
+    assert result["steps"][0]["reason"] == "mandatory_mappings_not_configured"
+
+
+def test_inspect_bound_run_uses_current_decision(stages_case, factory, repo):
+    case = stages_case
+    missing = case["check"]("release", "inconclusive")
+    args = ("decision", "check", "release", "--repo", repo, "--run-id")
+    run_id = case["binding"]["run_id"]
+    assert json.loads(factory(*args, run_id, "--json", code=3)) == missing
+    assert missing["next_step"]["reason"] == "missing_stage"
+    assert missing["next_step"]["owner"] == "producer"
+    assert "artifact" in factory(*args, run_id, "--brief", code=3)
+    case["submit"]("artifact")
+    case["check"]("release")
+    passed = json.loads(factory(*args, run_id, "--json"))
+    assert passed["next_step"]["step"] == "authority" and not passed["authorized"]
+    wrong = json.loads(factory(*args, "wrong", "--json", code=2))
+    assert wrong["next_step"]["reason"] == "changed_run_id"
+    replay = json.loads(factory("decision", "replay", missing["decision_id"], "--json"))
+    assert replay == dict(missing, matches=True, historical=True)
 
 
 def test_release_does_not_wait_for_or_consult_deployment(stages_case, factory):
@@ -230,7 +367,7 @@ def test_invalid_scope_blocks_before_lookup(stages_case, action, selected, reaso
         decisions.stages(
             case["out"],
             None,
-            case["rules"],
+            Policy.model_validate(case["rules"]),
             gate,
             snapshot,
             case["local"],

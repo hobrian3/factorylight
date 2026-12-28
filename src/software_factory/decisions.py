@@ -12,10 +12,20 @@ import typer
 
 from . import evidence, observations, traceability, workspace
 from .artifacts import connect, now
-from .decision_rules import Policy, Snapshot, instant, order, step, verdict
+from .decision_rules import (
+    ApprovedPlan,
+    IssueOverride,
+    Policy,
+    Snapshot,
+    instant,
+    order,
+    step,
+    verdict,
+)
 from .evidence import Blocked, digest, require
 from .evidence_rules import strict_json
 from .evidence_source import private, read
+from .test_quality import verification_findings
 
 app = typer.Typer(
     help="Check protected prerequisites without granting delivery authority."
@@ -113,14 +123,139 @@ def stages(out, db, policy, gate, snapshot, local):
                 receipt.producer,
                 "Inspect the stage and supply fresh evidence",
                 decision_id=key,
-                checks=[
-                    {k: c[k] for k in ("id", "decision", "reasons")}
-                    for c in result["checks"]
-                ],
+                checks=result["checks"],
             )
         )
     protected(path, policy.evidence_sha256)
     return rows, clock
+
+
+def local_requirements(run, mapping, plan, snapshot):
+    if not isinstance(plan, ApprovedPlan):
+        return [], traceability.completeness(
+            run, mapping, plan.model_dump()["requirements"]
+        )
+    selected = plan.select(snapshot.action, snapshot.binding)
+    expected = [r.links() for r in selected if r.evidence_source == "verification"]
+    if not expected:
+        return selected, None
+    return selected, traceability.completeness(
+        run, mapping, expected, other_ids=frozenset(r.id for r in plan.requirements)
+    )
+
+
+def requirement_coverage(selected, local, external):
+    """Keep all required links, but count each source/check observation once."""
+    by_id = {r["id"]: r["cases"] for r in local["requirements"]} if local else {}
+    stages_by_name = {"stage/" + s["step"]: s for s in external}
+    observed = {}
+    reasons = set(local["reason"]) if local else set()
+    states = {local["status"]} if local else set()
+    rows = []
+    for row in selected:
+        source = row.evidence_source
+        stage = stages_by_name.get(source, {})
+        stage_checks = {c["id"]: c for c in stage.get("checks", [])}
+        links = {c["check"]: c for c in by_id.get(row.id, [])}
+        cases = []
+        for kind in ("checks", "boundary", "negative"):
+            for name in getattr(row, kind):
+                case = dict(links.get(name, dict(check=name, status="unverified")))
+                case["kind"] = (
+                    row.case_types.get(name, "required") if kind == "checks" else kind
+                )
+                case.setdefault("observed", None)
+                if source == "verification":
+                    if not case.get("evidence"):
+                        case["reason"] = (
+                            "omitted_required_case"
+                            if name in links
+                            else "unavailable_evidence"
+                        )
+                else:
+                    check = stage_checks.get(name, {})
+                    decision = check.get("decision")
+                    case["observed"] = check.get("observed")
+                    case["expected"] = check.get("expected")
+                    case["reasons"] = check.get(
+                        "reasons",
+                        [
+                            "omitted_required_case"
+                            if "decision_id" in stage
+                            else "missing_stage"
+                        ],
+                    )
+                    case["status"] = {"PASS": "passed", "FAIL": "failed"}.get(
+                        decision, "unverified"
+                    )
+                    case["evidence"] = stage.get("decision_id")
+                    if not decision and "decision_id" in stage:
+                        reasons.add("unknown_stage_check")
+                        states.add("failed")
+                    elif case["status"] != "passed":
+                        reasons.add(
+                            "failed_check" if decision == "FAIL" else "unverified_check"
+                        )
+                cases.append(case)
+                states.add(case["status"])
+                observed.setdefault((source, name), set()).add(case["status"])
+        rows.append(
+            dict(
+                id=row.id,
+                criteria=row.criteria,
+                stages=row.stages,
+                evidence_source=source,
+                overridden=isinstance(row, IssueOverride),
+                exclusions=row.exclusions,
+                cases=cases,
+            )
+        )
+    status = (
+        "failed"
+        if "failed" in states
+        else "passed"
+        if states == {"passed"}
+        else "unverified"
+    )
+    return dict(
+        local or {},
+        status=status,
+        reason=sorted(reasons),
+        requirements=rows,
+        total_checks=len(observed),
+        passed_checks=sum(s == {"passed"} for s in observed.values()),
+    )
+
+
+def mapping_decision(coverage):
+    """Decide only the approved links, never overall business acceptance."""
+    status = coverage["status"]
+    rows = coverage["requirements"]
+    # Completeness checks the protected plan. Never promote a summary without
+    # the individual named observations, even if every reported total agrees.
+    if status == "passed" and not (
+        rows
+        and all(
+            row["cases"]
+            and all(
+                case.get("check")
+                and case.get("evidence")
+                and case["status"] == "passed"
+                for case in row["cases"]
+            )
+            for row in rows
+        )
+    ):
+        status = "unverified"
+    return step(
+        "requirements",
+        "inconclusive" if status == "unverified" else status,
+        "named_cases",
+        "maintainer",
+        "Resolve missing or failed mandatory cases",
+        eligible=status == "passed",
+        coverage=coverage,
+    )
 
 
 def recorded_refresh(db, b, action):
@@ -272,20 +407,10 @@ def candidate(out, db, folder, policy, gate, snapshot, refresh=None):
             if snapshot.mapping_sha256
             else None
         )
-        result = traceability.completeness(
-            run, mapping, policy.expected.model_dump()["requirements"]
+        selected, local_coverage = local_requirements(
+            run, mapping, policy.expected, snapshot
         )
-        status = result["status"]
-        rows.append(
-            step(
-                "requirements",
-                "inconclusive" if status == "unverified" else status,
-                "named_cases",
-                "maintainer",
-                "Restore missing named observations",
-                coverage=result,
-            )
-        )
+        coverage_index = len(rows)
     if gate.maintenance:
         from .maintenance import assessment
 
@@ -311,11 +436,30 @@ def candidate(out, db, folder, policy, gate, snapshot, refresh=None):
                 assessment=report,
             )
         )
+    observations_rows = []
     if gate.stages:
         observations_rows, clock = stages(out, db, policy, gate, snapshot, local)
-        rows.extend(observations_rows)
     else:
         clock = now()
+    if gate.coverage:
+        result = (
+            requirement_coverage(selected, local_coverage, observations_rows)
+            if selected
+            else local_coverage
+        )
+        if selected and local_coverage:
+            result["findings"] = verification_findings(
+                run.report.get("baseline"), run.report["attempts"][-1]
+            )
+        rows.insert(coverage_index, mapping_decision(result))
+    # Keep measurements only for explicitly mapped cases, not unrelated stage checks.
+    for stage in observations_rows:
+        if "checks" in stage:
+            stage["checks"] = [
+                {k: c[k] for k in ("id", "decision", "reasons")}
+                for c in stage["checks"]
+            ]
+        rows.append(stage)
     require(
         db.execute(
             "SELECT status, report FROM tasks WHERE id=?", (b.run_id,)
@@ -375,7 +519,17 @@ def historical(db, key):
 
 
 def check(
-    repo, out, db, action, issue, base, *, expected=None, root=None, refresh=None
+    repo,
+    out,
+    db,
+    action,
+    issue,
+    base,
+    *,
+    expected=None,
+    root=None,
+    refresh=None,
+    require_mappings=False,
 ):
     require(
         action in ("execute", "create", "refresh", "merge", "release", "deployment")
@@ -417,6 +571,7 @@ def check(
     policy = Policy.model_validate(tomllib.loads(config.decode()))
     gate = next((g for g in policy.gates if g.action == action), None)
     require(gate, "action_not_configured")
+    require(not require_mappings or gate.coverage, "mandatory_mappings_not_configured")
     if not gate.stages:
         require(not b.artifact_sha256 and not b.build_ref, "unexpected_build")
     if action == "execute":
@@ -444,24 +599,70 @@ def check(
     )
 
 
+def guidance(result):
+    """Project the existing verdict, outside the stored and replayed payload."""
+    if result["status"] == "passed":
+        selected = dict(
+            step_index=None,
+            step="authority",
+            reason="prerequisites_passed",
+            owner="operator",
+            next_action=f"Check separate authorization and protections for {result['action']}",
+        )
+    else:
+        index, row = next(
+            (i, row)
+            for i, row in enumerate(result["steps"])
+            if row["status"] == result["status"]
+        )
+        selected = {k: row[k] for k in ("step", "owner", "reason", "next_action")}
+        selected["step_index"] = index
+        if row["reason"] == "recorded_outcome":
+            selected["next_action"] = {
+                "pending": "Wait for the current result",
+                "human_required": "Request a human decision for this revision",
+                "failed": "Investigate the failure before requesting a new check",
+                "blocked": "Resolve the reported blocker with the source",
+                "inconclusive": "Obtain a conclusive result for this revision",
+                "advisory": "Request a definitive result from the approved source",
+            }[row["status"]]
+        elif row["reason"] in ("wrong_or_expired_source", "future_record"):
+            selected["next_action"] = "Obtain a current record from the approved source"
+    return dict(result, next_step=selected)
+
+
+def blocked(name, reason, action):
+    return dict(
+        status="blocked",
+        authorized=False,
+        historical=False,
+        steps=[step(name, "blocked", reason, next_action=action)],
+    )
+
+
 def evaluate(*args, **kwargs):
     try:
-        return check(*args, **kwargs)
+        result = check(*args, **kwargs)
     except ERRORS as exc:
-        reason = (
-            str(exc)
-            if isinstance(exc, Blocked)
-            else "invalid_or_missing_protected_input"
+        reason = "invalid_or_missing_protected_input"
+        if isinstance(exc, Blocked):
+            reason = str(exc)
+        elif traceability.ambiguous_requirement(exc):
+            reason = "ambiguous_requirement"
+        result = blocked(
+            "integrity",
+            reason,
+            "Check the protected inputs and exact binding before retrying",
         )
-        return dict(
-            status="blocked",
-            authorized=False,
-            historical=False,
-            steps=[step("integrity", "blocked", reason)],
-        )
+    return guidance(result)
 
 
-def output(result, as_json):
+def next_message(result):
+    row = result["next_step"]
+    return f"{row['step']} ({row['reason']}) · {row['owner']}: {row['next_action']}"
+
+
+def output(result, as_json, brief=False):
     if as_json:
         typer.echo(json.dumps(result, allow_nan=False))
     else:
@@ -470,7 +671,13 @@ def output(result, as_json):
                 f"Historical result at {result['evaluated_at']} · not a current check"
             )
         typer.echo(f"{result['status']} · prerequisites only · no write authority")
-        for row in result["steps"]:
+        if not result["historical"]:
+            typer.echo(f"Next: {next_message(result)}")
+        for row in [] if brief else result["steps"]:
+            if "eligible" in row:
+                typer.echo(
+                    f"Mandatory mappings eligible: {'yes' if row['eligible'] else 'no'}"
+                )
             typer.echo(
                 f"{row['step']}: {row['status']} ({row['reason']}) {row['owner']}: {row['next_action'] or '-'}"
             )
@@ -491,6 +698,16 @@ def preview(
     head: str | None = None,
     run_id: str | None = None,
     candidate_sha256: str | None = None,
+    brief: bool = typer.Option(
+        False,
+        "--brief",
+        help="Show only the verdict, next step and decision ID in text output.",
+    ),
+    require_mappings: bool = typer.Option(
+        False,
+        "--require-mappings",
+        help="Block if this action lacks mandatory requirement mappings.",
+    ),
     out: Path | None = None,
     as_json: bool = typer.Option(False, "--json"),
 ):
@@ -512,15 +729,17 @@ def preview(
                 issue,
                 workspace.revision(root, base, offline=True),
                 expected={k: v for k, v in expected.items() if v is not None},
+                require_mappings=require_mappings,
             )
     except ERRORS:
-        result = dict(
-            status="blocked",
-            authorized=False,
-            historical=False,
-            steps=[step("state", "blocked", "invalid_state_or_revision")],
+        result = guidance(
+            blocked(
+                "state",
+                "invalid_state_or_revision",
+                "Check the private state location and base revision",
+            )
         )
-    output(result, as_json)
+    output(result, as_json, brief)
 
 
 @app.command("replay")
@@ -534,10 +753,9 @@ def replay(
         with closing(evidence.readonly(out or observations.home())) as db:
             result = historical(db, decision_id)
     except ERRORS:
-        result = dict(
-            status="blocked",
-            authorized=False,
-            historical=False,
-            steps=[step("history", "blocked", "invalid_history")],
+        result = blocked(
+            "history",
+            "invalid_history",
+            "Check the decision ID and original private state",
         )
-    output(result, as_json)
+    output(guidance(result), as_json)

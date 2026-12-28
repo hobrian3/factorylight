@@ -482,7 +482,7 @@ def prerequisite(
 ):
     if action not in getattr(p, "decision_actions", ()):
         return
-    from .decisions import evaluate
+    from .decisions import evaluate, next_message
 
     expected = dict(
         grant_sha256=d["grant_hash"],
@@ -515,10 +515,7 @@ def prerequisite(
     if not preview:
         require(same_grant(repo, path, out, p, d), "Policy changed during decision")
     if not preview and p.enforce_decisions and result["status"] != "passed":
-        missing = next(row for row in result["steps"] if row["status"] != "passed")
-        raise Pending(
-            f"{action}: {missing['step']} {missing['reason']}. {missing['next_action']}"
-        )
+        raise Pending(f"{action}: {result['status']} · {next_message(result)}")
     return result
 
 
