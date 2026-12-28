@@ -55,7 +55,10 @@ Do not grant automation if semantic risk or missing evidence requires judgment.
 
 Use the [separate pilot](downstream-pilot.md) with approval. The controller
 requires classic protection, enforced admins, no bypass, no force pushes,
-conversation resolution, merge commits and app-bound checks. Use a plan
+conversation resolution, disabled deletion, merge commits and app-bound checks.
+The protection response must explicitly show empty user, team and App bypass lists.
+Missing fields block eligibility. Duplicate required check names across attempts
+also block. Obtain a new reviewed head instead of repeatedly rerunning a check. Use a plan
 supporting these features and selected deployment branches for environments.
 Reject unsupported rulesets and queues. Never change a stricter rule for adoption.
 
@@ -88,10 +91,12 @@ independent behavior checks and manual review where paths are insufficient.
 Use a dedicated single-repository App. Follow the [minimum grants and secret placement](downstream-pilot.md#limit-the-github-app-and-environment).
 Restrict `factorylight-merge` to the exact default branch **before** adding any secret.
 A runtime diagnostic cannot protect a key already exposed by a bad environment.
-Set the repository variable to `report`. Compare decisions to independent human
+Set the repository variable to `report`. Start with a new manual dispatch on
+the protected branch. Compare decisions to independent human
 judgments before considering narrow merge access. An explicit zero approval
 requirement is necessary for unattended merges. Otherwise wait for the required
-current-head approvals from authorized people. Never use the App as a reviewer.
+current-head approvals from people with confirmed repository write or admin access.
+Never use the App as a reviewer.
 
 ## Read and recover
 
@@ -124,9 +129,18 @@ Each conditional merge uses the verified head. GitHub must still enforce
 strict protection. The endpoint cannot atomically pin the base, label, policy,
 review state or variable. Disabling a variable cannot recall an in-flight request.
 On a lost reply, the controller reads GitHub, not runner files. It does not
-retry the PUT. A fresh runner lists open PRs and assesses current state again.
-Closed PRs leave the sweep. Inspect interrupted attempts separately. This is
-not a durable queue of requests or an exactly-once transport guarantee.
+retry the PUT. An uncertain result fails the controller. A per-PR hold or blocked
+decision does not fail a completed sweep. Inspect the summary, not just its exit code.
+
+Each automatic run needs a successful prior controller job on the default branch
+with the same caller. The check examines at most ten predecessors in the latest
+100 runs. It skips cancelled runs only when GitHub reports zero jobs. Missing
+history, a rerun, cancellation during execution or an unsuccessful controller
+stops the next automatic run. Inspect the previous operation first. Resume with
+a **new manual dispatch in report mode** after resolving uncertainty. A successful
+manual report starts a new chain. Restrict dispatch access to trusted operators.
+Fresh runners assess open PRs again. Closed PRs leave the sweep. The reported
+merge proves landed state, not actor identity or exactly-once transport.
 
 For emergencies [disable and recover](downstream-pilot.md#disable-and-recover).
 Remove only the generated files through review after coordinating replacement

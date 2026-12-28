@@ -116,7 +116,8 @@ def exercise(tmp_path, monkeypatch):
             base, head = head, base
         monkeypatch.setenv("BASE_SHA", base)
         monkeypatch.setenv("HEAD_SHA", head)
-        monkeypatch.setenv("GITHUB_SHA", head if problem == "stale" else merge)
+        event_sha = head if problem == "stale" else merge
+        monkeypatch.setenv("GITHUB_SHA", event_sha)
         passed = {"status": "passed", "exit_code": 0}
         n = len(json.loads(CASES))
         check = dict(
@@ -166,15 +167,23 @@ def exercise(tmp_path, monkeypatch):
             with pytest.raises(SystemExit) as exc:
                 exec(SCRIPT, {})
             assert exc.value.code == 1
-            assert (
-                summary.read_text()
-                == "FactoryLight could not confirm independent acceptance.\n"
+            assert summary.read_text() == (
+                "FactoryLight could not confirm independent acceptance.\n"
+                f"\nBASE_SHA: `{base}`\n\nHEAD_SHA: `{head}`\n\nGITHUB_SHA: `{event_sha}`\n"
+                "\nCheck the merge parents and reproduce the approved data cases in isolation.\n"
             )
         else:
             exec(SCRIPT, {})
             assert all(
                 s in summary.read_text()
-                for s in (base, head, merge, sha(PROFILE), sha(CASES))
+                for s in (
+                    base,
+                    head,
+                    merge,
+                    sha(PROFILE),
+                    sha(CASES),
+                    "does not authorize merging",
+                )
             )
         if problem in ("nonzero", "duplicate", "multiple", ""):
             pull, inspect, factory = calls

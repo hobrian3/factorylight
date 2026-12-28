@@ -57,6 +57,7 @@ class Context:
             in ("workflow_run", "workflow_dispatch", "schedule")
             and env["GITHUB_WORKFLOW_REF"] == f"{repo}/{RECONCILE}@{ref}"
             and env["GITHUB_JOB"] == "reconcile"
+            and env["GITHUB_RUN_ATTEMPT"] == "1"
             and env["FACTORYLIGHT_ACTION_REF"] == pin
             and env["FACTORYLIGHT_ACTION_REPOSITORY"] == "hobrian3/factorylight"
             and env["GH_TOKEN"].startswith("ghs_"),
@@ -441,6 +442,43 @@ def sweep(api):
     return rows
 
 
+def hosted_sweep(api, event):
+    # A cancelled or failed controller may have submitted a merge. Only an
+    # operator's new, read-only dispatch can resume after an unresolved run.
+    c = api.context
+    if c.mode == "report" and event == "workflow_dispatch":
+        authority(api)
+        return sweep(api)
+    recovery = (
+        "Inspect interrupted merges, then dispatch a new controller run in report mode"
+    )
+    runs = api.get(
+        "actions/workflows/factorylight-reconcile.yml/runs?per_page=100&page=1"
+    )["workflow_runs"]
+    # Coalesced events can have no job. Never skip a missing run or started job.
+    for sequence in range(c.sequence - 1, max(0, c.sequence - 11), -1):
+        previous = [row for row in runs if row["run_number"] == sequence]
+        require(len(previous) == 1, recovery)
+        run = previous[0]
+        require(run["status"] == "completed" and run["run_attempt"] == 1, recovery)
+        jobs = api.pages(f"actions/runs/{number(run['id'])}/attempts/1/jobs", "jobs")
+        if not jobs and run["conclusion"] == "cancelled":
+            continue
+        require(
+            run["conclusion"] == "success"
+            and run["head_branch"] == c.ref.removeprefix("refs/heads/")
+            and run["event"] in ("workflow_run", "workflow_dispatch", "schedule")
+            and len(jobs) == 1
+            and jobs[0]["name"] == "reconcile"
+            and jobs[0]["conclusion"] == "success"
+            and content(api, RECONCILE, sha(run["head_sha"]))
+            == render(c.pin, run["head_branch"])[RECONCILE],
+            recovery,
+        )
+        return sweep(api)
+    raise Hold("blocked", recovery)
+
+
 def main():
     started = time.monotonic()
     api = None
@@ -449,8 +487,10 @@ def main():
         api = GitHub(context)
         with TemporaryDirectory() as folder:
             os.environ["GH_CONFIG_DIR"] = folder
-            rows = sweep(api)
-    except (ValueError, TypeError, KeyError, IndexError, AttributeError, Hold):
+            rows = hosted_sweep(api, os.environ["GITHUB_EVENT_NAME"])
+    except Hold as exc:
+        rows = [result({}, "blocked", exc.reason)]
+    except (ValueError, TypeError, KeyError, IndexError, AttributeError):
         rows = [
             result(
                 {},
@@ -475,4 +515,5 @@ def main():
             f"\n{len(rows)} assessed, {report['api_calls']} API calls. Scheduled sweeps rotate priority.",
             file=out,
         )
-    return int(any(row["outcome"] in ("blocked", "uncertain") for row in rows))
+    # A held PR is a completed decision, not an interrupted controller.
+    return int(any(row["outcome"] == "uncertain" or "pr" not in row for row in rows))

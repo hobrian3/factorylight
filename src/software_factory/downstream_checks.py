@@ -19,6 +19,7 @@ def _bindings(protection, policy):
     if (
         protection["enforce_admins"]["enabled"] is not True
         or protection["allow_force_pushes"]["enabled"] is not False
+        or protection["allow_deletions"]["enabled"] is not False
         or protection["required_conversation_resolution"]["enabled"] is not True
         or required["strict"] is not True
         or not isinstance(contexts, list)
@@ -26,7 +27,7 @@ def _bindings(protection, policy):
     ):
         raise Hold(
             "blocked",
-            "Require strict checks, enforced admins, resolved conversations and no force pushes",
+            "Require strict checks, enforced admins, resolved conversations and no force pushes or deletion",
         )
     bindings = {}
     for check in checks:
@@ -49,12 +50,11 @@ def _bindings(protection, policy):
 
 def _review_count(settings):
     count = settings["required_approving_review_count"]
-    bypass = settings.get("bypass_pull_request_allowances", {})
+    bypass = settings["bypass_pull_request_allowances"]
     if (
         type(count) is not int
         or not 0 <= count <= 6
-        or not isinstance(bypass, dict)
-        or any(group != [] for group in bypass.values())
+        or bypass != {"users": [], "teams": [], "apps": []}
         or (count and settings["dismiss_stale_reviews"] is not True)
         or (
             not count
@@ -71,7 +71,7 @@ def _review_count(settings):
     return count
 
 
-def _reviews(pr, result, rows, count):
+def _reviews(pr, result, rows, count, get):
     head = pr["head"]["sha"]
     if result["headRefOid"] != head or result["baseRefOid"] != pr["base"]["sha"]:
         raise Hold("stale", "Refresh review evidence for the current base and head")
@@ -101,10 +101,33 @@ def _reviews(pr, result, rows, count):
         raise Hold("human_review", "Resolve requested changes before merge")
     if decision is None and count == 0:
         return
-    if decision != "APPROVED" or len(approved_users(rows, {"head": head}, pr)) < max(
-        1, count
-    ):
+    users = approved_users(rows, {"head": head}, pr)
+    if decision != "APPROVED" or len(users) < max(1, count):
         raise Hold("waiting", "Wait for fresh human approvals on the current head")
+    # GitHub's aggregate decision may include bots. Association is not permission.
+    for row in reversed(rows):
+        user = row["user"]
+        if user["id"] not in users:
+            continue
+        login = user["login"]
+        if not re.fullmatch("[A-Za-z0-9_-]{1,100}", login):
+            raise Hold("blocked", "Unknown human reviewer")
+        access = get(f"collaborators/{login}/permission")
+        person = access["user"]
+        if (
+            person["id"] != user["id"]
+            or person["login"] != login
+            or person["type"] != "User"
+            or access["permission"] not in ("admin", "write")
+        ):
+            raise Hold(
+                "blocked", "Confirm human reviewer identity and write permission"
+            )
+        users.remove(user["id"])
+        count -= 1
+        if count <= 0:
+            return
+    raise Hold("blocked", "Missing human review permission evidence")
 
 
 def _required_checks(pages, head, bindings):
@@ -115,7 +138,7 @@ def _required_checks(pages, head, bindings):
                 "blocked", "A commit status conflicts with a required check name"
             )
     selected = {}
-    for check in pages(f"commits/{head}/check-runs", "check_runs"):
+    for check in pages(f"commits/{head}/check-runs?filter=all", "check_runs"):
         name = check["name"]
         if name.casefold() not in names:
             continue
@@ -151,7 +174,7 @@ def protected_checks(get, pages, review, policy: Policy, pr: dict) -> dict[str, 
             raise Hold("blocked", "Rulesets and merge queues require manual review")
         bindings = _bindings(protection, policy)
         count = _review_count(protection["required_pull_request_reviews"])
-        _reviews(pr, review(number), pages(f"pulls/{number}/reviews"), count)
+        _reviews(pr, review(number), pages(f"pulls/{number}/reviews"), count, get)
         checks = _required_checks(pages, head, bindings)
         return verify_proof(
             get, pages, policy, pr, checks[policy.check_name], pr["merge_commit_sha"]

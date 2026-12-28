@@ -251,15 +251,15 @@ def test_both_grants_and_idempotent_restart(
         ),
         (lambda s: s.routes["git/commits/" + MERGE]["parents"].reverse(), "stale"),
         (
-            lambda s: s.routes[f"commits/{HEAD}/check-runs"]["check_runs"][0].update(
-                conclusion="failure"
-            ),
+            lambda s: s.routes[f"commits/{HEAD}/check-runs?filter=all"]["check_runs"][
+                0
+            ].update(conclusion="failure"),
             "failed",
         ),
         (
-            lambda s: s.routes[f"commits/{HEAD}/check-runs"]["check_runs"][1].update(
-                conclusion="cancelled"
-            ),
+            lambda s: s.routes[f"commits/{HEAD}/check-runs?filter=all"]["check_runs"][
+                1
+            ].update(conclusion="cancelled"),
             "failed",
         ),
         (lambda s: s.routes["actions/runs/501"].update(run_attempt=3), "stale"),
@@ -398,7 +398,89 @@ def test_rate_limit_and_budget(remote, monkeypatch):
     assert reconcile(runner, 1)["outcome"] == "blocked" and not remote.writes
 
 
+def prior(remote, conclusion="success"):
+    remote.context = replace(remote.context, sequence=2)
+    remote.routes["actions/workflows/factorylight-reconcile.yml/runs"] = dict(
+        workflow_runs=[
+            dict(
+                id=91,
+                run_number=1,
+                run_attempt=1,
+                head_branch="main",
+                head_sha=BASE,
+                event="schedule",
+                status="completed",
+                conclusion=conclusion,
+            )
+        ]
+    )
+    remote.routes["actions/runs/91/attempts/1/jobs"] = dict(
+        total_count=1, jobs=[dict(name="reconcile", conclusion=conclusion)]
+    )
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled", "timed_out", None])
+def test_restart_unconfirmed_put(remote, conclusion):
+    remote.loss = "before"
+    assert reconcile(remote.runner(), 1)["outcome"] == "uncertain"
+    prior(remote, conclusion)
+    remote.loss = None
+    with pytest.raises(Hold):
+        controller.hosted_sweep(remote.runner(), "schedule")
+    assert len(remote.writes) == 1
+    remote.context = replace(remote.context, mode="report")
+    remote.routes[VARIABLE]["value"] = "report"
+    assert (
+        controller.hosted_sweep(remote.runner(), "workflow_dispatch")[0]["outcome"]
+        == "eligible"
+    )
+    assert len(remote.writes) == 1
+
+
+def test_coalesced_run_without_jobs(remote):
+    prior(remote)
+    remote.context = replace(remote.context, sequence=3)
+    runs = remote.routes["actions/workflows/factorylight-reconcile.yml/runs"][
+        "workflow_runs"
+    ]
+    runs.append(
+        dict(
+            id=92,
+            run_number=2,
+            run_attempt=1,
+            status="completed",
+            conclusion="cancelled",
+        )
+    )
+    remote.routes["actions/runs/92/attempts/1/jobs"] = dict(total_count=0, jobs=[])
+    assert (
+        controller.hosted_sweep(remote.runner(), "schedule")[0]["outcome"] == "merged"
+    )
+    assert len(remote.writes) == 1
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(run_attempt=2),
+        dict(run_number=0),
+        dict(head_branch="other"),
+        dict(status="in_progress"),
+        dict(event="pull_request"),
+    ],
+)
+def test_untrusted_controller_predecessor(remote, change):
+    prior(remote)
+    remote.routes["actions/workflows/factorylight-reconcile.yml/runs"]["workflow_runs"][
+        0
+    ].update(change)
+    with pytest.raises(Hold):
+        controller.hosted_sweep(remote.runner(), "workflow_dispatch")
+    assert not remote.writes
+
+
 def test_action_environment_and_summary(remote, tmp_path, monkeypatch, capsys):
+    prior(remote)
     c = remote.context
     env = dict(
         GITHUB_REPOSITORY=c.repo,
@@ -409,7 +491,8 @@ def test_action_environment_and_summary(remote, tmp_path, monkeypatch, capsys):
         GITHUB_WORKFLOW_REF=f"{c.repo}/{RECONCILE}@{c.ref}",
         GITHUB_JOB="reconcile",
         GITHUB_WORKFLOW_SHA=BASE,
-        GITHUB_RUN_NUMBER="1",
+        GITHUB_RUN_NUMBER="2",
+        GITHUB_RUN_ATTEMPT="1",
         FACTORYLIGHT_ACTION_REF=PIN,
         FACTORYLIGHT_ACTION_REPOSITORY="hobrian3/factorylight",
         FACTORYLIGHT_PIN=PIN,
@@ -420,6 +503,7 @@ def test_action_environment_and_summary(remote, tmp_path, monkeypatch, capsys):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     for key, value in [
+        ("GITHUB_RUN_ATTEMPT", "2"),
         ("GITHUB_REF", "refs/heads/topic"),
         ("GITHUB_WORKFLOW_REF", "other"),
         ("GITHUB_EVENT_NAME", "pull_request_target"),

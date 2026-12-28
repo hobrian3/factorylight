@@ -134,7 +134,7 @@ an owner-wide installation, PAT, personal credentials or bypass privileges.
 
 | Repository permission | Report | Merge | Purpose |
 | --- | --- | --- | --- |
-| Metadata | Read | Read | Repository identity |
+| Metadata | Read | Read | Repository identity and reviewer permission |
 | Pull requests | Read | Read | PR state and file list |
 | Actions | Read | Read | Caller, run, attempt and jobs |
 | Checks | Read | Read | Check identity and conclusion |
@@ -169,8 +169,9 @@ protection is unavailable or if another workflow could obtain the key.
 
 ## Run the trial and measure it
 
-1. Land report mode through review. Observe a completed PR run, scheduled
-   reconciliation or approved manual dispatch on the default branch. Confirm
+1. Land report mode through review. Inspect any interrupted controller runs.
+   Start with an approved new manual dispatch in report mode on the default
+   branch. Never rerun an older controller attempt. Confirm
    that the controller did not change any PR or ref. Record protection gaps.
 2. With separate approval, disable reconciliation and stage `mode = "merge"`
    in the reviewed policy while the App remains read-only. Keep the repository
@@ -220,7 +221,11 @@ cases. Never claim live qualification from fixtures or a green workflow alone.
    approval before a fresh decision. The merge API guards the head SHA, not
    the base SHA or target branch. Prevent competing retargets during the trial.
    Never substitute a client check for strict server protection.
-4. Restore read-only grants through review. For full rollback,
+4. Restore read-only grants through review. After resolving every uncertain
+   operation, resume with an approved **new** manual report dispatch. Automatic
+   runs require a successful predecessor. Verify the protected caller, prior
+   job and controller summary before considering renewed write authority.
+   For full rollback,
    remove controller credentials and installation. Restore the prior policy
    and callers through an approved PR only if the maintenance path permits it.
    Otherwise leave the controller disabled and escalate. Coordinate changes first

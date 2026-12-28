@@ -147,13 +147,19 @@ jobs:
               require(set(counts) == {'passed', 'total'})
               require(all(type(n) is int and n == len(cases) for n in counts.values()))
               return (f'FactoryLight 0.20.0 passed {len(cases)} independent data cases on `{merge}`.\n\n'
-                      f'Base `{base}` · head `{head}`\n\nProfile `{digest(raw)}` · cases `{digest(fixture)}`\n')
+                      f'Base `{base}` · head `{head}`\n\nProfile `{digest(raw)}` · cases `{digest(fixture)}`\n\n'
+                      'Check native CI and the separate merge decision. Acceptance does not authorize merging.\n')
 
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               try:
                   summary.write(verify())
               except Exception:
                   summary.write('FactoryLight could not confirm independent acceptance.\n')
+                  for key in ('BASE_SHA', 'HEAD_SHA', 'GITHUB_SHA'):
+                      value = os.environ.get(key, '')
+                      if re.fullmatch('[0-9a-f]{40}', value):
+                          summary.write(f'\n{key}: `{value}`\n')
+                  summary.write('\nCheck the merge parents and reproduce the approved data cases in isolation.\n')
                   raise SystemExit(1) from None
           PY
       - name: FactoryLight verified ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} ${{ github.sha }}

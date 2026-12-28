@@ -93,6 +93,9 @@ def test_controller_idempotent_and_custom_policy(repo, ci):
     assert json.loads(ci(*args, "--check"))["rollout"]["workflow_id"] == 42
     ci(*CONFIRM, "--controller", "--write", code=2)
     (repo / POLICY).write_bytes(custom.replace(b'"report"', b'"merge"'))
+    (repo / VERIFY).unlink()
+    ci(*CONFIRM, "--write", code=2)
+    assert not (repo / VERIFY).exists()
     (repo / RECONCILE).unlink()
     ci(*args, "--write", code=2)
     assert not (repo / RECONCILE).exists()

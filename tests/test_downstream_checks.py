@@ -33,6 +33,7 @@ def checks_fixture(policy, pr):
     protection = {
         "enforce_admins": {"enabled": True},
         "allow_force_pushes": {"enabled": False},
+        "allow_deletions": {"enabled": False},
         "required_conversation_resolution": {"enabled": True},
         "required_status_checks": {
             "strict": True,
@@ -51,7 +52,10 @@ def checks_fixture(policy, pr):
         **proof_fixture(policy, pr, checks[0], pr["merge_commit_sha"]),
         f"branches/{branch}/protection": protection,
         f"rules/branches/{branch}": [],
-        f"commits/{head}/check-runs": {"total_count": 2, "check_runs": checks},
+        f"commits/{head}/check-runs?filter=all": {
+            "total_count": 2,
+            "check_runs": checks,
+        },
         f"commits/{head}/statuses": [],
         f"pulls/{pr['number']}/reviews": [],
     }
@@ -69,7 +73,7 @@ _APPROVAL = {
     "state": "APPROVED",
     "commit_id": _HEAD,
     "author_association": "MEMBER",
-    "user": {"id": 14, "type": "User"},
+    "user": {"id": 14, "type": "User", "login": "alice"},
 }
 
 
@@ -92,6 +96,10 @@ def case():
     }
     api, review = checks_fixture(policy, pr)
     protection = api["branches/stable%2F1/protection"]
+    for login, uid in [("alice", 14), ("bob", 15)]:
+        api[f"collaborators/{login}/permission"] = dict(
+            user=dict(id=uid, login=login, type="User"), permission="write"
+        )
 
     def pages(path, key=None):
         return api[path][key] if key else api[path]
@@ -108,7 +116,7 @@ def case():
         protection=protection,
         required=protection["required_status_checks"],
         settings=protection["required_pull_request_reviews"],
-        checks=api[f"commits/{_HEAD}/check-runs"]["check_runs"],
+        checks=api[f"commits/{_HEAD}/check-runs?filter=all"]["check_runs"],
         rows=api["pulls/42/reviews"],
     )
 
@@ -118,6 +126,37 @@ def held(case, outcome="blocked"):
         case.run()
     assert error.value.outcome == outcome
     assert error.value.reason
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("allow_deletions", {"enabled": True}),
+        ("allow_deletions", {}),
+        ("allow_deletions", None),
+        ("bypass_pull_request_allowances", None),
+        ("bypass_pull_request_allowances", {"apps": []}),
+    ],
+)
+def test_partial_controls(case, field, value):
+    obj = case.settings if field.startswith("bypass") else case.protection
+    if value is None:
+        del obj[field]
+    else:
+        obj[field] = value
+    held(case)
+
+
+@pytest.mark.parametrize("permission", ["read", "none", "unrecognized", None])
+def test_bot_and_read_only_member_are_not_a_human_grant(case, permission):
+    case.settings["required_approving_review_count"] = 1
+    case.review["reviewDecision"] = "APPROVED"
+    case.rows.extend([_APPROVAL, {**_APPROVAL, "user": {"id": 56, "type": "Bot"}}])
+    access = case.api["collaborators/alice/permission"]
+    access["permission"] = permission
+    held(case)
+    access.update(permission="admin", user=dict(id=16, login="alice", type="User"))
+    held(case)
 
 
 def test_zero_reviews_still_requires_proof(case):
@@ -242,7 +281,7 @@ def test_distinct_current_humans_and_aggregate_decision(case):
     case.rows.extend([_APPROVAL, deepcopy(_APPROVAL)])
     case.review["reviewDecision"] = "APPROVED"
     held(case, "waiting")
-    case.rows.append({**_APPROVAL, "user": {"id": 15, "type": "User"}})
+    case.rows.append({**_APPROVAL, "user": {"id": 15, "type": "User", "login": "bob"}})
     assert case.run()["run_id"] == 501
     case.review["reviewDecision"] = "REVIEW_REQUIRED"
     held(case, "waiting")

@@ -26,6 +26,7 @@ flowchart TD
   D --> J[GitHub job and attempt metadata]
   J --> R[Protected controller on default branch]
   Timer[Schedule or manual dispatch] --> R
+  History[Previous controller outcome or manual report recovery] --> R
   Rules[Protected policy and repository grant] --> R
   GitHub[Current PR, protection, CI and reviews] --> R
   R --> Report[Decision and next action]
@@ -63,6 +64,10 @@ Read-only verification evaluates the exact ordered parent pair. Passing a job is
 not authorization. Recheck the current authority, policy, evidence and ownership
 before every conditional write. Never broaden a policy with proposed inputs.
 Never request administrator bypass, modify protections or merge on missing proof.
+Require explicit deletion and bypass controls and verify each counted human's
+write permission. Stop automatic writes after interrupted or uncertain execution.
+Use the previous hosted run and job, not a local receipt. A new manual report
+can restart the chain after operator inspection.
 
 ## Verification
 

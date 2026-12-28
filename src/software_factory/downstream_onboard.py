@@ -309,6 +309,17 @@ def onboard_ci(
             raise ValueError(
                 f"Review conflicting or ambiguous files before writing: {ambiguous + conflicts}"
             )
+        if (
+            not controller
+            and files[VERIFY] == "missing"
+            and (
+                _read(repo, Path(POLICY)) is not None
+                or _read(repo, Path(RECONCILE)) is not None
+            )
+        ):
+            raise ValueError(
+                "Check the existing installation with --controller before restoring verification"
+            )
         if rollout.get("mode") == "merge" and "missing" in files.values():
             raise ValueError("Restore report mode before installing missing workflows")
         for name, state in files.items():
