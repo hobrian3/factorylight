@@ -392,7 +392,13 @@ def test_python_patch_mismatch(factory, recorded, monkeypatch):
     assert "private-value" not in factory("replay", recorded.name, code=2)
 
 
-def test_resolution_compatibility_fails_closed(monkeypatch):
+@pytest.fixture
+def mapping_reader(monkeypatch):
+    # The advisory PR image supplies base metadata, not the candidate wheel.
+    monkeypatch.setattr(replay, "version", lambda name: "0.20.0")
+
+
+def test_resolution_compatibility_fails_closed(monkeypatch, mapping_reader):
     receipt = {
         "harness": {
             "sha256": "c22281e97bec7d32cb0926e650a782afc520306e949114f7a6135a5cccee0149"
@@ -431,7 +437,7 @@ def historical(version="0.19.0", fingerprint=MAPPING_V1):
         ("0.19.0", MAPPING_V1, False),
     ],
 )
-def test_mapping_transition(version, fingerprint, legacy):
+def test_mapping_transition(mapping_reader, version, fingerprint, legacy):
     manifest = historical(version, fingerprint)
     if legacy:
         assert not replay.matching_harness(manifest)
@@ -450,7 +456,7 @@ def test_mapping_transition(version, fingerprint, legacy):
 
 
 @pytest.mark.parametrize("mapping", [None, {}, {"version": 1}, {"version": 2}, []])
-def test_mapping_transition_rejects_malformed_history(mapping):
+def test_mapping_transition_rejects_malformed_history(mapping_reader, mapping):
     assert not replay.matching_harness(dict(historical(), requirements=mapping))
 
 
@@ -467,13 +473,21 @@ def test_mapping_transition_rejects_malformed_history(mapping):
         ("0.20.0", MAPPING_V1),
     ],
 )
-def test_mapping_transition_rejects_unqualified_sources(version, fingerprint):
+def test_mapping_transition_rejects_unqualified_sources(
+    mapping_reader, version, fingerprint
+):
     assert not replay.matching_harness(
         historical(version, fingerprint), allow_legacy=True
     )
 
 
-def test_mapping_transition_rejects_target_drift(monkeypatch):
+def test_mapping_transition_with_installed_metadata():
+    installed = replay.version("software-factory")
+    assert installed in {"0.19.0", "0.20.0"}
+    assert replay.matching_harness(historical()) is (installed == "0.20.0")
+
+
+def test_mapping_transition_rejects_target_drift(monkeypatch, mapping_reader):
     manifest = historical()
     assert replay.matching_harness(manifest)
     with monkeypatch.context() as patch:
