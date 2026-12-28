@@ -65,7 +65,7 @@ app.add_typer(decisions.app, name="decision")
 app.command("trace")(trace)
 app.add_typer(improvements.app, name="improvements")
 app.add_typer(issue_intake.app, name="issues")
-app.add_typer(maintenance.app, name="maintenance")
+app.add_typer(maintenance.commands(), name="maintenance")
 app.command()(updates.update)
 evaluations = typer.Typer(
     help="Measure review quality against isolated reference cases."

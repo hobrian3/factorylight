@@ -11,7 +11,6 @@ from typing import Literal
 
 from pydantic import Field, JsonValue, model_validator
 
-from ..harness.requirements import unique_object
 from ..models import Model
 from ..workspace import git
 from .architecture import _markdown
@@ -191,6 +190,8 @@ def _finite_float(text):
 
 
 def _verify(example, code, output):
+    from ..harness.requirements import unique_object
+
     if code in (125, 126, 127) or code < 0:
         return "unverified", "runtime_unavailable"
     if code:

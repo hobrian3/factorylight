@@ -48,6 +48,8 @@ def schema(db):
 
 
 def store(db, result, kind):
+    from . import cleanup
+
     cleanup.capture(db, result)
     data = json.dumps(result, sort_keys=True)
     db.execute(
@@ -58,6 +60,8 @@ def store(db, result, kind):
 
 
 def integrity_failure(db, report, result):
+    from . import cleanup
+
     evidence = result["test_integrity"]
     if evidence["decision"] != "failed":
         return
@@ -390,5 +394,8 @@ def candidate(root, base, selection, result, *, version=rules.VERSION):
     return evidence
 
 
-from . import cleanup as cleanup  # noqa: E402
-from . import comparison as comparison  # noqa: E402
+def commands():
+    # Only the CLI needs these decorators. Isolated rule scans need neither worker.
+    from . import cleanup, comparison  # noqa: F401
+
+    return app
