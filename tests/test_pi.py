@@ -131,7 +131,8 @@ def test_cancellation(tmp_path):
 @pytest.fixture
 def pi_endpoint(tmp_path, monkeypatch):
     root = tmp_path / "state/pi"
-    root.mkdir(parents=True)
+    root.parent.mkdir(mode=0o700)
+    root.mkdir(mode=0o700)
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -219,6 +220,7 @@ with urllib.request.urlopen(os.environ["FACTORY_COMPLETION"],data=payload,timeou
 
 def test_pi_wire(tmp_path, pi_endpoint, monkeypatch):
     out = tmp_path / "state"
+    assert out.stat().st_mode & 0o077 == 0
     monkeypatch.setenv("UNRELATED_MARKER", "PRIVATE_MARKER_123")
     approved = pi.runtime(out)[3]
     reviewer = pi.PiReviewer("physical-test", out=out, approved=approved)
