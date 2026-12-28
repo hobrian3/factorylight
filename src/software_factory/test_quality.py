@@ -69,15 +69,18 @@ def flags(source, *, integrity=False, baseline=None):
     except (SyntaxError, RecursionError, ValueError):
         return ["invalid_test_source"]
     warnings = set()
+    tests = list(_tests(tree))
     if baseline is not None:
         try:
             if isinstance(baseline, bytes):
                 baseline = baseline.decode("utf-8")
-            if _assertions(ast.parse(baseline)) - _assertions(tree):
+            original = ast.parse(baseline)
+            if len(tests) < len(list(_tests(original))):
+                warnings.add("removed_tests")
+            if _assertions(original) - _assertions(tree):
                 warnings.add("assertion_removed_or_changed")
         except (SyntaxError, RecursionError, ValueError):
             warnings.add("assertion_comparison_unavailable")
-    tests = list(_tests(tree))
     if not tests:
         warnings.add("no_tests_found")
     seen = set()
@@ -152,3 +155,105 @@ def flags(source, *, integrity=False, baseline=None):
                 "exit_only_check_behavior" if exit_check else "no_meaningful_assertion"
             )
     return sorted(warnings)
+
+
+def verification_findings(baseline, candidate) -> list[str]:
+    """Summarize recorded observations, never diagnostic text or case identities."""
+    findings = set()
+    static = {"removed_tests", "assertion_removed_or_changed", "skipped_verification"}
+    for issues in candidate.get("test_quality_flags", {}).values():
+        findings.update(static.intersection(issues))
+        if {
+            "no_meaningful_assertion",
+            "exit_only_check_behavior",
+            "length_only_check_payload_and_order",
+        }.intersection(issues):
+            findings.add("weak_assertion")
+
+    affected = candidate.get("test_integrity", {}).get("affected", {})
+    if affected.get("missing"):
+        findings.add("previously_passing_test_missing")
+    if affected.get("skipped") or affected.get("teardown_skipped"):
+        findings.add("skipped_checks")
+    observed = candidate.get("pytest", {})
+    if observed.get("reason") == "inconsistent_report":
+        # The parser rejects malformed phases and conflicting exit codes alike.
+        findings.add("inconsistent_pytest_report")
+    if observed.get("exit_code") == 5:
+        findings.add("empty_test_run")
+    if observed.get("status") == "complete" and "cases" in observed:
+        cases = observed["cases"]
+        counts = Counter(cases.values())
+        if not cases:
+            findings.add("empty_test_run")
+        failures = {"failed", "strict_xpass", "setup_failed", "teardown_failed"}
+        if ("counts" in observed and counts != observed["counts"]) or (
+            observed.get("exit_code") == 0 and failures.intersection(cases.values())
+        ):
+            findings.add("contradictory_evidence")
+        if counts["skipped"] or counts["teardown_skipped"]:
+            findings.add("skipped_checks")
+        previous = (baseline or {}).get("pytest", {})
+        if (
+            previous.get("status") == "complete"
+            and previous.get("runtime_sha256")
+            and previous["runtime_sha256"] == observed.get("runtime_sha256")
+            and any(
+                status == "passed" and key not in cases
+                for key, status in previous.get("cases", {}).items()
+            )
+        ):
+            findings.add("previously_passing_test_missing")
+
+    passed = candidate.get("status") == "passed"
+    if passed and candidate.get("exit_code", 0) != 0:
+        findings.add("contradictory_evidence")
+    acceptance = candidate.get("acceptance", candidate)
+    status = acceptance.get("status")
+    if passed and status in ("failed", "timeout"):
+        findings.add("contradictory_evidence")
+    counts = acceptance.get("checks")
+    if counts is not None:
+        if counts.get("skipped"):
+            findings.add("skipped_checks")
+        if not any(counts.values()) and status in ("passed", "failed"):
+            findings.add("empty_test_run")
+        if status == "passed" and counts.get("failed"):
+            findings.add("contradictory_evidence")
+
+    for check in candidate.get("project_checks", []):
+        status = check.get("status")
+        if status == "skipped":
+            findings.add("skipped_checks")
+        required = check.get("required", True)
+        if passed and required and status in ("failed", "timeout", "skipped"):
+            findings.add("contradictory_evidence")
+        if status == "passed" and check.get("exit_code", 0) != 0:
+            findings.add("contradictory_evidence")
+        details = check.get("checks", {})
+        if check.get("name") == "data":
+            total = details.get("total")
+            successes = details.get("passed")
+            if total == 0:
+                findings.add("empty_test_run")
+            if (
+                total is not None
+                and successes is not None
+                and (successes > total or status == "passed" and successes != total)
+            ):
+                findings.add("contradictory_evidence")
+            if "cases" not in details:
+                continue
+            details = details["cases"]
+            if total == len(details) and successes is not None:
+                if successes != sum(v == "passed" for v in details.values()):
+                    findings.add("contradictory_evidence")
+        elif check.get("name") != "browser":
+            continue
+        elif "checks" in check and not details and status in ("passed", "failed"):
+            findings.add("empty_test_run")
+        if "skipped" in details.values():
+            findings.add("skipped_checks")
+        if status == "passed" and any(value != "passed" for value in details.values()):
+            findings.add("contradictory_evidence")
+    return sorted(findings)

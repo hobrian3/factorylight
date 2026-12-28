@@ -247,6 +247,34 @@ def history(folder, db, decision_id, replay):
     return dict(record, decision_id=decision_id, historical=True)
 
 
+def current_receipt(folder, db, decision_id, run_id, local, policy_sha256):
+    """Validate stored provenance again, independently of the historical verdict."""
+    record = history(folder, db, decision_id, True)
+    receipt = Receipt.model_validate(record["receipt"])
+    require(
+        record["local"] == local and receipt.run_id == run_id,
+        "source_mismatch",
+    )
+    require(receipt.policy_sha256 == policy_sha256, "policy_mismatch")
+    raw = read(folder / f"{receipt.receipt_id}.json", protected=True, limit=16384)
+    require(digest(raw) == record["receipt_sha256"], "receipt_mismatch")
+    require(
+        producer_key(folder, receipt, raw) == record.get("producer_key_sha256"),
+        "signer_changed",
+    )
+    return record, receipt
+
+
+def current_result(folder, rules, record, receipt, clock):
+    pointer = folder / f"current-{rules.target}={receipt.stage}.sha256"
+    require(
+        read(pointer, protected=True, limit=65).strip()
+        == record["receipt_sha256"].encode(),
+        "not_current",
+    )
+    return evaluate(rules, receipt, Evidence.model_validate(record["evidence"]), clock)
+
+
 def readiness_report(folder, db, run_id, policy, decisions, fixture):
     require(0 < len(decisions) <= 64, "invalid_decision_count")
     require(policy.absolute().parent == folder, "unprotected_policy")
@@ -260,19 +288,10 @@ def readiness_report(folder, db, run_id, policy, decisions, fixture):
     records = {}
     builds = set()
     for decision_id in decisions:
-        record = history(folder, db, decision_id, True)
-        receipt = Receipt.model_validate(record["receipt"])
-        require(
-            record["local"] == local and receipt.run_id == run_id, "source_mismatch"
+        record, receipt = current_receipt(
+            folder, db, decision_id, run_id, local, digest(raw_policy)
         )
-        require(receipt.policy_sha256 == digest(raw_policy), "policy_mismatch")
         require(receipt.stage not in records, "duplicate_stage")
-        raw = read(folder / f"{receipt.receipt_id}.json", protected=True, limit=16384)
-        require(digest(raw) == record["receipt_sha256"], "receipt_mismatch")
-        require(
-            producer_key(folder, receipt, raw) == record.get("producer_key_sha256"),
-            "signer_changed",
-        )
         if receipt.artifact_sha256:
             builds.add((receipt.artifact_sha256, receipt.build_ref))
         records[receipt.stage] = (record, receipt)
@@ -292,15 +311,7 @@ def readiness_report(folder, db, run_id, policy, decisions, fixture):
             )
             continue
         record, receipt = records[stage.id]
-        pointer = folder / f"current-{rules.target}={stage.id}.sha256"
-        require(
-            read(pointer, protected=True, limit=65).strip()
-            == record["receipt_sha256"].encode(),
-            "not_current",
-        )
-        result = evaluate(
-            rules, receipt, Evidence.model_validate(record["evidence"]), clock
-        )
+        result = current_result(folder, rules, record, receipt, clock)
         stages.append(
             dict(
                 stage=stage.id,

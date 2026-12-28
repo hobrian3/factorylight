@@ -20,14 +20,16 @@ def digest(data):
     return sha(json.dumps(data, sort_keys=True).encode())
 
 
+def finding_key(finding, policy):
+    cause = digest([finding[k] for k in ("rule", "path", "symbol")])
+    return cause, digest([cause, policy, finding.get("after"), finding.get("retained")])
+
+
 def capture(db, result):
     for finding in result["findings"]:
         if finding["change"] in ("resolved", "pre_existing"):
             continue
-        cause = digest([finding[k] for k in ("rule", "path", "symbol")])
-        identity = digest(
-            [cause, result["policy"], finding.get("after"), finding.get("retained")]
-        )
+        cause, identity = finding_key(finding, result["policy"])
         db.execute(
             "UPDATE cleanup_findings SET status='superseded' WHERE owner=? AND cause=? AND id!=? AND status='observed'",
             (result["repository"], cause, identity),
@@ -267,12 +269,113 @@ def enqueue(db, out, repo, key, data):
     return run.path.name
 
 
+def improvement(db, repo, owner, key, action):
+    """Confirm an observation at HEAD or check its disappearance. Never enqueue it."""
+    row = db.execute(
+        """SELECT f.body, f.status, i.proposal, i.resolved FROM cleanup_findings f
+        LEFT JOIN maintenance_improvements i USING(owner,id) WHERE f.owner=? AND f.id=?""",
+        (owner, key),
+    ).fetchone()
+    require(row and row[1] == "observed", "Select an active observation")
+    finding = json.loads(row[0])
+    require(finding.get("source") == "deterministic", "Require a static finding")
+    proposal = json.loads(row[2]) if row[2] and not row[3] else None
+    head = workspace.revision(repo)
+    config, policy = rules.policy(repo, head)
+    require(policy == finding["policy"], "Maintenance policy changed")
+    base = None
+    if action == "rescan":
+        require(proposal, "Confirm this finding first")
+        require(
+            finding["rule"] not in ("TEST_COPY", "TEST_COPY_CROSS"),
+            "Use separate retirement review and replacement coverage checks",
+        )
+        base = proposal["revision"]
+        workspace.git(repo, "merge-base", "--is-ancestor", base, head)
+    evidence = rules.compare(repo, owner, base, head, config, policy)
+    require(evidence["status"] in ("reported", "failed"), "Incomplete rescan")
+    matches = [
+        item for item in evidence["findings"] if finding_key(item, policy)[1] == key
+    ]
+    if action == "confirm":
+        require(len(matches) == 1, "Finding not reproduced at HEAD")
+        item = matches[0]
+        proposal = proposal or dict(
+            id=key,
+            revision=head,
+            policy=policy,
+            scope=[item["path"]],
+            finding=item,
+            verification=(
+                "Review replacement coverage through the separate retirement procedure."
+                if item["rule"] in ("TEST_COPY", "TEST_COPY_CROSS")
+                else "Rescan this rule and preserve independent behavior checks."
+            ),
+        )
+    else:
+        require(
+            len(matches) == 1 and matches[0]["change"] == "resolved",
+            "Finding still present or changed. Inspect the current assessment.",
+        )
+        require(
+            workspace.git(
+                repo, "ls-tree", "-z", head, "--", finding["path"]
+            ).startswith((b"100644 blob ", b"100755 blob ")),
+            "File removal requires separate review",
+        )
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        require(
+            db.execute(
+                "SELECT body,status FROM cleanup_findings WHERE owner=? AND id=?",
+                (owner, key),
+            ).fetchone()
+            == row[:2]
+            and workspace.revision(repo) == head,
+            "Observation or HEAD changed",
+        )
+        if action == "confirm":
+            db.execute(
+                """INSERT INTO maintenance_improvements VALUES(?,?,?,NULL)
+                ON CONFLICT(owner,id) DO UPDATE SET proposal=excluded.proposal,resolved=NULL
+                WHERE maintenance_improvements.resolved IS NOT NULL""",
+                (owner, key, json.dumps(proposal)),
+            )
+            stored = db.execute(
+                "SELECT proposal FROM maintenance_improvements WHERE owner=? AND id=?",
+                (owner, key),
+            ).fetchone()
+            return dict(status="proposed", proposal=json.loads(stored[0]))
+        require(
+            db.execute(
+                "UPDATE maintenance_improvements SET resolved=? WHERE owner=? AND id=? AND proposal=? AND resolved IS NULL",
+                (head, owner, key, row[2]),
+            ).rowcount,
+            "Proposal changed",
+        )
+        db.execute(
+            "UPDATE cleanup_findings SET status='resolved' WHERE owner=? AND id=?",
+            (owner, key),
+        )
+    return dict(status="resolved", proposal=proposal, resolved=head)
+
+
 def handle(db, out, repo, action, key, plan, verification, fixtures, reviewer, retire):
     owner = observations.repository_id(repo)
     require(owner, "Use a Git checkout")
     schema(db)
+    if action in ("confirm", "rescan"):
+        return improvement(db, repo, owner, key, action)
     if action == "list":
         return dict(
+            improvements=[
+                dict(proposal=json.loads(body), resolved=head, observation=state)
+                for body, head, state in db.execute(
+                    """SELECT i.proposal,i.resolved,f.status FROM maintenance_improvements i
+                    JOIN cleanup_findings f USING(owner,id) WHERE i.owner=? ORDER BY i.rowid DESC LIMIT 100""",
+                    (owner,),
+                )
+            ],
             observations=[
                 dict(id=i, status=status, **json.loads(body))
                 for i, status, body in db.execute(
@@ -418,7 +521,7 @@ def cleanup(
     reviewer: str | None = None,
     retire: list[str] | None = typer.Option(None, "--retire"),
 ):
-    """List, propose, repair-link, inspect, dismiss, approve, revoke, queue, draft or resolve. Draft publishes an approved link repair only."""
+    """List, confirm, rescan, propose, repair-link, inspect, dismiss, approve, revoke, queue, draft or resolve. Confirm and rescan are advisory only."""
     from ..issue_delivery import Hold, external
 
     try:

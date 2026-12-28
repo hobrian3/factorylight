@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlencode
 
-from .. import github, replay, updates, workspace
+from .. import github, pr_description, replay, updates, workspace
 from ..agents import LIVE_AGENTS
 from ..agents.reviewer import LIVE_REVIEWERS
 from ..artifacts import outcome_fields, write
@@ -142,10 +142,18 @@ def candidate(run, folder, *, move=None):
     ), changes
 
 
-def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
-    def api(endpoint, payload=None):
+def submit(
+    path, plan, changes, state, *, authorize=None, issue_body=None, draft_body=None
+):
+    def api(endpoint, payload=None, *, intent=None):
         if payload is not None and authorize:
             authorize()
+        if intent == "pr_uncertain":
+            body = payload["body"]
+            if isinstance(body, pr_description.ApprovedBody):
+                body.recheck(path.parent)
+        if intent:
+            save(intent)
         return github.api(endpoint, payload, host=plan["host"])
 
     target, branch, base = plan["target"], plan["branch"], plan["base"]
@@ -210,7 +218,6 @@ def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
         tree = api(prefix + "git/trees", dict(base_tree=base_tree, tree=changes))
         if tree["sha"] != plan["tree"]:
             raise ValueError("Remote tree mismatch")
-        save("commit_uncertain")
         commit = api(
             prefix + "git/commits",
             dict(
@@ -218,6 +225,7 @@ def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
                 tree=plan["tree"],
                 parents=[plan["parent"]],
             ),
+            intent="commit_uncertain",
         )
         if (
             commit["tree"]["sha"] != plan["tree"]
@@ -228,9 +236,10 @@ def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
         save("commit_created", commit=commit["sha"])
     if not refs:
         current()
-        save("ref_uncertain")
         ref = api(
-            prefix + "git/refs", dict(ref="refs/heads/" + branch, sha=state["commit"])
+            prefix + "git/refs",
+            dict(ref="refs/heads/" + branch, sha=state["commit"]),
+            intent="ref_uncertain",
         )
         if ref["object"]["sha"] != state["commit"]:
             raise ValueError("Remote branch mismatch")
@@ -238,7 +247,6 @@ def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
     current()
     if api(prefix + "git/ref/heads/" + branch)["object"]["sha"] != state["commit"]:
         raise ValueError("Remote head changed")
-    save("pr_uncertain")
     pr = api(
         prefix + "pulls",
         dict(
@@ -246,15 +254,9 @@ def submit(path, plan, changes, state, *, authorize=None, issue_body=None):
             base=base,
             draft=issue_body is None,
             title="Verified Factory change " + plan["tree"][:12],
-            body=issue_body
-            or plan.get("cleanup_summary")
-            or "Deterministic verification and enforced review passed. Human review required."
-            + (
-                " Factory improvement " + plan["improvement"]
-                if "improvement" in plan
-                else ""
-            ),
+            body=issue_body or draft_body or pr_description.minimal(plan),
         ),
+        intent="pr_uncertain",
     )
     confirm(pr)
 
@@ -308,10 +310,35 @@ def _draft(run, *, send=False, preview=None):
             raise ValueError("Improvement publication not approved")
         plan["improvement"] = key
     repo = Path(r["repo"])
-    plan.update(request or github.destination(repo, **preview))
+    issue = None
+    if not send and r.get("intake"):
+        # Issue mirrors have no remote. Use the same private routing as intake.
+        route = run.db.execute(
+            """SELECT d.number, d.host, t.target, t.base FROM issue_deliveries d
+               JOIN intake_targets t ON t.host=d.host AND t.repository_id=d.repository
+               WHERE d.host=? AND d.repository=? AND d.issue=? AND d.run=? AND d.base=?
+               AND t.target=? AND t.base=?""",
+            (
+                *r["intake"],
+                r["run_id"],
+                plan["parent"],
+                preview["target"].lower(),
+                preview["base"],
+            ),
+        ).fetchone()
+        if not route:
+            raise ValueError("Issue delivery no longer matches this run or destination")
+        issue, host, target, base = route
+        plan.update(host=host, target=target, base=base)
+        path = run.path / "issue-publication.json"
+    else:
+        plan.update(request or github.destination(repo, **preview))
     if not send:
+        body, notice = pr_description.describe(run, plan, changes, issue=issue)
         return dict(
             **plan,
+            body=body,
+            description_notice=notice,
             authorized=bool(request),
             files=len(changes),
             publication=json.loads(path.read_text()) if path.exists() else None,
@@ -332,7 +359,10 @@ def _draft(run, *, send=False, preview=None):
                     verified(run)
                 github.recheck(repo, request)
 
-            submit(path, plan, changes, state, authorize=authorize)
+            body = None
+            if state["status"] != "pr_uncertain":
+                body, _ = pr_description.describe(run, plan, changes)
+            submit(path, plan, changes, state, authorize=authorize, draft_body=body)
         return state
 
 

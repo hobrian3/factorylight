@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import sqlite3
 import subprocess
 import time
@@ -9,6 +10,7 @@ import tomllib
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
@@ -284,7 +286,67 @@ def sync_inbox(db, host, target):
     return {"requests": len(rows), "mode": "read_only"}
 
 
-def read(repo, *, number=None):
+def propose_tests(title, body):
+    """Suggest possible gaps, not evidence of missing or passing tests."""
+    error = "Review the issue manually: ambiguous or incomplete draft"
+    if len(body) >= 65536:  # Sync may have truncated this revision.
+        raise ValueError(error)
+    body = body.replace("\r\n", "\n")
+    source = "headings"
+    rows = re.findall(r"^## (R[1-9][0-9]{0,8}) — (.+)$", body, re.M)
+    if not rows:
+        items = re.findall(r"^[-*] \[[ xX]\] (.+)$", body, re.M)
+        source = "checklist" if items else "title"
+        if not items and len(title) >= 256:
+            raise ValueError(error)
+        rows = [(f"R{i}", text) for i, text in enumerate(items or [title], 1)]
+    if (
+        len(rows) > 128
+        or len({key for key, _ in rows}) != len(rows)
+        or any(
+            not text.strip() or not text.isprintable() or len(text) > 1024
+            for _, text in rows
+        )
+    ):
+        raise ValueError(error)
+    suggestions = {}
+    requirements = []
+    for key, text in rows:
+        prompts = {
+            "positive": "Assert the exact observable result for a representative valid input.",
+            "negative": "Check a rejected input and verify no unintended state change.",
+            "regression": "Reproduce the defect on the old implementation and preserve unaffected behavior.",
+        }
+        numbers = re.findall(r"[+-]?[0-9]+(?:\.[0-9]+)?", text)
+        if numbers or re.search(
+            r"[<>=]|\b(limit|minimum|maximum|threshold)\b", text, re.I
+        ):
+            limit = numbers[0] if len(numbers) == 1 else "the approved limit"
+            prompts["boundary"] = (
+                f"Check just below, exactly at and just above {limit}."
+            )
+        cases = {f"{key.lower()}_{kind}": kind for kind in prompts}
+        suggestions.update({name: prompts[kind] for name, kind in cases.items()})
+        requirements.append(
+            dict(
+                id=key,
+                criteria=text,
+                stages=["create", "merge"],
+                evidence_source="verification",
+                checks=list(cases),
+                case_types=cases,
+            )
+        )
+    return dict(
+        status="untrusted",
+        coverage="not_assessed",
+        source=source,
+        requirements=requirements,
+        suggestions=suggestions,
+    )
+
+
+def read(repo, *, number=None, suggest=False):
     host, target = repository(repo)
     with closing(connect(observations.home())) as db:
         inbox(db)
@@ -292,17 +354,22 @@ def read(repo, *, number=None):
 
         schema(db)
         db.row_factory = sqlite3.Row
-        return [
-            dict(row)
-            for row in db.execute(
-                """SELECT intake_requests.number, issue_id, intake_requests.revision, title, eligible, phase, reason, run, candidate, pr, head, merged
+        entries = []
+        for row in db.execute(
+            """SELECT intake_requests.number, issue_id, intake_requests.revision, title, eligible, phase, reason, run, candidate, pr, head, merged,
+                    CASE WHEN ? THEN intake_requests.body END AS issue_text
                     FROM intake_requests JOIN intake_targets USING(host,repository_id)
                     LEFT JOIN issue_deliveries d ON d.host=intake_requests.host AND d.repository=repository_id AND d.issue=issue_id
                     WHERE intake_requests.host=? AND target=? AND (? IS NULL OR intake_requests.number=?)
                     ORDER BY intake_requests.number""",
-                (host, target, number, number),
-            )
-        ]
+            (suggest, host, target, number, number),
+        ):
+            entry = dict(row)
+            body = entry.pop("issue_text")
+            if suggest:
+                entry["proposal"] = propose_tests(entry["title"], body)
+            entries.append(entry)
+        return entries
 
 
 def approved_task(repo, policy, number):
@@ -419,13 +486,26 @@ def list_requests(repo: Path = Path(".")):
 
 
 @app.command()
-def draft(number: int, repo: Path = Path("."), policy: Path | None = None):
+def draft(
+    number: int,
+    repo: Path = Path("."),
+    policy: Path | None = None,
+    suggest_tests: Annotated[
+        bool,
+        typer.Option(
+            "--suggest-tests",
+            help="Suggest an untrusted mapping and possible missing tests offline.",
+        ),
+    ] = False,
+):
     """Preview a cached issue reference. No execution is authorized."""
     try:
+        if policy is not None and suggest_tests:
+            raise ValueError("Keep --suggest-tests separate from --policy")
         if policy is not None:
             typer.echo(json.dumps(approved_task(repo, policy, number)))
             return
-        rows = read(repo, number=number)
+        rows = read(repo, number=number, suggest=suggest_tests)
         if len(rows) != 1:
             raise ValueError("Sync the issue first")
         typer.echo(json.dumps(dict(rows[0], authorization="operator_required")))

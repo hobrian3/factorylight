@@ -23,6 +23,38 @@ offline. Draft shows the cached request reference and whether it was held at
 the last sync. Stop the foreground watcher with Ctrl+C. A failed poll retains
 the previous snapshot. The label identifies requests for inspection. Delivery requires the separate operator grant below.
 
+### Suggest tests before approval
+
+```sh
+factory issues draft 42 --repo . --suggest-tests
+```
+
+This optional offline preview uses no model. It adds an **untrusted** JSON
+`proposal` to the cached issue reference. Keep it private. It can contain issue
+text, not instructions to execute. Do not combine it with `--policy`.
+
+- Prefer `## R7 — Waive the fee at $50 or more` headings. Otherwise the draft
+  numbers top-level Markdown checkboxes, including checked items, or uses the
+  title alone. Check `source` and review the full issue for omitted details.
+  Generated IDs and check names are provisional.
+- Review the suggested positive, negative and regression cases. A number or
+  limit can also suggest a boundary test. For the example, check $49.99, $50
+  and $50.01. The draft does not inspect the test suite. `not_assessed` means
+  these are possible gaps, not proof that tests are missing.
+- Compare the suggestions with existing independent cases. Have a maintainer
+  confirm the exact issue revision, stable IDs, observable outcomes, stages,
+  thresholds and real check names in the [protected mapping](reference.md#reuse-requirements-across-issues).
+  The preview is not a policy, a run mapping, a grant or a test result.
+  Discard it after an issue edit and draft again.
+
+An agent may add a project test at an approved new path. Keep independent
+cases and thresholds outside its write scope. In `tests/test_bad_candidate.py`,
+the added project test passes even when the exporter drops a parent link.
+The independent `parent-link` case rejects that attempt. Only the corrected
+exporter passes both checks.
+
+### Preview approved scope
+
 For a scoped preview before delivery setup, set `policy` to the absolute path
 of a separate preview file. Keep the mode-0600 policy and verification
 profile outside the checkout. Fill the approval table with the immutable
@@ -108,6 +140,7 @@ execute = false
 publish = false
 merge = false
 revalidate_stale = false
+refresh_stale = false
 paused = false
 jobs = 2
 batch = 2
@@ -144,8 +177,56 @@ The worker serializes overlapping writes and conflicting reads, including
 repository guidance. Integration runs serially. After a merge, Factory fetches
 the updated default branch into private storage. A peer verified on the old
 base needs human revalidation by default. The optional [stale-base recheck](#stale-base-recheck)
-records new local evidence without changing the PR. An unclear plan or missing
+records new local evidence without changing the PR. A separate [PR refresh](#stale-pr-refresh)
+can update an existing Factory PR. An unclear plan or missing
 acceptance requires operator clarification.
+
+## Preview prerequisites
+
+First complete [one-time setup](#one-time-setup). Integrate an independently reviewed
+[decision policy](reference.md#action-prerequisites) on the protected base. Choose
+an issue ID, not its display number. Keep the runner checkout at the approved
+base for local previews. Use the checkout and state from `factory issues setup`.
+
+To include decisions in a new grant, add these **top-level** keys before any
+TOML tables. Replace the digest with the SHA-256 of the committed policy bytes.
+
+```toml
+decision_sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+decision_actions = ["execute", "create", "merge"]
+enforce_decisions = false
+```
+
+Run `factory issues run --repo . --policy "$policy" --dry-run`. This reads GitHub,
+not providers. Use the returned `decision_context` as the execution binding.
+Supply protected observations separately. When `execute` is selected, read
+`execution_decision.next_step` or use the [offline report](reference.md#action-prerequisites)
+with `--brief`. The watcher uses the same priority, owner and guidance for
+an enforced hold. It rechecks the grant separately. A missing snapshot blocks
+that report, not existing actions in report-only mode. **Report-only does not
+pause delivery.** Keep execution and publication disabled during observation.
+
+When `decision_actions` selects at least one action, a private data profile
+may give **every** case a distinct `check_id`. Use 1–64 letters, digits,
+underscores or hyphens, starting with a letter or digit. Avoid runtime names.
+Use distinct inputs. Anonymous data profiles still work, but aggregate counts
+cannot prove named coverage. Do not mix named and anonymous cases. For
+`maintenance = true`, also pin `maintenance_sha256` in the grant to the
+approved `.factory/maintenance.toml` bytes on the selected base.
+
+Use [reusable requirement mappings](reference.md#reuse-requirements-across-issues)
+for named coverage. The protected base owns the criteria, action selection and
+issue-specific replacements. The grant pins that policy. The issue, candidate
+and trace cannot change it. Review each required link, not just the totals.
+
+Only after separate approval, use `enforce_decisions = true` for new reservations.
+Add `refresh` to `decision_actions` if it needs an extra prerequisite. This does
+not enable `refresh_stale`. Changing the private policy changes the grant digest.
+Recreate bindings and start with new work. Never transplant a previous approval.
+Apply [pause and recovery](#pause-and-recovery) before revoking a record.
+An enforced non-pass prevents the selected action. Stop the watcher before
+rollback. Inspect pending writes and restore only an independently approved
+policy. Never remove private history to clear a hold.
 
 ## Issue agents
 
@@ -247,6 +328,72 @@ schema, review policy or publication permission changes.
 | Compatibility and rollback | Omit the option to retain existing behavior. Stop polling before changing policy. Keep original runs and receipts. |
 | Limitations | Baseline-bound evidence and rewritten history require human handling. Passing checks do not replace fresh review. |
 
+## Stale PR refresh
+
+Before issue reservation, set `refresh_stale = true` only if you authorize one
+additional reviewer session and one branch update per published delivery.
+This option defaults to `false`. It also requires `execute = true` and
+`publish = true`. It does not grant merge rights. If both stale options are
+on, PR refresh takes precedence for published work. A local recheck receipt
+never authorizes a branch update. Policy edits cannot upgrade an existing grant.
+
+Use [classic branch protection](#protected-merging). Require at least one
+approving review, dismiss stale reviews and require conversation resolution.
+Disable force pushes and review bypasses. Pin every required check and each
+configured `checks` entry to a specific GitHub App. Keep the PR open, ready,
+without auto-merge or hold labels. The original Factory receipt, branch,
+issue link and reviewed head must still match.
+
+Factory reserves a separate attempt in the private `tasks.sqlite3` table
+`issue_refreshes`. It applies the exact patch to a descendant base, compares
+the complete diff, runs pinned acceptance and requests an independent review.
+It repeats configured maintenance checks against the approved mapping on the
+new base. Missing evidence or a need for fresh design rationale stops refresh.
+The local-only stale recheck still excludes maintenance-bound candidates.
+A refreshed candidate cannot reuse old external stage or named coverage
+records. If you require these for refresh, plan for a new human-supervised run.
+It never asks the planner or implementer for repairs. Sensitive paths,
+conflicts, a changed patch, baseline-bound evidence or an inconclusive review
+require human handling. Factory never force-pushes or reopens a PR.
+
+GitHub's [update endpoint](https://docs.github.com/en/rest/pulls/pulls#update-a-pull-request-branch)
+cannot pin the base or resulting tree. Factory does not use it. It builds an
+exact merge commit locally, with the old PR head first and the reviewed base
+second. It verifies the tree and both parents before an HTTPS Git push. The
+[explicit lease](https://git-scm.com/docs/git-push) (`--force-with-lease=ref:old`)
+prevents a concurrent ref change or deletion from authorizing the update.
+The first-parent check limits the push to a fast-forward, never a rewrite.
+Allow the approved GitHub CLI identity to read and update the Factory branch.
+Factory checks the exact remote commit and tree even after a lost response. Inspect
+`factory issues list --repo .` and the PR on GitHub. A queued execution wait can resume with the same run after the operator
+restores the missing prerequisite. A completed refresh awaiting its first
+dispatch can resume after reconstructing the identical candidate and commit.
+It reuses the completed review. After possible dispatch, only read-only
+reconciliation is safe. Never repeat the update. An interrupted reservation
+without verified evidence requires human inspection. Do not delete the reservation. A second base advance
+requires human handling. The original publication receipt and `issues reconcile`
+refer to the original head, not the refreshed one.
+
+With `merge = true`, wait for successful hosted checks and fresh human approvals
+on the new head. Factory also checks GitHub's review decision, resolved threads,
+mergeability, current base and unchanged protection. GitHub enforces strict
+protection across the final race. To disable refresh, stop polling, inspect
+outstanding PRs and omit the option for new grants.
+
+### Decision: one guarded branch update
+
+| Section | Decision |
+| --- | --- |
+| Problem and justification | An unrelated base advance can strand a reviewed PR. |
+| Current architecture | The local recheck records evidence only. Publication binds the original tree. |
+| Proposed architecture | Reserve one refresh in private state. Require new acceptance and review before an expected-head update. |
+| Alternatives | Keep manual handling by default. Never regenerate or replace a human head. |
+| Dependencies | Original publication evidence, private mirror, isolated verifier, approved reviewer and strict GitHub protection. |
+| Invariants | Keep original evidence and separate grants. Never inherit approvals or repeat an uncertain write. |
+| Verification | See `tests/test_issue_refresh.py` for local Git and scripted remote scenarios. No live GitHub assurance. |
+| Compatibility and rollback | The additive table does not change earlier receipts. Stop polling before policy changes. |
+| Limitations | The lease guards the PR head, not a concurrent base advance. The pinned commit cannot import that advance. Hold unexpected results instead of reverting them. |
+
 ## Protected merging
 
 Keep `merge = false` for human integration. Approval to publish a draft or
@@ -256,6 +403,10 @@ pin each required check to its GitHub App, enforce protection for administrators
 and require conversation resolution. Match `checks` to the exact job names.
 Use classic protection without additional active rulesets or a merge queue.
 Factory requires complete rule evidence, successful checks and a clean merge state.
+For an `APPROVED` review decision, Factory also requires human approval records
+on the exact head, including for PRs without a refresh. An older approval does
+not cover a newer commit with green checks. Incomplete review lists require
+human inspection.
 Factory submits the verified head with the merge-commit method. It never
 approves its own work or uses an administrator override.
 

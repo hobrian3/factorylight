@@ -334,6 +334,21 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.16.1", "0.19.0"),
         ("0.17.0", "0.19.0"),
         ("0.18.0", "0.19.0"),
+        ("0.9.2", "0.20.0"),
+        ("0.10.0", "0.20.0"),
+        ("0.11.0", "0.20.0"),
+        ("0.11.1", "0.20.0"),
+        ("0.11.2", "0.20.0"),
+        ("0.12.0", "0.20.0"),
+        ("0.13.0", "0.20.0"),
+        ("0.14.0", "0.20.0"),
+        ("0.15.0", "0.20.0"),
+        ("0.15.1", "0.20.0"),
+        ("0.16.0", "0.20.0"),
+        ("0.16.1", "0.20.0"),
+        ("0.17.0", "0.20.0"),
+        ("0.18.0", "0.20.0"),
+        ("0.19.0", "0.20.0"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):
@@ -377,7 +392,13 @@ def test_python_patch_mismatch(factory, recorded, monkeypatch):
     assert "private-value" not in factory("replay", recorded.name, code=2)
 
 
-def test_resolution_compatibility_fails_closed(monkeypatch):
+@pytest.fixture
+def mapping_reader(monkeypatch):
+    # The advisory PR image supplies base metadata, not the candidate wheel.
+    monkeypatch.setattr(replay, "version", lambda name: "0.20.0")
+
+
+def test_resolution_compatibility_fails_closed(monkeypatch, mapping_reader):
     receipt = {
         "harness": {
             "sha256": "c22281e97bec7d32cb0926e650a782afc520306e949114f7a6135a5cccee0149"
@@ -387,6 +408,97 @@ def test_resolution_compatibility_fails_closed(monkeypatch):
     assert replay.matching_harness(receipt)
     monkeypatch.setattr(replay.harness, "fingerprint", lambda: "unknown")
     assert not replay.matching_harness(receipt)
+
+
+MAPPING_V1 = "91d258fedacad6fe3cfabd77a212ef2abfac51273557721b8bd6b2e67a474a47"
+RESOLVER = "c22281e97bec7d32cb0926e650a782afc520306e949114f7a6135a5cccee0149"
+LEGACY = "6471c3b41b87c599a6612906c072ef423ff91d83e2b3f8ee04bb8729be4aebc2"
+
+
+def historical(version="0.19.0", fingerprint=MAPPING_V1):
+    return {
+        "harness": {"sha256": fingerprint},
+        "environment": {"packages": {"software-factory": version}},
+    }
+
+
+@pytest.mark.parametrize(
+    "version,fingerprint,legacy",
+    [
+        ("0.9.2", LEGACY, True),
+        ("0.13.0", LEGACY, True),
+        ("0.14.0", RESOLVER, False),
+        ("0.15.0", RESOLVER, False),
+        ("0.15.1", RESOLVER, False),
+        ("0.16.0", MAPPING_V1, False),
+        ("0.16.1", MAPPING_V1, False),
+        ("0.17.0", MAPPING_V1, False),
+        ("0.18.0", MAPPING_V1, False),
+        ("0.19.0", MAPPING_V1, False),
+    ],
+)
+def test_mapping_transition(mapping_reader, version, fingerprint, legacy):
+    manifest = historical(version, fingerprint)
+    if legacy:
+        assert not replay.matching_harness(manifest)
+    assert replay.matching_harness(manifest, allow_legacy=legacy)
+    manifest["requirements"] = {
+        "version": 1,
+        "spec": "spec.md",
+        "requirements": [
+            dict(id="R1", check_id="edge", baseline="expected_failure"),
+            dict(id="R2", check_id="control", baseline="must_pass"),
+        ],
+    }
+    assert replay.matching_harness(manifest, allow_legacy=legacy)
+    manifest["requirements"]["version"] = 2
+    assert not replay.matching_harness(manifest, allow_legacy=legacy)
+
+
+@pytest.mark.parametrize("mapping", [None, {}, {"version": 1}, {"version": 2}, []])
+def test_mapping_transition_rejects_malformed_history(mapping_reader, mapping):
+    assert not replay.matching_harness(dict(historical(), requirements=mapping))
+
+
+@pytest.mark.parametrize(
+    "version,fingerprint",
+    [
+        ("0.13.0", RESOLVER),
+        ("0.14.0", LEGACY),
+        ("0.15.1", MAPPING_V1),
+        ("0.16.0", RESOLVER),
+        ("0.16.2", MAPPING_V1),
+        ("0.19.0", "0" * 64),
+        ("0.19.1", MAPPING_V1),
+        ("0.20.0", MAPPING_V1),
+    ],
+)
+def test_mapping_transition_rejects_unqualified_sources(
+    mapping_reader, version, fingerprint
+):
+    assert not replay.matching_harness(
+        historical(version, fingerprint), allow_legacy=True
+    )
+
+
+def test_mapping_transition_with_installed_metadata():
+    installed = replay.version("software-factory")
+    assert installed in {"0.19.0", "0.20.0"}
+    assert replay.matching_harness(historical()) is (installed == "0.20.0")
+
+
+def test_mapping_transition_rejects_target_drift(monkeypatch, mapping_reader):
+    manifest = historical()
+    assert replay.matching_harness(manifest)
+    with monkeypatch.context() as patch:
+        patch.setattr(replay, "version", lambda name: "0.20.1")
+        assert not replay.matching_harness(manifest)
+    with monkeypatch.context() as patch:
+        patch.setattr(replay.harness, "fingerprint", lambda: "0" * 64)
+        assert not replay.matching_harness(manifest)
+    current = historical("0.20.0", replay.harness.fingerprint())
+    monkeypatch.setattr(replay.harness, "fingerprint", lambda: MAPPING_V1)
+    assert not replay.matching_harness(current)
 
 
 def test_replay_pairs_are_explicit_and_directional():
@@ -405,3 +517,6 @@ def test_replay_pairs_are_explicit_and_directional():
     assert not replay.compatible(record("0.9.1"), record("0.19.0"))
     assert not replay.compatible(record("0.18.1"), record("0.19.0"))
     assert not replay.compatible(record("0.19.0"), record("0.19.1"))
+    assert not replay.compatible(record("0.9.1"), record("0.20.0"))
+    assert not replay.compatible(record("0.19.1"), record("0.20.0"))
+    assert not replay.compatible(record("0.20.0"), record("0.20.1"))

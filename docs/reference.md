@@ -146,9 +146,74 @@ The terminal and `factory inspect RUN_ID` show the latest coverage. Each complet
 
 Keep the original approval files unchanged for resume. Changes to the mapping, spec, profile or data cases require a new submission. Replay uses pinned copies and rechecks only the candidate, with references into the separate replay JSON. The baseline and review stay historical. Runs without requirements have no coverage section.
 
+### Share named checks in an approved run
+
+For many-to-many links, replace the **external mapping** in step 2 with version 2.
+Keep the same committed spec, profile and cases. For the spans example:
+
+```toml
+version = 2
+spec = "specs/span-export/spec.md"
+
+[[requirements]]
+id = "R1"
+criteria = "Keep distinct spans in input order within a trace."
+stages = ["baseline", "candidate"]
+evidence_source = "verification"
+checks = ["distinct-spans"]
+case_types = { distinct-spans = "regression" }
+exclusions = { end-to-end = "This contract covers exported data, not the downstream collector." }
+baseline = { distinct-spans = "expected_failure" }
+
+[[requirements]]
+id = "R2"
+criteria = "Preserve each child's parent ID, including within a shared trace."
+stages = ["baseline", "candidate"]
+evidence_source = "verification"
+checks = ["distinct-spans", "parent-link"]
+case_types = { distinct-spans = "regression", parent-link = "positive" }
+baseline = { distinct-spans = "expected_failure", parent-link = "must_pass" }
+```
+
+Name each spec ID once. Keep each check once in the case file. Reuse its ID
+with the same baseline wherever it applies. Include both baseline controls
+across the plan. Each of 1–32 requirements needs at least one check. Keep at
+most 32 links in total so the reviewer summary can include all of them.
+Both stages in the order shown and the verification source are mandatory.
+Write a single printable line of criteria (1–1,024 characters). State what the
+operator can observe. The operator must confirm that the checks prove it.
+
+Three links here mean two distinct checks and two requirements. If only
+`parent-link` passes, neither requirement passes. If only `distinct-spans`
+passes, R1 passes and R2 fails. Inspect `coverage.checks` for unique check
+counts and `coverage.requirements` for every link. Version 1 remains unchanged.
+
+Select relevant cases in the approved plan. `case_types` assigns a named check
+one of `positive`, `negative`, `boundary`, `regression`, `integration` or
+`end-to-end`. Untyped checks remain `required`. No category applies by default.
+To exclude a category, classify every check in the row and give a printable
+reason (1–512 characters) in `exclusions`. An exclusion cannot cancel a required
+check. It never counts as a pass or permits a runtime skip.
+
+Approval rejects duplicate or unmapped requirement IDs and missing required data
+checks. Humans must resolve ambiguous wording. During verification compare each
+link's `expected` criteria with `observed` (the recorded named verdict, not the
+private input or payload). `null` means no result. `coverage.unobserved` lists
+those links even before execution. `coverage.exclusions` lists approved reasons.
+
+Inspect `coverage.findings` for advisory signals from recorded checks. These
+include empty runs, observed skips, conflicting counts or outcomes, weak Python
+assertions and fewer test definitions in a compared file. A missing previously
+passing test does not prove deletion. Static skip markers do not prove a skip.
+`inconsistent_pytest_report` can mean malformed phases or contradictory results.
+An empty findings list does not prove correctness. Replay recomputes
+observations, not the original static review. Inspect the original attempt for
+`test_quality_flags` and `test_integrity` when available.
+For issue delivery, use the [approved base policy](#action-prerequisites) instead.
+
 ### Trace saved observations
 
-Use `factory trace RUN_ID --requirements PATH [--out STATE] [--json]` to link several requirements to the same check or several checks to one requirement. This report does not replace the approved mapping above. Use a passed run and its final verified candidate digest from the private manifest. For example, replace the placeholders with the run ID and digest and use names recorded by that run:
+Use `factory trace RUN_ID --requirements PATH [--out STATE] [--json]` to link several requirements to the same check or several checks to one requirement. This report does not replace the approved mapping above. Use a regular mapping file without additional hard links. Its path must not contain `..` or symbolic links. Use a passed run and its final verified candidate digest from the private manifest. For example, replace the placeholders with the run ID and digest and use names recorded by that run:
 
 ```toml
 version = 1
@@ -162,9 +227,15 @@ id = "R2"
 checks = ["data/parent-link"]
 ```
 
-Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping supports up to 128 requirements with up to 128 links each, within 64,000 bytes. An aggregate project check such as `lint` remains `unverified` even when its command exits 0. The report shows evidence locations and labels each requirement `supported`, `failed` or `unverified`. Exit 0 means Factory produced a report, not that acceptance passed. Exit 2 indicates invalid inputs, unknown names or unusable evidence. No command runs against the candidate. The mapping changes no approval or saved result.
+Use `data/CHECK_ID` or `browser/TEST_NAME` for named observations. The mapping supports up to 128 requirements with up to 128 links each, within 64,000 bytes. An aggregate project check such as `lint` remains `unverified` even when its command exits 0. For failed attempts, use `factory inspect RUN_ID` and read `attempts[].coverage` when available. `trace` reads only the final verified candidate of a passed run. It does not rerun checks or change approvals.
 
-`unmapped` lists approved ID/check pairs absent from this trace. `[]` means none are missing. `null` means there is no approved mapping to compare. A `supported` row describes only its listed observations. `acceptance` stays `not_assessed`. Inconsistent passing evidence returns 2. Check the candidate, baseline and approved cases before a new run.
+Exit 0 means Factory produced a report. It does not mean the trace is complete or that acceptance passed. For example, omit the R2 row above. R1 can still be `supported`, but `unmapped` lists R2 and `data/parent-link` even though R1 references that check. Compare the approved requirement IDs and checks, not just the check names.
+
+`unmapped` is `[]` when no approved pairs are missing and `null` when there is no approved mapping to compare. `acceptance` stays `not_assessed`. Invalid inputs, unknown names or inconsistent passing evidence return 2.
+
+For a separate [mandatory mapping decision](#mandatory-mapping-eligibility),
+use `factory decision check` with `--require-mappings`. Do not use the trace
+exit code as an eligibility check.
 
 ## Check configuration
 
@@ -297,6 +368,259 @@ This example uses temporary state. For [durable findings and correction links](f
 `factory inspect RUN_ID --classify` checks retained manifest inputs and matching final-attempt review artifacts before adding `classification`. Missing or inconsistent evidence, including older delivery records without candidate identity, returns 2. Image-only runs also return 2. Omit the flag to inspect the original report. Stage evaluation, inspection and replay also describe the original decision in JSON. Neither projection changes stored data or grants approval.
 
 Read the [evidence boundaries](architecture.md#verification) with the candidate, policy, verifier, clock and limitations. A signed measurement authenticates its source at evaluation time. It does not prove the measurement was accurate.
+
+### Action prerequisites
+
+`factory decision check ACTION --repo PATH [--issue ID] [--base REV] [--head SHA] [--run-id ID] [--candidate-sha256 DIGEST] [--require-mappings] [--out STATE] [--json]`
+
+`factory decision replay DECISION_ID [--out STATE] [--json]`
+
+Use a trusted installation, the approved base (default `HEAD`) and existing private
+state. Never execute the candidate in the decision job. An issue ID defaults to
+zero for standalone assessments. `--head`, `--run-id` and `--candidate-sha256`
+require the corresponding exact snapshot values. The commands do not contact
+providers or GitHub. `check` records a dated conclusion in `tasks.sqlite3`.
+A rejected or unreadable input can block before recording. `replay` reads a
+retained record, recomputes its conclusion and never grants current authority.
+
+| Action | Applicable inputs |
+|---|---|
+| `execute` | Issue revision and scope records. No candidate yet. |
+| `create` | Current independently verified delivery and enforced live review. No PR checks. |
+| `refresh` | Existing PR and old head, new base, freshly verified and reviewed candidate in the watcher. |
+| `merge` | Exact PR head and base. Require current hosted opinions separately from local observations. |
+| `release` | Signed artifact evidence for the selected build, never deployment observations. |
+| `deployment` | Signed deployment, approved artifact, environment, deployment ID and observations. |
+
+Start with the following `.factory/decisions.toml` in the **approved base**.
+Add only the applicable gates. Use owner-controlled changes to approve new
+bytes and [configure the private grant](github-delivery.md#preview-prerequisites).
+
+```toml
+version = 1
+[[gates]]
+action = "execute"
+events = { issue = "maintainer", scope = "operator" }
+
+[[gates]]
+action = "create"
+coverage = true
+maintenance = true
+
+[[gates]]
+action = "merge"
+events = { ci = "hosted", approval = "reviewer" }
+
+[expected]
+version = 2
+
+[[expected.requirements]]
+id = "R1"
+criteria = "Shipping is free from $50, paid below $50. Reject negative totals."
+stages = ["create"]
+evidence_source = "verification"
+checks = ["data/standard"]
+boundary = ["data/below50", "data/exactly50"]
+negative = ["data/invalid"]
+```
+
+For example, R1 requires free shipping on orders of at least $50. Charge for
+shipping below $50. Reject negative totals. The application reads integer cents
+and returns a JSON string. The operator supplies these independent data cases
+outside the candidate checkout:
+
+```json
+[
+  {"check_id": "standard", "input": 7500, "expected": "free"},
+  {"check_id": "below50", "input": 4999, "expected": "paid"},
+  {"check_id": "exactly50", "input": 5000, "expected": "free"},
+  {"check_id": "invalid", "input": -1, "expected": "invalid"}
+]
+```
+
+A strict `> 5000` comparison fails only `exactly50`. After correction, link all
+four checks to R1 in the [candidate trace](#trace-saved-observations). Omitting
+`data/exactly50` weakens the approved mapping even if every listed check passes.
+The coverage step reports the missing link. Only enforcement makes this extra
+step a veto. A failed mandatory data check already fails verification.
+
+`coverage` and `maintenance` default to false. Supply all three case lists for
+coverage. Use `[]` when boundary or negative cases do not apply. Put the
+candidate-bound `factory trace` mapping in `mapping.toml` beside the snapshot.
+Set `mapping_sha256` to its exact digest. A missing or skipped observation
+cannot establish coverage. Static findings and reviewer judgments do not count
+as executed examples. The example requires an approved `maintenance_sha256`
+in the private issue grant and the matching `.factory/maintenance.toml` on
+that base. Without an assessment, the maintenance step needs human review.
+Legacy aggregate counts and Python command exit codes cannot establish named
+coverage. Match each `data/` suffix to a distinct `check_id` in the private
+data cases. Match `browser/` suffixes to recorded scenario check names.
+
+#### Mandatory mapping eligibility
+
+After preparing the protected policy and snapshot above, check the exact
+candidate. For the `create` example, use the approved issue ID and base:
+
+```sh
+factory decision check create --repo . --issue "$ISSUE_ID" --base "$BASE" --run-id "$RUN" --candidate-sha256 "$CANDIDATE" --require-mappings --json
+```
+
+`--require-mappings` blocks an action without `coverage = true` (exit 2).
+Omitting the flag never disables configured mappings. In `steps`, the
+`requirements` step with `reason = "named_cases"` reports `eligible` separately
+from the trace. Only a complete mapping with passing evidence for every
+mandatory link qualifies. Inspect `coverage.requirements` for the named cases.
+An absent step, a missing `eligible` field or a historical replay is not a
+current pass. The command exits for **all** action prerequisites: 0 passed,
+1 failed, 2 blocked, 3 unresolved. Even when the mappings qualify, an expired
+snapshot or another prerequisite can prevent the action. No result grants permission.
+
+A test count, 100% code coverage or a favorable review cannot establish that
+an obligation holds. A test can execute a branch without checking its result.
+For example, a test for $75 cannot decide whether $50 qualifies for free shipping.
+If the policy omits that boundary, automation cannot infer the intended rule.
+A person must resolve unspecified business intent, approve the expected outcome
+and add the independent case before relying on the result.
+
+#### Reuse requirements across issues
+
+The outer decision policy stays at version 1. Existing `expected` rows without
+an inner version still apply to every coverage gate. For `expected.version = 2`,
+use the same stable ID for the same obligation across issues. Include observable
+criteria as [above](#share-named-checks-in-an-approved-run). `stages` selects one
+or more actions: `create`, `merge`, `release` or `deployment`. Each selected
+action must enable `coverage` and each coverage action needs at least one row.
+Do not use candidate results for `execute` or reuse them for a refreshed tree.
+
+For `verification`, supply a candidate trace for the applicable verification
+rows. Include every approved run ID in the policy, even if it applies to a
+different action. Keep all approved run links in the trace. Factory rejects
+unknown IDs and missing approved links. One trace can cover several actions.
+Only the selected rows contribute results.
+Keep at most 128 requirements, 128 links per requirement and 256 links per
+action after overrides. The existing 1 MiB decision record limit also applies.
+
+For external evidence, use `evidence_source = "stage/build"` with the exact
+check IDs from that stage instead of trace names. Select `build` in the gate's
+`stages`. Factory checks current evidence, not an old pass or another stage with
+the same check name. Artifact and deployment receipts require signatures.
+Candidate-only receipts retain their existing operator trust boundary.
+Every named check is required for the mapping.
+`total_checks` counts distinct source and check pairs for the action.
+`passed_checks` requires all links for that pair. Inspect each row for the
+criteria, applicable stages, source, override flag and individual case results.
+Apply the same `case_types` and `exclusions` rules to `checks`. The separate
+`boundary` and `negative` lists already select their types. Keep both lists,
+even when empty. `omitted_required_case` identifies a missing link, not an
+approved exclusion. Inspect the decision JSON for the named observation or
+stage measurement and its reasons. No observation means no credit.
+
+To change one issue, append a complete replacement in the same approved base
+policy. Use the GitHub issue ID, not its display number. Here issue ID 81
+also needs a zero-total boundary case. Replace
+the illustrative digest with the exact approved issue revision. Add the
+independent `zero` case and its trace link for that issue.
+
+```toml
+[[expected.overrides]]
+issue = 81
+revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+id = "R1"
+criteria = "Shipping is paid for zero through $49.99, free from $50. Reject negative totals."
+stages = ["create"]
+evidence_source = "verification"
+checks = ["data/standard"]
+case_types = { "data/standard" = "positive" }
+exclusions = { integration = "Carrier integration has a separate release gate." }
+boundary = ["data/zero", "data/below50", "data/exactly50"]
+negative = ["data/invalid"]
+```
+
+Keep the same ID and action set. Never take overrides from issue text, a
+candidate trace or a snapshot. An unknown ID, duplicate replacement or stale
+revision blocks evaluation of the affected mapping. Renew the private policy
+pin and snapshot after approval. To revert, remove the replacement through
+the same approval process. Historical replay retains the old decision.
+
+#### Bind external stages and action records
+
+For external stages set top-level `evidence_sha256` to the approved digest of
+`STATE/evidence/policy.toml`. Add `stages = ["build"]` to the release gate, for
+example. Use existing [evidence imports](#generalized-evidence-assessment) and map
+stage names to decision IDs under `decisions` in the snapshot. Build and
+deployment receipts must pass current signature, pointer and freshness checks.
+Keep the existing whole-policy `evidence readiness` interface for all stages.
+
+**Trusted input.** The operator or a trusted CI collector authenticates the
+source, checks ordering and protects the current snapshot outside the target.
+The collector must revoke stale snapshots when approvals, policy or grants
+change. A source label or a reference hash cannot authenticate a log. Use
+owner-only directories (0700) and regular files (0600). Same-user writers are
+trusted. Do not give the candidate access. Set `STATE` to `--out` or the
+Factory state directory. Under `STATE/decisions/CHECKOUT/`, write
+`ISSUE-ACTION.json`. Use the checkout identity, not GitHub's numeric repository ID.
+For execution, replace `binding` below with `decision_context` from the dry run.
+The abbreviated values and dates illustrate the shape only.
+
+```json
+{
+  "action":"execute", "valid_until":"2027-01-01T01:00:00Z",
+  "binding":{"issue":200,"revision":"<issue digest>","repository_id":"<checkout>","base":"<commit>","grant_sha256":"<grant digest>","policy_sha256":"<policy digest>"},
+  "events":{"issue":{"source":"maintainer","reference":"<receipt digest>","status":"passed","valid_until":"2027-01-01T01:00:00Z"}}
+}
+```
+
+The example deliberately omits `scope`. Add a real independent scope record,
+not a copy of the issue record. Each event needs a source matching policy, a
+SHA-256 reference, a status and UTC expiry. Only declare a required order
+with `before = [["authorization", "operation"]]` in a gate that selects both
+events. Supply `occurred_at` in UTC. Missing or equal times cannot prove order.
+Independent events need no relative timestamps. Only merge accepts `ci` and
+`approval`. Each needs its own observed `head`. Other supported events are
+`issue`, `scope`, `authorization` and `operation`.
+
+For all later bindings include `run_id`, `attempt` and `candidate_sha256` from
+the exact run. Issue decisions need the original checkout identity recorded
+at reservation. An older run without this identity cannot establish a current
+issue prerequisite. Historical inspection and legacy grants remain separate.
+For refresh and merge include `pr` and `head`. For builds add
+`artifact_sha256` and `build_ref`. For deployment add `environment` and
+`deployment_id`. Standalone checks use issue 0, omit `revision` and use the
+private approval digest as `grant_sha256`. The collector owns that approval.
+
+```sh
+factory decision check execute --repo . --issue 200 --brief
+factory decision check execute --repo . --issue 200 --json
+factory decision check merge --repo . --issue 200 --base "$BASE" --head "$HEAD_SHA" --run-id "$RUN" --candidate-sha256 "$CANDIDATE" --json
+factory decision replay "$DECISION" --json
+```
+
+For local inspection, supply `--run-id "$RUN"` for a candidate action and the
+same protected binding as CI. Factory checks the persisted run and current
+records. It does not select the latest pass. `execute` precedes the run.
+Use `--brief` for the verdict, one next step and the decision ID when stored.
+Omit it for all prerequisites. `--json` always returns the complete report.
+
+`next_step` contains `step`, `reason`, `owner`, `next_action` and `step_index`.
+The index selects the first entry in `steps` with the overall status, starting
+at zero. For example, a failure takes priority over a pending check. On a pass,
+`step` is `authority` and the index is null. Check the separate grant and
+protections. **No result grants permission.** Replay describes the original
+assessment only. Its guidance does not apply to current work.
+
+A protected CI job can consume `check` directly. Supply immutable identities
+from trusted CI context, not a PR body. Do not include that job among its own
+prerequisites. Check the exit code **and** require `historical=false`, the
+expected action and bindings, and `status=passed`. The existing workflow does
+not automatically opt in. Keep server branch protections and grants separate.
+
+`passed` exits 0, `failed` 1, `blocked` 2. `pending`, `human_required`,
+`advisory` and `inconclusive` exit 3. Invalid structure blocks first. A required
+failure takes precedence over missing records. Inspect `steps`, `reason`,
+`owner` and `next_action`. If CI reports B and approval reports A, request a
+review of B. Successful historical replay exits 0 even for an old failure.
+The offline snapshot is not a live poll. Only the watcher rechecks remote
+authority at the write boundary.
 
 ### Generalized evidence assessment
 
@@ -477,7 +801,7 @@ For **one delivery only**, add `--review enforced --draft-pr hobrian3/software-f
 
 For an unconfigured run, preview offline with `factory draft RUN_ID --target hobrian3/software-factory --base main`. For an authorized run use `factory draft RUN_ID`. Preview reconstructs the verified tree locally. A scripted enforced pass can demonstrate the preview and remains ineligible for submission. Live delivery and a separate live enforced review must both pass for automatic publication. No repair or replay can substitute for the exact passing attempt and its review.
 
-Factory checks the saved manifest, verification, patch, task scope, candidate, review, origin and remote base. Only changed candidate files and minimal Git/PR metadata go to GitHub. Review candidate content for sensitive data before authorizing this automation. The body excludes private reports, prompts and transcripts. Each branch uses the run ID and tree prefix. The worker serializes writes per state home and creates a draft without merging. A stale base requires a new verified delivery. GitHub does not atomically lock the base across API calls. Inspect any change reported during creation before proceeding.
+Factory checks the saved manifest, verification, patch, task scope, candidate, review, origin and remote base. By default, only changed candidate files and minimal Git/PR metadata go to GitHub. You can also approve [public facts](#public-pr-descriptions) for this candidate. Review candidate content for sensitive data before authorizing this automation. The body excludes private reports, prompts and transcripts. Each branch uses the run ID and tree prefix. The worker serializes writes per state home and creates a draft without merging. A stale base requires a new verified delivery. GitHub does not atomically lock the base across API calls. Inspect any change reported during creation before proceeding.
 
 The recorded verdict survives a publication failure. `FACTORY_OFFLINE=1` or `UV_OFFLINE=1` prevents remote draft calls. Inspect the run's private `draft.json` when present. In online mode, `factory draft RUN_ID --submit` explicitly continues or reconciles that run's original authorization. It checks existing branches and open or closed PRs, leaves conflicting refs untouched and holds unresolved writes for investigation. Check GitHub before taking any manual action. A missing response can leave an unattached commit or a branch without a PR. Do not submit a replacement blindly.
 
@@ -772,6 +1096,11 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
+For the 0.20.0 upgrade, use `factory replay RUN_ID` on a retained 0.19.0 run.
+Check `matches`, not just the exit code. A reproduced failure still exits 1.
+[Eligible earlier runs](architecture.md#replay) keep their original checks and
+version 1 mappings. Keep the newer reader for version 2 mappings after rollback.
+
 For a managed upgrade, run `factory update --rollback` or `./install.sh --rollback`
 to restore the previous tool. This leaves newer execution data intact. If the
 process was killed mid-upgrade, rerun the installer from the verified bundle to
@@ -948,6 +1277,42 @@ FACTORY_OFFLINE=1 factory replay "$RUN_ID"
 
 Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. Pause intake and reconcile outstanding grants before restoring the previous reviewer for new work.
 
+### Public PR descriptions
+
+`factory draft RUN_ID` previews `body` and `description_notice` locally. When
+needed, specify `--target owner/repository --base main`. Preview is not submission.
+By default the original minimal body remains. To opt in, independently approve
+`pr-description.json` (0600) in that private run directory before publication.
+Match `candidate`, `parent`, `host`, `target` and `base` to the exact plan.
+Include the integer `issue` number for linked publication only. Example:
+
+```json
+{
+  "approved":true,"candidate":"<digest>","parent":"<commit>",
+  "host":"github.com","target":"sample/project","base":"main",
+  "change":{"audience":"queue operators","before":"Empty queues hid totals.","after":"They show zero.","why":"Operators can identify an empty queue."},
+  "checks":[{"expected":"Zero jobs","check":"Inspect an empty queue","source":"local","result":"pending"}],
+  "review":"A maintainer must confirm the output."
+}
+```
+
+Use `internal` instead of `change` for an internal benefit. Optional fields are
+`action`, `implementation`, `migration`, `risks`, `review` and `rollback`.
+`links` accepts `Diagram`, `Visual` or `Benchmark` for approved revision-pinned
+files in the destination's `docs` directory. For each executed result include
+`observation` and `evidence`. Use `local`, `simulated`, `hosted` or `human`
+as the source. Results are `passed`, `failed`, `pending` or `untested`. Earlier
+hosted observations require their `head` and never report current checks.
+
+Omit `template_sha256` to approve the standard sections. To use repository
+terminology pin `.github/pull_request_template.md` from the approved base by
+SHA-256. Only three plain headings and a three-column header are read. Do not
+substitute an incompatible template. Use manual review instead. Never copy
+private text or logs. The operator approves public facts, not proof of acceptance. The rendered verification section identifies the creation-time candidate digest. Use GitHub checks for the current head.
+Preview again after changes. Changing or removing the approval stops the cached
+body. A fresh attempt without approval restores minimal rendering.
+Pause delivery to prevent writes. Factory never edits the existing body.
+
 ### Public command index
 
 Each group name is also a command. The index excludes hidden and framework options.
@@ -956,6 +1321,7 @@ Each group name is also a command. The index excludes hidden and framework optio
 . update run draft status findings note-finding link-finding metrics inspect review replay resume worker onboard diff verify verify-image prepare doctor trace
 skills install list uninstall sync
 evidence evaluate readiness inspect replay
+decision check replay
 improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
 issues sync list draft watch run setup retry reconcile
 eval list run compare review

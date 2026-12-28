@@ -11,6 +11,7 @@ import typer
 from .. import observations, workspace
 from ..artifacts import connect
 from . import rules
+from .assessment import assessment as assessment
 
 app = typer.Typer(help="Inspect immutable Git inputs without running project code.")
 ERRORS = (
@@ -33,6 +34,8 @@ def schema(db):
     db.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS cleanup_active ON cleanup_requests(owner,cause) WHERE status NOT IN ('revoked','resolved','dismissed')"
     )
+    db.execute("""CREATE TABLE IF NOT EXISTS maintenance_improvements(
+    owner TEXT, id TEXT, proposal TEXT, resolved TEXT, PRIMARY KEY(owner,id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS maintenance_reports(
     owner TEXT,id TEXT,kind TEXT,result TEXT,PRIMARY KEY(owner,id))""")
     db.execute(
@@ -45,6 +48,8 @@ def schema(db):
 
 
 def store(db, result, kind):
+    from . import cleanup
+
     cleanup.capture(db, result)
     data = json.dumps(result, sort_keys=True)
     db.execute(
@@ -55,6 +60,8 @@ def store(db, result, kind):
 
 
 def integrity_failure(db, report, result):
+    from . import cleanup
+
     evidence = result["test_integrity"]
     if evidence["decision"] != "failed":
         return
@@ -140,6 +147,8 @@ def inspect_revision(repo, head, base=None, *, examples=False):
 
 
 def show(result, as_json):
+    if "documentation" in result:
+        result = dict(result, assessment=assessment(result))
     if as_json:
         typer.echo(json.dumps(result, sort_keys=True))
     else:
@@ -157,6 +166,10 @@ def show(result, as_json):
             typer.echo(
                 f"Architecture: {result['architecture'].get('impact')} · Guides: {result['documentation']} · Review: {result.get('review_status', 'unverified')}"
             )
+            view = result["assessment"]
+            for key in ("guides", "decisions", "diagrams", "rationale", "unresolved"):
+                if view[key]:
+                    typer.echo(f"{key}: {json.dumps(view[key], sort_keys=True)}")
         for item in result.get("examples", []):
             typer.echo(
                 f"{item['file']} {item['heading']} · {item['identity']}: {item['status']} ({item['reason']})"
@@ -381,5 +394,8 @@ def candidate(root, base, selection, result, *, version=rules.VERSION):
     return evidence
 
 
-from . import cleanup as cleanup  # noqa: E402
-from . import comparison as comparison  # noqa: E402
+def commands():
+    # Only the CLI needs these decorators. Isolated rule scans need neither worker.
+    from . import cleanup, comparison  # noqa: F401
+
+    return app

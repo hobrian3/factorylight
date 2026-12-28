@@ -1,0 +1,39 @@
+version = 1
+target = "orders"
+[[stages]]
+id = "sandbox"
+scope = "artifact"
+producer = "local-orders"
+max_age_seconds = 600
+
+[[stages.checks]]
+id = "behavior"
+metric = "confirmed_order"
+operator = "eq"
+threshold = true
+unit = "boolean"
+required = true
+
+[[stages.checks]]
+id = "history"
+metric = "authorized_sequence"
+operator = "eq"
+threshold = true
+unit = "boolean"
+required = true
+
+[[stages.checks]]
+id = "performance"
+metric = "batch_latency"
+operator = "lte"
+threshold = 100
+unit = "ms"
+required = true
+
+[[stages.checks]]
+id = "cleanup"
+metric = "resources_removed"
+operator = "eq"
+threshold = true
+unit = "boolean"
+required = true

@@ -2,6 +2,11 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.20.0 — Verified Autonomous Delivery
+
+- Inspect delivery stage decisions and refresh stale work without carrying earlier approvals to a changed revision.
+- Review maintenance evidence and the approved pull request body before publication. [Release notes](.github/releases/v0.20.0.md)
+
 ## v0.19.0 — Incremental architecture and guide checks
 
 - Review changes to direct Python imports in mapped components with Mermaid diagrams and rationale. Record a guide decision for each changed interface.

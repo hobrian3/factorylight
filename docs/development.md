@@ -36,6 +36,44 @@ Preserve the lockfile. No model login is required. These commands execute
 code on the laptop. The uv offline flag limits package fetching. The pytest
 marker selects tests and does not provide isolation.
 
+## Rehearse v0.20.0 delivery and rollback
+
+These increments ship together. None requires a new service or a live model.
+Use a disposable, isolated checkout with the dependencies above and no credentials.
+From its root, run this command with the activated Python environment:
+
+```sh
+python -m pytest -v -m 'not docker' \
+  tests/test_decisions.py tests/test_delivery_guards.py \
+  tests/test_complete_trace.py tests/test_named_issue.py \
+  tests/test_decision_stages.py tests/test_sandbox_example.py \
+  tests/test_issue_refresh.py tests/test_maintenance_decision.py \
+  tests/test_pr_description.py \
+  tests/test_replay.py::test_replay_pairs_are_explicit_and_directional
+```
+
+Each test file below demonstrates one part of the release. To repeat just one,
+keep its `tests/` path and remove the other paths. Expect passing assertions,
+including cases that require a refusal. GitHub, provider and deployment inputs
+are synthetic. These tests do not qualify hosted delivery or the Docker suite.
+Discard the disposable checkout and test state after inspection.
+
+Before any operational rollback, [pause delivery](github-delivery.md#pause-and-recovery).
+Reconcile pending writes against remote identities. Keep receipts and history.
+Restore only independently approved settings for **new** work. A policy change
+requires a fresh grant. Report-only mode is not a pause.
+
+| Increment and demo | What to observe | How to stop using it |
+| --- | --- | --- |
+| Prerequisites and replay — `test_decisions.py`, `test_delivery_guards.py` | A historical pass survives withdrawal but cannot authorize dispatch. A pause during evaluation stops dispatch. | Restore the prior grant without the decision settings. Keep a compatible reader for recorded decisions. |
+| Coverage — `test_complete_trace.py`, `test_named_issue.py` | Another requirement using a check cannot cover a missing link. | Restore the prior profile and mapping together. Do not relabel aggregate results as named checks. |
+| Signed stages — `test_decision_stages.py` | Release checks can precede deployment. Mixed artifact identities block assessment. | Stop the new stage consumer. Use the previous whole-policy readiness check only for its original purpose. |
+| External sandbox — `test_sandbox_example.py` | Cancellation and expiry cleanup leave unrelated resources intact. | Stop the example job. Reconcile only its own leases and resources in application CI. |
+| Stale PR refresh — `test_issue_refresh.py` | Refresh is off by default. A restart cannot repeat an uncertain push. | Disable `refresh_stale`. Reconcile refreshed PRs manually. Never resume them with an older watcher. |
+| Maintenance — `test_maintenance_decision.py` | Confirming a finding does not authorize repair. A rescan must show resolution. | Stop new proposals and restore the prior assessment policy. Preserve unresolved findings. |
+| PR descriptions — `test_pr_description.py` | Preview preserves human edits and the unconfigured route uses the minimal body. | Withdraw the description approval. Preview a fresh attempt without it. Do not overwrite an existing PR. |
+| Historical compatibility — `test_replay.py::test_replay_pairs_are_explicit_and_directional` | Compatibility is directional, not permission to downgrade active state. | Follow [installation rollback](reference.md#upgrades-and-rollback). Retain the newer reader for newer records. |
+
 ## Run the full suite in parallel (optional)
 
 Use a clean, trusted, committed checkout. Complete the [development checks](../AGENTS.md#development-checks)
@@ -127,6 +165,21 @@ factory status --json
 ```
 
 Expect exit 0 and the JSON array `[]`. A populated queue has different results.
+
+## Describe a pull request
+
+Use the [repository template](../.github/pull_request_template.md).
+Name the affected users, the old and new behavior, and the reason for the change.
+For an internal change, explain the maintenance benefit instead.
+Describe the implementation briefly. Include required actions, migration and rollback when applicable.
+Remove unused sections and instructions.
+
+Give one reproducible check for a small change. For larger changes, map each
+material requirement to a check, an observation and public evidence.
+Distinguish local, simulated, hosted and human checks. Mark failed, pending and
+untested work explicitly. Identify the revision for earlier results.
+Do not present them as checks on the current head. State risks and review decisions.
+Link only approved public diagrams, visuals or benchmarks. Keep logs and private evidence local.
 
 ## PR self-verification
 

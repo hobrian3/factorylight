@@ -75,6 +75,10 @@ class Grant(Model):
     publish: bool = False
     merge: bool = False
     revalidate_stale: bool = False
+    refresh_stale: bool = Field(False, strict=True)
+    decision_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+    decision_actions: list[Literal["execute", "create", "refresh", "merge"]] = []
+    enforce_decisions: bool = False
     paused: bool = False
     jobs: int = Field(1, ge=1, le=4)
     retries: int = Field(1, ge=0, le=3)
@@ -93,6 +97,10 @@ class Grant(Model):
 
     @model_validator(mode="after")
     def exclusive_model(self):
+        if bool(self.decision_sha256) != bool(self.decision_actions) or (
+            self.enforce_decisions and not self.decision_actions
+        ):
+            raise ValueError("Pin the approved base policy and select actions")
         if self.model and {"agents", "issue_agents"} & self.model_fields_set:
             raise ValueError(MIGRATION)
         for choices in (dict(self.agents), *self.issue_agents.values()):
@@ -209,7 +217,30 @@ def load(repo, path, out, issue=None):
             and not source.stat().st_mode & 0o022,
             "Untrusted acceptance input",
         )
-    files = inputs(profile, spec, repo)
+    try:
+        files = inputs(profile, spec, repo)
+    except ValueError:
+        if not (p.decision_actions and isinstance(spec, Harness) and spec.data):
+            raise
+        from .harness.requirements import unique_object
+
+        # Accept a fully named suite, never a mix of named and aggregate cases.
+        files = inputs(profile, spec, repo, named=True)
+        cases = json.loads(files["cases.json"], object_pairs_hook=unique_object)
+        json.dumps(cases, allow_nan=False)
+        names = [case["check_id"] for case in cases]
+        require(
+            all(
+                isinstance(name, str)
+                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", name)
+                for name in names
+            )
+            and len(set(names)) == len(names)
+            and not set(names).intersection(spec.runtimes())
+            and len({json.dumps(case["input"], sort_keys=True) for case in cases})
+            == len(cases),
+            "Use distinct valid data check IDs and independent inputs",
+        )
     task = Task(
         id="issue",
         title="Issue",
@@ -262,6 +293,15 @@ def fetch(root, p, sha):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not (root / ".git").exists():
         workspace.git(root, "init", "-q")
+    remote_git(root, p, "fetch", "--no-tags", "refs/heads/" + p.base)
+    require(
+        workspace.git(root, "rev-parse", "FETCH_HEAD").decode().strip() == sha,
+        "Base moved during refresh",
+    )
+    workspace.git(root, "update-ref", "refs/heads/bases/" + sha, sha)
+
+
+def remote_git(root, p, action, option, refspec):
     subprocess.run(
         [
             "git",
@@ -271,10 +311,10 @@ def fetch(root, p, sha):
             "http.followRedirects=false",
             "-c",
             "credential.helper=!gh auth git-credential",
-            "fetch",
-            "--no-tags",
+            action,
+            option,
             f"https://{p.host}/{p.target}.git",
-            "refs/heads/" + p.base,
+            refspec,
         ],
         cwd=root,
         check=True,
@@ -300,11 +340,6 @@ def fetch(root, p, sha):
             "GH_PROMPT_DISABLED": "1",
         },
     )
-    require(
-        workspace.git(root, "rev-parse", "FETCH_HEAD").decode().strip() == sha,
-        "Base moved during refresh",
-    )
-    workspace.git(root, "update-ref", "refs/heads/bases/" + sha, sha)
 
 
 def schema(db):
@@ -312,6 +347,8 @@ def schema(db):
       host TEXT, repository INTEGER, issue INTEGER, number INTEGER, revision TEXT,
       grant_hash TEXT, base TEXT, phase TEXT, reason TEXT, run TEXT, candidate TEXT,
       pr INTEGER, head TEXT, merged TEXT, roles TEXT, PRIMARY KEY(host,repository,issue))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS issue_refreshes(
+      run TEXT PRIMARY KEY, evidence TEXT NOT NULL)""")
     has_roles = "SELECT 1 FROM pragma_table_info('issue_deliveries') WHERE name='roles'"
     if not db.execute(has_roles).fetchone():
         with db:
@@ -440,6 +477,48 @@ def check_roles(p, d, report):
     return roles
 
 
+def prerequisite(
+    db, out, repo, p, d, action, *, path, run=None, refresh=None, preview=False
+):
+    if action not in getattr(p, "decision_actions", ()):
+        return
+    from .decisions import evaluate, next_message
+
+    expected = dict(
+        grant_sha256=d["grant_hash"],
+        policy_sha256=p.decision_sha256,
+        revision=d["revision"],
+    )
+    if run:
+        expected.update(
+            run_id=run.path.name,
+            attempt=len(run.report["attempts"]),
+            candidate_sha256=refresh["candidate"]
+            if refresh
+            else run.report["candidate_sha256"],
+        )
+    if action in ("merge", "refresh"):
+        expected.update(head=d["head"], pr=d["pr"])
+    root = out / "issue-bases" / observations.digest((p.host, p.repository_id))
+    result = evaluate(
+        repo,
+        out,
+        db,
+        action,
+        d["issue"],
+        d["base"],
+        expected=expected,
+        root=repo if preview else root,
+        refresh=refresh,
+    )
+    # Signature checks and persistence can outlive a grant, even in report mode.
+    if not preview:
+        require(same_grant(repo, path, out, p, d), "Policy changed during decision")
+    if not preview and p.enforce_decisions and result["status"] != "passed":
+        raise Pending(f"{action}: {result['status']} · {next_message(result)}")
+    return result
+
+
 def recheck(run):
     r = run.report
     if not (guard := r.get("issue_grant")):
@@ -458,6 +537,15 @@ def recheck(run):
         "Issue policy or runtime changed",
     )
     roles = check_roles(current, d, r)
+    prerequisite(
+        run.db,
+        run.path.parent,
+        Path(guard["repo"]),
+        current,
+        d,
+        "execute",
+        path=Path(guard["path"]),
+    )
     if roles.reviewer.agent == "pi":
         require(
             r.get("review_runtime") == pi.runtime(run.path.parent)[3]
@@ -562,7 +650,28 @@ def enqueue(db, out, root, p, d, task, profile, files, proposal, *, guard=None):
         )
 
 
-def checks(p, d, pr):
+def protection_policy(p):
+    branch = quote(p.base, safe="")
+    prefix = f"repos/{p.target}"
+    protection = github.api(f"{prefix}/branches/{branch}/protection", host=p.host)
+    require(
+        protection["enforce_admins"]["enabled"] is True,
+        "Require enforced branch protection",
+    )
+    require(
+        github.api(f"{prefix}/rules/branches/{branch}", host=p.host) == [],
+        "Ruleset or merge queue requires human review",
+    )
+    required = protection["required_status_checks"]
+    require(
+        required["strict"] is True and required["contexts"] and p.checks,
+        "Missing strict required CI policy",
+    )
+    return protection
+
+
+def checks(p, d, pr, *, refreshed=None):
+    """Check hosted CI and aggregate review state. Return policy for approval checks."""
     prefix = f"repos/{p.target}"
 
     def get(endpoint):
@@ -587,21 +696,14 @@ def checks(p, d, pr):
         ),
         "PR on hold",
     )
+    if not p.merge and getattr(p, "refresh_stale", False) and refreshed is None:
+        raise Pending("Ready for human review. Merge disabled")
     require(p.merge, "Ready for human review")
-    protection = get("/branches/" + quote(p.base, safe="") + "/protection")
-    require(
-        protection["enforce_admins"]["enabled"] is True,
-        "Require enforced branch protection",
-    )
-    require(
-        get("/rules/branches/" + quote(p.base, safe="")) == [],
-        "Ruleset or merge queue requires human review",
-    )
+    protection = protection_policy(p)
+    if refreshed is not None:
+        require(pr["auto_merge"] is None, "Auto-merge enabled after refresh")
+        require(protection == refreshed, "Refresh protection changed")
     required = protection["required_status_checks"]
-    require(
-        required["strict"] is True and required["contexts"] and p.checks,
-        "Missing strict required CI policy",
-    )
     runs = get("/commits/" + d["head"] + "/check-runs?per_page=100")
     require(runs["total_count"] == len(runs["check_runs"]) < 100, "Incomplete checks")
     for name in (
@@ -659,6 +761,10 @@ def checks(p, d, pr):
         and policy.get("require_code_owner_reviews") is False
         and policy.get("require_last_push_approval") is False
     )
+    if review["reviewDecision"] == "REVIEW_REQUIRED" and getattr(
+        p, "refresh_stale", False
+    ):
+        raise Pending("Waiting for required review")
     require(
         review["reviewDecision"] == "APPROVED"
         or (review["reviewDecision"] is None and no_approval),
@@ -676,6 +782,16 @@ def checks(p, d, pr):
         pr["mergeable"] is True and pr["mergeable_state"] == "clean",
         "GitHub merge requirements pending",
     )
+    if review["reviewDecision"] == "APPROVED":
+        return protection
+
+
+def merge_checks(p, d, pr, *, refreshed=None):
+    protection = checks(p, d, pr, refreshed=refreshed)
+    if protection is not None:
+        from .issue_refresh import approvals
+
+        approvals(p, d, pr, protection)
 
 
 def publication_plan(run, p):
@@ -702,6 +818,18 @@ def check_pr_identity(p, d, pr, request):
         and pr["base"]["ref"] == p.base
         and f"Closes #{d['number']}" in (pr.get("body") or "").splitlines(),
         "PR identity changed",
+    )
+
+
+def ordinary_paths(p, changes):
+    require(
+        not any(
+            c["path"].startswith((".", "scripts/", *p.sensitive_paths))
+            or Path(c["path"]).name
+            in {"Dockerfile", "Makefile", "pyproject.toml", "package.json"}
+            for c in changes
+        ),
+        "Sensitive path requires human review",
     )
 
 
@@ -738,6 +866,8 @@ def integrate(db, out, repo, path, p, key):
             Run.load(out, db, d["run"]).report == r,
             "Delivery evidence changed during publication",
         )
+        if not d["pr"]:
+            prerequisite(db, out, repo, p, d, "create", path=path, run=run)
 
     try:
         require(
@@ -746,8 +876,16 @@ def integrate(db, out, repo, path, p, key):
         )
         roles = check_roles(p, d, r)
         local = roles.reviewer.agent == "pi"
+        refreshed = None
+        if d["pr"] and getattr(p, "refresh_stale", False) and not local and p.publish:
+            from .issue_refresh import refresh
+
+            refreshed = refresh(db, out, repo, path, p, d, run)
+            if refreshed:
+                d = {**status(db, key), "base": refreshed["base"]}
         if (
-            p.revalidate_stale
+            not refreshed
+            and p.revalidate_stale
             and d["phase"] in ("queued", "verified", "published", "pending")
             and head(p) != d["base"]
         ):
@@ -781,13 +919,12 @@ def integrate(db, out, repo, path, p, key):
             require(
                 state.get("plan") == request, "Publication receipt identity changed"
             )
-            body = (
-                f"Closes #{d['number']}\n\nApproved scope: {len(changes)} files. "
-                f"{len(Task.load(run.path / 'task.toml').acceptance_criteria)} requirements. "
-                f"Independent verification and enforced review passed. Repairs: {len(r['attempts']) - 1}.\n\n"
-                f"Run {r['run_id']} · Candidate {request['candidate']}"
-            )
             if state["status"] != "submitted":
+                body = f"Closes #{d['number']}"
+                if state["status"] != "pr_uncertain":
+                    body, _ = drafts.pr_description.describe(
+                        run, request, changes, issue=d["number"]
+                    )
                 drafts.submit(
                     receipt,
                     request,
@@ -807,8 +944,9 @@ def integrate(db, out, repo, path, p, key):
             d = status(db, key)
         commit = github.api(f"repos/{p.target}/git/commits/{d['head']}", host=p.host)
         require(
-            commit["tree"]["sha"] == request["tree"]
-            and [parent["sha"] for parent in commit["parents"]] == [d["base"]],
+            commit["tree"]["sha"] == (refreshed or request)["tree"]
+            and [parent["sha"] for parent in commit["parents"]]
+            == ([refreshed["previous"], d["base"]] if refreshed else [d["base"]]),
             "Remote commit differs from reviewed candidate",
         )
         pr = github.api(prefix + str(d["pr"]), host=p.host)
@@ -825,23 +963,20 @@ def integrate(db, out, repo, path, p, key):
             "Uncertain merge. Inspect GitHub before reconciliation",
         )
         authorize()
-        require(
-            not any(
-                c["path"].startswith((".", "scripts/", *p.sensitive_paths))
-                or Path(c["path"]).name
-                in {"Dockerfile", "Makefile", "pyproject.toml", "package.json"}
-                for c in changes
-            ),
-            "Sensitive path requires human review",
-        )
-        checks(p, d, pr)
+        ordinary_paths(p, changes)
+        merge_checks(p, d, pr, refreshed=refreshed["protection"] if refreshed else None)
         authorize()
         latest = github.api(prefix + str(d["pr"]), host=p.host)
         require(latest == pr, "PR changed during preflight")
+        if refreshed:
+            merge_checks(p, d, latest, refreshed=refreshed["protection"])
         require(head(p) == d["base"], "Base advanced. Human revalidation required")
         require(
             same_grant(repo, path, out, p, d),
             "Permission withdrawn",
+        )
+        prerequisite(
+            db, out, repo, p, d, "merge", path=path, run=run, refresh=refreshed
         )
         save(db, key, "merge_uncertain", "Reconcile remote state before continuing")
         result = github.api(
@@ -870,6 +1005,8 @@ def integrate(db, out, repo, path, p, key):
 
 
 def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
+    from .evidence import checked_database
+
     repo = repo.resolve()
     out = observations.home().resolve()
     path = path.absolute()
@@ -877,6 +1014,10 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
     require(not updates.offline(), "Online eligibility required")
     prefix = (p.host, p.repository_id)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        checked_database(out)
+    except FileNotFoundError:
+        pass  # First cycle creates the database in the private state directory.
     root = out / "issue-bases" / observations.digest(prefix)
     with (
         closing(connect(out)) as db,
@@ -927,7 +1068,26 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                     prerequisites(roles)
                 except Unavailable as exc:
                     item["prerequisites"] = str(exc)
-                spec = parse(load(repo, path, out, item["issue_id"])[3])
+                _, signature, _, profile, _ = load(repo, path, out, item["issue_id"])
+                spec = parse(profile)
+                if p.decision_actions:
+                    claim = dict(
+                        issue=item["issue_id"],
+                        revision=item["revision"],
+                        base=base,
+                        grant_hash=signature,
+                    )
+                    item["decision_context"] = dict(
+                        repository_id=p.checkout,
+                        policy_sha256=p.decision_sha256,
+                        grant_sha256=signature,
+                        issue=claim["issue"],
+                        revision=claim["revision"],
+                        base=base,
+                    )
+                    item["execution_decision"] = prerequisite(
+                        db, out, repo, p, claim, "execute", path=path, preview=True
+                    )
                 if isinstance(spec, Harness) and spec.test_integrity:
                     item["test_integrity"] = spec.test_integrity.model_dump()
                 item["agents"] = {
@@ -973,6 +1133,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
             try:
                 issue = validate(repo, path, out, p, d)
                 prerequisites(roles)
+                prerequisite(db, out, repo, p, d, "execute", path=path)
                 proposed = plan(
                     p, issue, roles.planner, *([mapping] if mapping else [])
                 )
@@ -987,9 +1148,14 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                     profile,
                     files,
                     proposed,
-                    guard=dict(repo=str(repo), path=str(path), digest=signature),
+                    guard=dict(
+                        repo=str(repo),
+                        checkout=p.checkout,
+                        path=str(path),
+                        digest=signature,
+                    ),
                 )
-            except Unavailable as exc:
+            except (Pending, Unavailable) as exc:
                 save(db, key, "held", str(exc))
             except Hold as exc:
                 save(db, key, "needs_clarification", str(exc))
@@ -1020,7 +1186,11 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                     return False
                 prerequisites(check_roles(p, d, run.report))
                 validate(repo, path, out, p, d)
+                prerequisite(db, out, repo, p, d, "execute", path=path)
                 return True
+            except Pending as exc:
+                save(db, key, "queued", str(exc))
+                return False
             except Hold as exc:
                 save(db, key, "held", str(exc))
                 return False

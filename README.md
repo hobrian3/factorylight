@@ -62,7 +62,9 @@ For managed tasks, FactoryLight can request another patch only within the approv
 
 > [!NOTE]
 > Live agents receive selected context and may incur costs. A reviewer cannot override a failed required check.
-> **Automatic merging is off by default.** Execution, PR creation and protected merging require separate grants.
+> **Automatic merging is off by default.** Execution, PR creation, [PR refresh](docs/github-delivery.md#stale-pr-refresh) and protected merging require separate grants.
+
+Use [decision checks](docs/reference.md#action-prerequisites) to see which requirements lack trustworthy evidence. Start in report-only mode. A passing result grants no permissions. CI/CD still owns deployment and rollback.
 
 ## What you can do
 
