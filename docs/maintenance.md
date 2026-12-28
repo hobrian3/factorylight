@@ -286,7 +286,7 @@ rechecks stable major tags ending in `.0.0` during preparation. The command
 records a private assessment without changing the watcher checkpoint or Git.
 
 ```sh
-factory maintenance release v0.20.0 --repo . --revision HEAD --examples --json
+factory maintenance release v0.21.0 --repo . --revision HEAD --examples --json
 ```
 
 For a designated release, verify the example image against the reviewed build.
@@ -310,7 +310,7 @@ timeout = 90
 ```
 
 Only after authorizing a potentially billable call, run
-`factory maintenance release v0.20.0 --revision HEAD --examples --review-policy "$private/review.toml" --json`.
+`factory maintenance release v0.21.0 --revision HEAD --examples --review-policy "$private/review.toml" --json`.
 For scheduled review add `scheduled` to the triggers and set the top-level
 `maintenance_review` in the private watcher policy to that absolute file path.
 Keep both options absent to disable calls. Codex and Copilot use the existing

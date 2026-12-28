@@ -6,12 +6,12 @@ Never run the target CLI or import target modules on the host.
 
 ## Local exercise
 
-Start from the trusted Factory source root with the matching v0.20.0 CLI on
+Start from the trusted Factory source root with the matching v0.21.0 CLI on
 PATH, Git, Docker and Python 3.12. The historical commit below is the **target**.
 If your clone lacks that commit, obtain the reviewed history before proceeding.
 The local remote URL is for draft previews only.
 
-Preload `python:3.12-slim` for events and `software-factory-self:0.20.0` for discovery and metrics. From trusted source, `sh scripts/build-self-image.sh` builds the self image using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git, Tini and OpenSSH `ssh-keygen`. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. These runs use external acceptance checks and enforced scripted review. They do not run the target repository's development checks.
+Preload `python:3.12-slim` for events and `software-factory-self:0.21.0` for discovery and metrics. From trusted source, `sh scripts/build-self-image.sh` builds the self image using the lockfile and system packages. For disconnected use, set `FACTORY_SELF_BASE` to a trusted cached self image with matching locked dependencies, Git, Tini and OpenSSH `ssh-keygen`. The builder replaces distribution metadata. The isolated worker interpreter resolves /app/src in the container. These runs use external acceptance checks and enforced scripted review. They do not run the target repository's development checks.
 
 ```sh
 export FACTORY_OFFLINE=1 FACTORY_UPDATE_CHECK=0
@@ -51,7 +51,7 @@ To onboard another repository, check its origin, committed revision, guidance, d
 
 ## Improvement demonstrations
 
-Run the following isolated controls from a trusted v0.20.0 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
+Run the following isolated controls from a trusted v0.21.0 development checkout with the documented Docker prerequisites. They use the real worker and private test homes. The provider and GitHub API calls in the last control are scripted. They do not establish autonomous effectiveness.
 
 ```sh
 env -u UV_OFFLINE .venv/bin/pytest -q tests/test_dependencies.py::test_nexus_preparation_history

@@ -57,6 +57,57 @@ Commit approved project settings for local verification. Pull or build trusted i
 
 For Software Factory itself, run `sh scripts/build-self-image.sh` from the reviewed checkout. The committed profile runs Ruff and the non-Docker suite with Git, OpenSSH, package metadata and Tini to reap subprocesses within the PID limit. Run Docker integration tests separately as described in [development checks](../AGENTS.md#development-checks).
 
+### GitHub CI onboarding
+
+Use `factory onboard --github-ci` to prepare downstream GitHub Actions files offline.
+Select the root of a committed Git repository. Start from a clean copy of the approved base.
+Use a trusted CLI that matches the reviewed FactoryLight revision.
+
+```text
+factory onboard --repo PATH --github-ci [--controller] [--base BRANCH]
+    [--factorylight-sha PIN] [--write | --check]
+```
+
+| Option | Behavior |
+| --- | --- |
+| `--github-ci` | Preview the read-only **FactoryLight PR** caller at `.github/workflows/factorylight-pr.yml` as JSON. Do not combine this mode with a subproject, `--github`, `--github-remote` or approval changes. |
+| `--controller` | Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
+| `--base BRANCH` | Set the controller policy's base branch. The default is `main`. This option does not switch branches or discover the remote default. |
+| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. Omitting the pin gives a placeholder preview, not an installable reference. |
+| `--write` | Create missing files only. Requires a confirmed pin. Preserves matching callers and valid custom policies with the same base and pin. Does not create acceptance checks. |
+| `--check` | Compare local callers with the pinned templates and validate the selected policy and local acceptance inputs without writing. A passing check requires the pin. |
+
+First inspect the proposed scope:
+
+```sh
+factory onboard --repo . --github-ci
+```
+
+Resolve a published, approved `hobrian3/factorylight` revision to its full commit ID.
+Review `.github/workflows/verify-downstream.yml` at that commit.
+For the controller, also review `.github/actions/reconcile` and its dependencies there.
+Do not substitute the downstream `HEAD`, a tag, a branch or an anticipated release SHA.
+If the revision is unavailable, stop after preview. Otherwise set `PIN` to the reviewed ID.
+
+```sh
+factory onboard --repo . --github-ci --factorylight-sha "$PIN" --write
+factory onboard --repo . --github-ci --factorylight-sha "$PIN" --check
+```
+
+Supply the approved `.factory/ci.toml` and its JSON cases separately. The check expects a version 1 data-only harness,
+a digest-pinned Docker Official Image, a command array and 1–32 cases with `input` and `expected` fields.
+The caller generator never substitutes `.factory/config.toml` or supplies passing examples.
+
+Preview and successful file creation exit 0 even if `local_ok` is false. `--check` exits 0 for a local match or 2 for discrepancies.
+Invalid options, unsafe paths and write conflicts exit 2. Inspect `files`, `profile`, `possible_ambiguous_workflows` and `rollout`.
+Other workflows containing `FactoryLight` can trigger a conservative ambiguity warning.
+Review differences manually before retrying. Do not overwrite custom files to silence a warning.
+Inspect the working tree after an interrupted write. Repeating the same command preserves matching files.
+
+The CLI inspects the working tree, not the approved remote commit. It does not run acceptance, authenticate, publish or change GitHub settings.
+`remote` leaves permissions, pin availability, workflow identity, required checks, protection, ambiguous evidence and rollout readiness unknown.
+A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
+
 ### Changed Python tests
 
 For permitted edits to existing Python tests, inspect `test_quality_flags` in each managed attempt. `assertion_removed_or_changed` means a Python `assert` expression from the pinned base no longer appears as often in the same test function or method. Reordering assertions and editing failure messages do not trigger it. A stronger replacement can also trigger it. Review the diff. This advisory neither proves weakening nor changes acceptance.
@@ -1096,7 +1147,7 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
-For the 0.20.0 upgrade, use `factory replay RUN_ID` on a retained 0.19.0 run.
+For the 0.21.0 upgrade, use `factory replay RUN_ID` on a retained 0.20.0 run.
 Check `matches`, not just the exit code. A reproduced failure still exits 1.
 [Eligible earlier runs](architecture.md#replay) keep their original checks and
 version 1 mappings. Keep the newer reader for version 2 mappings after rollback.
@@ -1177,7 +1228,7 @@ After approval and reproduction, preview with `factory improvements issue "$id"`
 
 Revoke with `factory onboard --repo "$checkout" --disable-issues`. A changed checkout, destination or renewed approval requires a new improvement approval and reproduction. Earlier draft approvals remain valid for drafts only. If you previously enabled drafts solely to submit issues, revoke that separate standing permission with `factory onboard --repo "$checkout" --disable-drafts`. Older improvements without a frozen issue approval need a new approval cycle before issue submission.
 
-For **draft PRs**, use [GitHub onboarding](#github-draft-prs) separately. Standing draft approval still requires push permission and can enable ordinary eligible deliveries across state homes. Improvement deliveries additionally require `drafts = true` and explicit `--publish-draft` on a live implementation. Review the task scope and target workflows first. Use the draft command for preview and reconciliation. The improvement workflow stops at a draft PR. Only [issue delivery](github-delivery.md#protected-merging) supports separately authorized protected merging.
+For **draft PRs**, use [GitHub onboarding](#github-draft-prs) separately. Standing draft approval still requires push permission and can enable ordinary eligible deliveries across state homes. Improvement deliveries additionally require `drafts = true` and explicit `--publish-draft` on a live implementation. Review the task scope and target workflows first. Use the draft command for preview and reconciliation. The improvement workflow stops at a draft PR. [Issue delivery](github-delivery.md#protected-merging) and the [downstream controller](downstream.md) have separate authorization requirements for protected merging.
 
 ### Effectiveness
 

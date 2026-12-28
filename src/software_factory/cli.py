@@ -98,6 +98,7 @@ def factory(ctx: typer.Context):
             not in (
                 "draft",
                 "improvements",
+                "onboard",
                 "issues",
                 "maintenance",
                 "evidence",
@@ -1012,11 +1013,61 @@ def onboard(
     disable_drafts: bool = False,
     approve_issues: str | None = None,
     disable_issues: bool = False,
+    github_ci: Annotated[
+        bool,
+        typer.Option("--github-ci", help="Preview offline PR verification callers."),
+    ] = False,
+    controller: Annotated[
+        bool,
+        typer.Option(
+            "--controller", help="Include report-mode reconciliation and policy."
+        ),
+    ] = False,
+    check: Annotated[
+        bool,
+        typer.Option("--check", help="Check local GitHub CI files without writing."),
+    ] = False,
+    factorylight_sha: Annotated[
+        str | None,
+        typer.Option(help="Reviewed FactoryLight commit, required for CI writes."),
+    ] = None,
+    base: Annotated[
+        str | None, typer.Option(help="Controller base branch (default: main).")
+    ] = None,
 ):
-    """Inspect local metadata. With --write create a reviewable project config."""
+    """Inspect local metadata. With --write create a config or requested CI files."""
     try:
         issue_action = approve_issues is not None or disable_issues
         draft_action = approve_drafts is not None or disable_drafts
+        if github_ci:
+            from .downstream_onboard import onboard_ci
+
+            if (
+                project != "."
+                or github_check
+                or github_remote is not None
+                or issue_action
+                or draft_action
+            ):
+                raise ValueError(
+                    "Run --github-ci separately at the repository root, without GitHub access or approvals"
+                )
+            info = onboard_ci(
+                repo,
+                factorylight_sha,
+                "main" if base is None else base,
+                controller,
+                write,
+                check,
+            )
+            typer.echo(json.dumps(info, indent=2))
+            if check and not info["local_ok"]:
+                raise typer.Exit(2)
+            return
+        if check or controller or factorylight_sha is not None or base is not None:
+            raise ValueError(
+                "Use --github-ci with --check, --controller, --factorylight-sha or --base"
+            )
         if issue_action and draft_action:
             raise ValueError("Manage issue and draft approvals separately")
         if write and (issue_action or draft_action):
@@ -1075,7 +1126,8 @@ def onboard(
         )
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        observations.event("onboarding", "invalid_configuration", repo)
+        if not github_ci:
+            observations.event("onboarding", "invalid_configuration", repo)
         raise typer.BadParameter(error_message(exc)) from exc
 
 
