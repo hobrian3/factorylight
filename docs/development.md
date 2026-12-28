@@ -204,3 +204,16 @@ These are development checks, not independent acceptance. A PR can change its
 tests or workflow. Keep Factory CI and Maintenance separate. Inspect any failed,
 cancelled or timed-out job, even without a warning. When changing the pinned verifier, check the
 published archive name and SHA-256 digest together.
+
+### Independent acceptance for this repository
+
+The [data profile](../.factory/ci.toml) tests the proposed
+[pytest integrity](reference.md#pytest-integrity) comparator in Docker.
+The [five cases](../.factory/integrity.json) use short labels for test and runtime
+identities. A new skip is advisory. A replacement pass cannot offset a missing
+or skipped pass. A runtime change or missing report must remain unverified.
+This checks comparison logic, not the actual PR test inventory.
+
+Review both files separately from the [read-only caller](downstream.md#start-with-read-only-verification).
+Land the profile and cases first. The caller reads both from the PR base.
+Changes to them affect subsequent PRs. Keep the existing checks in place.

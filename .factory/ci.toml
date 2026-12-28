@@ -1,0 +1,15 @@
+version = 1
+
+[harness]
+capabilities = ["data"]
+
+[harness.data]
+image = "docker.io/library/python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd"
+cases = "integrity.json"
+# Exercise the proposed comparator in Docker. The base fixture supplies the verdicts.
+command = ["python", "-I", "-B", "-c", '''
+import json, runpy, sys
+compare = runpy.run_path("src/software_factory/harness/integrity.py")["compare"]
+result = compare(**json.load(sys.stdin))
+print(json.dumps({key: result[key] for key in ("decision", "reason")}))
+''']
