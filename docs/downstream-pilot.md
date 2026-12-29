@@ -1,8 +1,9 @@
 # Qualify downstream verification and merging on GitHub
 
-**Plan only. No live result or approval is recorded here.** Use
-`hobrian3/software-factory-pilot` only after its owner confirms it is disposable.
-Otherwise obtain explicit approval for a named disposable repository. Do not
+**Qualification blocked. No live cases or approvals recorded.** The lookup for
+`hobrian3/software-factory-pilot` returned HTTP 404. This does not distinguish a missing repository from restricted access.
+Ask the owner to confirm its identity, access and disposable status. Do not create it or assume permission.
+Obtain separate approval before substituting any repository. Do not
 use FactoryLight itself, a production repository or a repository with deployments.
 Use synthetic changes and no live models. The pilot tests GitHub enforcement,
 not just the local decision logic.
@@ -28,8 +29,8 @@ before investigation. Keep all existing checks and reviews.
 
 ## Verify the published pin
 
-1. Wait for publication in `hobrian3/factorylight`. Obtain the approved release
-   tag and independently reviewed full commit ID from the release record.
+1. Confirm the published `hobrian3/factorylight` tag `v0.21.0` against the release record and reviewed commit
+   `1f3f2636f5f88925c73e2a7e299c860ba6990323`. The v0.21.1 CLI changes do not establish a new published pin.
 2. Read `GET /repos/hobrian3/factorylight/git/ref/tags/TAG`. For each `tag`
    object, read `GET /repos/hobrian3/factorylight/git/tags/OBJECT_SHA` and
    follow its `object`. Require a final `commit` and an exact 40-hex match
@@ -37,14 +38,14 @@ before investigation. Keep all existing checks and reviews.
 3. Confirm that commit belongs to the upstream protected history and passed
    release checks. Inspect `.github/workflows/verify-downstream.yml`,
    `.github/actions/reconcile/action.yml` and their dependencies at that commit.
-   Check the verifier archive digest against the published checksum for the
-   version it actually downloads. Stop on a missing file or mismatch.
+   Check the verifier archive digest against the published v0.20.0 checksum.
+   Stop on a missing file or mismatch.
 4. Replace `SHA` below with that lowercase commit ID. Never substitute a branch, tag, PR head,
    guessed future SHA or the commit of a different verifier release.
 
 ## Install verification first
 
-Use a matching trusted CLI in a clean local copy of the approved base. Confirm
+Use a trusted CLI with reviewed caller templates in a clean local copy of the approved base. Confirm
 `factory onboard --help` lists the options. Use `--base BRANCH` if the default
 branch is not `main`. First establish `.factory/ci.toml` and its approved JSON
 data cases on the protected base. Check the image digest and trusted command.
@@ -105,6 +106,11 @@ Do not use a merge queue with the synchronous merge endpoint.
 
 ## Add the controller in report mode
 
+Stop before provisioning until a released controller matches the reviewed caller.
+The v0.21.0 pin above is for read-only verification. It does not match the
+v0.21.1 controller template. Use a newly approved matching pin for both callers
+and policy. A local CLI upgrade cannot change the running action.
+
 Preview the controller variant in a clean copy. If existing files conflict,
 compare the output in a separate disposable copy. Never overwrite local edits.
 
@@ -127,7 +133,8 @@ and pass the same `pin`. Review `.factory/merge.toml` on the protected base:
 
 ### Limit the GitHub App and environment
 
-Use a dedicated GitHub App with one installation on **only this repository**.
+With approval, register a dedicated GitHub App. Disable webhooks. Request only the report grants below.
+Install it with **Only select repositories** and select only the approved pilot repository.
 Restrict installation tokens to that repository. Verify the installation's
 actual grants and the issued token scope without printing tokens. Do not use
 an owner-wide installation, PAT, personal credentials or bypass privileges.
@@ -136,14 +143,19 @@ an owner-wide installation, PAT, personal credentials or bypass privileges.
 | --- | --- | --- | --- |
 | Metadata | Read | Read | Repository identity and reviewer permission |
 | Pull requests | Read | Read | PR state and file list |
-| Actions | Read | Read | Caller, run, attempt and jobs |
+| Actions | Read | Read | Caller, run, attempt, jobs, environment and deployment branch policy |
 | Checks | Read | Read | Check identity and conclusion |
 | Commit statuses | Read | Read | Detect required name collisions |
 | Administration | Read | Read | Branch protection |
-| Environments | Read | Read | Deployment branch policy |
-| Variables | Read | Read | Nonsecret controls |
+| Variables | Read | Read | Repository mode readback (`actions_variables`) |
 | Contents | Read | Read and write | Trusted files, refs and merge request |
 | All other permissions | None | None | No workflow, secret or settings writes |
+
+**Unqualified permission:** the [pinned action](https://github.com/actions/create-github-app-token/blob/acaece7d8da19e4b5d04e168913c70a76932682e/lib/get-permissions-from-inputs.js)
+parses `permission-actions-variables: read` as `actions_variables: read`.
+Its manifest omits that key. The runner can warn. The original `permission-variables`
+requested a different key. Stop unless a separately approved read-only trial
+confirms the exact token scope and mode readback. Never inherit all grants or skip readback.
 
 Contents write is broader than merge permission. Keep the App read-only until
 report results and protections pass. Do not rely on a mode string to contain
@@ -158,8 +170,8 @@ A branch rule alone does not restrict which workflow can request credentials.
 Review every workflow that can run on that ref. Preserve required reviewers
 and prevent self-approval and administrator bypass where available.
 
-Store `FACTORYLIGHT_APP_PRIVATE_KEY` only as an environment secret. Set
-`FACTORYLIGHT_APP_CLIENT_ID` to the dedicated App's client ID. Set the
+Generate a private key for the App. Store `FACTORYLIGHT_APP_PRIVATE_KEY` only as an environment secret.
+Set the repository variable `FACTORYLIGHT_APP_CLIENT_ID` to the dedicated App's client ID, not its installation ID. Set the
 repository variable `FACTORYLIGHT_MODE` to `report`. Do not shadow either
 variable at another scope. Never place the key in a variable, repository secret,
 artifact or log. Supply the short-lived installation token as `GH_TOKEN` only

@@ -87,9 +87,10 @@ Resolve a published, approved `hobrian3/factorylight` revision to its full commi
 Review `.github/workflows/verify-downstream.yml` at that commit.
 For the controller, also review `.github/actions/reconcile` and its dependencies there.
 Do not substitute the downstream `HEAD`, a tag, a branch or an anticipated release SHA.
-If the revision is unavailable, stop after preview. Otherwise set `PIN` to the reviewed ID.
+If the revision is unavailable, stop after preview. For the [published v0.21.0 pin](downstream-pilot.md#verify-the-published-pin), confirm the commit before use:
 
 ```sh
+PIN=1f3f2636f5f88925c73e2a7e299c860ba6990323
 factory onboard --repo . --github-ci --factorylight-sha "$PIN" --write
 factory onboard --repo . --github-ci --factorylight-sha "$PIN" --check
 ```
@@ -100,9 +101,16 @@ The caller generator never substitutes `.factory/config.toml` or supplies passin
 
 Preview and successful file creation exit 0 even if `local_ok` is false. `--check` exits 0 for a local match or 2 for discrepancies.
 Invalid options, unsafe paths and write conflicts exit 2. Inspect `files`, `profile`, `possible_ambiguous_workflows` and `rollout`.
-Other workflows containing `FactoryLight` can trigger a conservative ambiguity warning.
-Review differences manually before retrying. Do not overwrite custom files to silence a warning.
-Inspect the working tree after an interrupted write. Repeating the same command preserves matching files.
+In v0.21.1 (publication pending), only the exact audited reusable verifier and advisory self-check bytes bypass the ambiguity scan.
+The content matters, not the filename. Other workflows that mention `FactoryLight` (any case), match common merge commands, request detected contents writes or exceed 1 MiB block `--write` and `--check`.
+This scan cannot prove exclusive ownership. Inspect unknown actions and external integrations manually.
+Review differences manually. Do not overwrite custom files to silence a warning.
+Use `--write` only in a clean checkout with exclusive access on a filesystem that supports hard links.
+The CLI stages all missing files under random hidden `.tmp` names in their destination directories.
+It verifies each payload before creating a hard link at the final name without overwriting existing files.
+The full installation and rollback are not atomic. On error, the CLI attempts to remove staging files and unchanged outputs it created.
+Inspect the tree for remaining files or edits after errors or interruptions before retrying.
+Repeating the same command preserves matching files.
 
 The CLI inspects the working tree, not the approved remote commit. It does not run acceptance, authenticate, publish or change GitHub settings.
 `remote` leaves permissions, pin availability, workflow identity, required checks, protection, ambiguous evidence and rollout readiness unknown.
@@ -1147,7 +1155,7 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
-For the 0.21.0 upgrade, use `factory replay RUN_ID` on a retained 0.20.0 run.
+When testing the 0.21.1 upgrade, use `factory replay RUN_ID` on a retained 0.21.0 run.
 Check `matches`, not just the exit code. A reproduced failure still exits 1.
 [Eligible earlier runs](architecture.md#replay) keep their original checks and
 version 1 mappings. Keep the newer reader for version 2 mappings after rollback.

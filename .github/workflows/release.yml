@@ -50,7 +50,8 @@ jobs:
         run: |
           uv export --locked --no-dev --no-emit-project --no-hashes -o "$RUNNER_TEMP/constraints.txt"
           uv tool install --constraint "$RUNNER_TEMP/constraints.txt" dist/*.whl
-          export PATH="$(uv tool dir --bin):$PATH"
+          tool_bin=$(uv tool dir --bin)
+          export PATH="$tool_bin:$PATH"
           cd "$RUNNER_TEMP"
           factory --help
           factory skills list

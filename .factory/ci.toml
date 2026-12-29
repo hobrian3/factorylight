@@ -1,0 +1,25 @@
+version = 1
+
+[harness]
+capabilities = ["data"]
+
+[harness.data]
+image = "docker.io/library/python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd"
+cases = "integrity.json"
+# Invoke production code in Docker. The base fixture supplies the verdicts.
+command = ["python", "-I", "-B", "-c", '''
+import json, runpy, sys
+case = json.load(sys.stdin)
+if "steps" in case:
+    proof = runpy.run_path("src/software_factory/downstream_proof.py")
+    try:
+        proof["_verify_steps"](**case)
+    except proof["Hold"] as hold:
+        print(json.dumps(hold.outcome))
+    else:
+        print(json.dumps("verified"))
+else:
+    compare = runpy.run_path("src/software_factory/harness/integrity.py")["compare"]
+    result = compare(**case)
+    print(json.dumps({key: result[key] for key in ("decision", "reason")}))
+''']

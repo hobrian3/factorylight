@@ -191,7 +191,7 @@ The job checks GitHub’s proposed merge commit, not just the branch tip.
 It checks both parents against the PR event. A changed merge ref stops the job.
 Use the run for the latest revision.
 
-The job verifies the Linux release archive checksum before installing Factory.
+The job checks the published v0.21.0 Linux archive digest before installing Factory.
 It builds the Docker image from the base commit and passes the base
 `.factory/config.toml` to `factory verify --verification` outside the target.
 Before writing the summary, the job checks the reported commit and profile
@@ -204,3 +204,23 @@ These are development checks, not independent acceptance. A PR can change its
 tests or workflow. Keep Factory CI and Maintenance separate. Inspect any failed,
 cancelled or timed-out job, even without a warning. When changing the pinned verifier, check the
 published archive name and SHA-256 digest together.
+
+### Independent acceptance for this repository
+
+The [data profile](../.factory/ci.toml) calls production functions inside Docker.
+The [cases](../.factory/integrity.json) use synthetic labels instead of real project data.
+
+| Requirement | Independent cases | Regression evidence |
+| --- | --- | --- |
+| A new skip is advisory. A replacement cannot offset a missing or skipped pass. Runtime drift or a missing report stays unverified. | 1–5: [pytest integrity](reference.md#pytest-integrity) comparator | `tests/test_integrity.py` |
+| Only the successful current marker passes. A changed head or merge invalidates the marker. | 6–8: `_verify_steps` | `tests/test_downstream_proof.py` |
+| Failed, running, unknown and missing results cannot authorize delivery. | 9–12: same production check | `tests/test_downstream_checks.py`, `tests/test_downstream_proof.py` |
+| Withhold writes on missing grants, protected changes or unresolved outcomes. | Not assessed by the data profile | `tests/test_downstream.py`, `tests/test_downstream_policy.py` |
+
+These checks do not audit the PR test inventory, authenticate a GitHub response
+or prove that arbitrary candidate code is honest. Keep the protected project
+checks, architecture and documentation assessment, and maintainer review.
+
+Review both files separately from the [read-only caller](downstream.md#start-with-read-only-verification).
+Land the profile and cases first. The caller reads both from the PR base.
+Changes to them affect subsequent PRs. Keep the existing checks in place.

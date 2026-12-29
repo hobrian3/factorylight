@@ -1,8 +1,10 @@
 """Offline downstream GitHub Actions callers. Never authorize a remote change."""
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import stat
 import tomllib
 from contextlib import ExitStack, contextmanager
@@ -13,6 +15,18 @@ from .workspace import git, revision
 VERIFY = ".github/workflows/factorylight-pr.yml"
 RECONCILE = ".github/workflows/factorylight-reconcile.yml"
 POLICY = ".factory/merge.toml"
+
+# Reviewed read-only workflows, never callers or controllers. Re-audit byte changes.
+_READ_ONLY = {
+    "3c9f2a9341d51c0f9facb8a313e2bc364a71adebf7c2355c5dca8bbccb97e740",  # reusable
+    "80f7e04718e760656b3f2ead5120986391667204fe64e80be12520c8c66aed51",  # advisory
+}
+_COMPETING = re.compile(
+    rb"factorylight|gh\s+pr\s+merge|mergepullrequest|pulls\.merge\b|"
+    rb"(?:auto[-_ ]?merge|merge[-_ ]?queue)|/pulls/[^/\n]+/merge\b|"
+    rb"contents[\"']?\s*:\s*[\"']?write\b|write-all\b",
+    re.I,
+)
 
 _PR = """name: FactoryLight PR
 on:
@@ -46,6 +60,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Check exact authority inputs before requesting a token
+        shell: bash
+        env:
+          BASE: ${{ github.event.repository.default_branch }}
+          MODE: ${{ vars.FACTORYLIGHT_MODE }}
+          REPOSITORY: ${{ github.event.repository.full_name }}
+          CLIENT_ID: ${{ vars.FACTORYLIGHT_APP_CLIENT_ID }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test -n "$BASE" && test "$GITHUB_REF" = "refs/heads/$BASE" || exit 1
+          test "$GITHUB_REPOSITORY" = "$REPOSITORY"
+          test -n "$CLIENT_ID"
+          case "$GITHUB_EVENT_NAME" in workflow_run|workflow_dispatch|schedule) ;; *) exit 1 ;; esac
+          case "$MODE" in report|merge) ;; *) exit 1 ;; esac
       - id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
@@ -57,17 +85,17 @@ jobs:
           permission-administration: read
           permission-checks: read
           permission-contents: ${{ vars.FACTORYLIGHT_MODE == 'merge' && 'write' || 'read' }}
-          permission-environments: read
           permission-metadata: read
           permission-pull-requests: read
           permission-statuses: read
-          permission-variables: read
+          permission-actions-variables: read
       - id: reconcile
         uses: hobrian3/factorylight/.github/actions/reconcile@PIN
         with:
           pin: 'PIN'
           mode: ${{ vars.FACTORYLIGHT_MODE }}
         env:
+          FACTORYLIGHT_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
 """
 
@@ -149,16 +177,70 @@ def _read(repo, path, *, acceptance=False):
         return None
 
 
-def _create(repo, path, data):
-    with _directory(repo, path.parent, create=True) as directory:
-        fd = os.open(
-            path.name,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o644,
-            dir_fd=directory,
-        )
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(data)
+def _same_file(directory, name, fd):
+    current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    return os.path.samestat(current, os.fstat(fd))
+
+
+def _remove_created(directory, name, fd, expected=None):
+    # Only private staging names may contain partial writes. Keep edited outputs.
+    try:
+        if expected is not None and (
+            os.pread(fd, len(expected) + 1, 0) != expected or os.fstat(fd).st_nlink != 1
+        ):
+            return
+        if _same_file(directory, name, fd):
+            os.unlink(name, dir_fd=directory)
+    except FileNotFoundError:
+        return
+
+
+def _install(repo, files, templates):
+    # Keep parents and created inodes open through rollback, even across renames.
+    staged = []
+    with ExitStack() as handles, ExitStack() as rollback, ExitStack() as cleanup:
+        for name, state in files.items():
+            if state != "missing":
+                continue
+            path = Path(name)
+            directory = handles.enter_context(
+                _directory(repo, path.parent, create=True)
+            )
+            temporary = f".factorylight-{secrets.token_hex(16)}.tmp"
+            fd = os.open(
+                temporary,
+                os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o644,
+                dir_fd=directory,
+            )
+            handles.callback(os.close, fd)
+            cleanup.callback(_remove_created, directory, temporary, fd)
+            expected = templates[name]
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                if stream.write(expected) != len(expected):
+                    raise OSError(f"short write: {name}")
+            staged.append((name, directory, temporary, fd))
+
+        for name, directory, temporary, fd in staged:
+            expected = templates[name]
+            if not _same_file(directory, temporary, fd) or (
+                os.pread(fd, len(expected) + 1, 0) != expected
+            ):
+                raise OSError(f"staged file mismatch: {name}")
+            final = Path(name).name
+            os.link(
+                temporary,
+                final,
+                src_dir_fd=directory,
+                dst_dir_fd=directory,
+                follow_symlinks=False,
+            )
+            rollback.callback(_remove_created, directory, final, fd, expected)
+            if not _same_file(directory, final, fd):
+                raise OSError(f"installed file mismatch: {name}")
+            files[name] = "created"
+        cleanup.close()
+        rollback.pop_all()
 
 
 def _other_workflows(repo):
@@ -176,7 +258,14 @@ def _other_workflows(repo):
             continue
         workflows.append(str(path))
         data = _read(repo, path)
-        if data is None or len(data) > 1_048_576 or b"factorylight" in data.lower():
+        if (
+            data is None
+            or len(data) > 1_048_576
+            or (
+                _COMPETING.search(data)
+                and hashlib.sha256(data).hexdigest() not in _READ_ONLY
+            )
+        ):
             possible.append(str(path))
     return workflows, possible
 
@@ -322,10 +411,7 @@ def onboard_ci(
             )
         if rollout.get("mode") == "merge" and "missing" in files.values():
             raise ValueError("Restore report mode before installing missing workflows")
-        for name, state in files.items():
-            if state == "missing":
-                _create(repo, Path(name), templates[name])
-                files[name] = "created"
+        _install(repo, files, templates)
     if files.get(POLICY) == "created":
         rollout = {"mode": "report", "workflow_id": 0, "ownership_confirmed": False}
     local_ok = (

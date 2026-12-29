@@ -1,0 +1,83 @@
+[
+  {
+    "input": {
+      "base": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"original": "passed"}}},
+      "candidate": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"original": "passed", "new": "skipped"}}}
+    },
+    "expected": {"decision": "passed", "reason": null}
+  },
+  {
+    "input": {
+      "base": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"original": "passed"}}},
+      "candidate": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"replacement": "passed"}}}
+    },
+    "expected": {"decision": "failed", "reason": "lost_passing_tests"}
+  },
+  {
+    "input": {
+      "base": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"original": "passed"}}},
+      "candidate": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"original": "skipped", "new": "passed"}}}
+    },
+    "expected": {"decision": "failed", "reason": "lost_passing_tests"}
+  },
+  {
+    "input": {
+      "base": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"original": "passed"}}},
+      "candidate": {"pytest": {"status": "complete", "runtime_sha256": "B", "cases": {"original": "passed"}}}
+    },
+    "expected": {"decision": "unverified", "reason": "runtime_changed"}
+  },
+  {
+    "input": {
+      "base": {"pytest": {"status": "complete", "runtime_sha256": "A", "cases": {"original": "passed"}}},
+      "candidate": {}
+    },
+    "expected": {"decision": "unverified", "reason": "candidate_unavailable"}
+  },
+  {
+    "input": {
+      "expected": "FactoryLight verified base head merge",
+      "steps": [{"number": 1, "name": "FactoryLight verified base head merge", "status": "completed", "conclusion": "success"}]
+    },
+    "expected": "verified"
+  },
+  {
+    "input": {
+      "expected": "FactoryLight verified base head merge",
+      "steps": [{"number": 1, "name": "FactoryLight verified base old-head merge", "status": "completed", "conclusion": "success"}]
+    },
+    "expected": "stale"
+  },
+  {
+    "input": {
+      "expected": "FactoryLight verified base head merge",
+      "steps": [{"number": 1, "name": "FactoryLight verified base head old-merge", "status": "completed", "conclusion": "success"}]
+    },
+    "expected": "stale"
+  },
+  {
+    "input": {
+      "expected": "FactoryLight verified base head merge",
+      "steps": [{"number": 1, "name": "FactoryLight verified base head merge", "status": "completed", "conclusion": "failure"}]
+    },
+    "expected": "failed"
+  },
+  {
+    "input": {
+      "expected": "FactoryLight verified base head merge",
+      "steps": [{"number": 1, "name": "FactoryLight verified base head merge", "status": "in_progress"}]
+    },
+    "expected": "waiting"
+  },
+  {
+    "input": {
+      "expected": "FactoryLight verified base head merge",
+      "steps": [{"number": 1, "name": "FactoryLight verified base head merge", "status": "unknown"}]
+    },
+    "expected": "blocked"
+  },
+  {
+    "input": {"expected": "FactoryLight verified base head merge", "steps": []},
+    "expected": "blocked"
+  }
+]

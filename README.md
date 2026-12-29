@@ -22,8 +22,9 @@ FactoryLight turns business requirements and GitHub issues into independently ve
 Write code by hand or use any coding agent harness. FactoryLight’s local-first CLI checks the resulting Git diff against rules you control.
 Local verification needs no agent integration or model login.
 
-**Already use GitHub pull requests?** Preview [downstream verification](docs/downstream.md) with `factory onboard --repo . --github-ci`.
-Keep your editor and CI. Test ordinary PRs against approved base cases. Optional protected merging starts disabled and needs [live qualification](docs/downstream-pilot.md).
+**Already use GitHub pull requests?** Keep your editor and CI. Preview a read-only check with `factory onboard --repo . --github-ci`.
+Follow the [PR quickstart](docs/downstream.md#start-with-read-only-verification) to test the proposed merge against cases from the protected base.
+No App or issue watcher is necessary. Optional merging stays disabled pending [live qualification](docs/downstream-pilot.md).
 
 <a id="who-is-it-for"></a>
 <a id="from-requirements-to-verified-software"></a>
@@ -115,6 +116,7 @@ export PATH="$(uv tool dir --bin):$PATH"
 factory --help
 ```
 
+The v0.21.1 onboarding changes await publication. Use a reviewed checkout for those changes, not an assumed release tag.
 Already installed? See [upgrades and rollback](docs/reference.md#upgrades-and-rollback).
 For disconnected machines, download an [offline bundle](docs/reference.md#offline-installation)
 and transfer the [verification images](docs/reference.md#offline-verification) separately.

@@ -45,6 +45,7 @@ class Context:
     ref: str
     workflow_sha: str
     sequence: int
+    app_slug: str
 
     @classmethod
     def runner(cls, env):
@@ -57,6 +58,8 @@ class Context:
             in ("workflow_run", "workflow_dispatch", "schedule")
             and env["GITHUB_WORKFLOW_REF"] == f"{repo}/{RECONCILE}@{ref}"
             and env["GITHUB_JOB"] == "reconcile"
+            and env["FACTORYLIGHT_MODE"] in ("report", "merge")
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", env["FACTORYLIGHT_APP_SLUG"])
             and env["GITHUB_RUN_ATTEMPT"] == "1"
             and env["FACTORYLIGHT_ACTION_REF"] == pin
             and env["FACTORYLIGHT_ACTION_REPOSITORY"] == "hobrian3/factorylight"
@@ -71,6 +74,7 @@ class Context:
             ref,
             sha(env["GITHUB_WORKFLOW_SHA"]),
             number(int(env["GITHUB_RUN_NUMBER"])),
+            env["FACTORYLIGHT_APP_SLUG"],
         )
 
 
@@ -139,6 +143,11 @@ class GitHub:
         return data["data"]["repository"]["pullRequest"]
 
     def merge(self, n, head):
+        # The PUT and all three confirmation reads can each take 30 seconds.
+        require(
+            self.calls <= 396 and self.deadline - time.monotonic() > 120,
+            "Insufficient confirmation budget. Reassess on a fresh sweep",
+        )
         return self.request(
             f"{self.prefix}/pulls/{n}/merge",
             {"sha": head, "merge_method": "merge"},
@@ -336,6 +345,9 @@ def confirm(api, n, record, tree, reply):
     require(
         pr["number"] == n
         and pr["merged"] is True
+        and pr["merged_by"]["type"] == "Bot"
+        and pr["merged_by"]["login"] == api.context.app_slug + "[bot]"
+        and number(pr["merged_by"]["id"])
         and pr["state"] == "closed"
         and pr["head"]["sha"] == record["head"]
         and pr["base"]["repo"]["id"] == api.context.repository_id
@@ -409,11 +421,14 @@ def reconcile(api, n):
             "blocked",
             "Check GitHub access, rate limits, policy and response completeness",
         )
-    # Exactly one conditional PUT. Even a timeout is followed by reads, never a retry.
+    # A pre-submission budget hold is not an attempted write.
     reply = None
     try:
         reply = api.merge(n, record["head"])
-    except (ValueError, Hold):
+    except Hold as exc:
+        return result(record, exc.outcome, exc.reason)
+    except ValueError:
+        # The response may have been lost. Read back once, never retry here.
         pass
     try:
         confirm(api, n, record, tree, reply)

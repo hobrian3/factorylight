@@ -87,8 +87,10 @@ For a different repository,
 copy the [read-only CI example](../examples/github-actions/maintenance.yml) into
 `.github/workflows` on an ephemeral runner with the audited CLI at the indicated
 absolute path. This separate self-hosted example uses `pull_request_target`
-and requires an Actions policy allowing that event. Keep it on a trusted
-workflow revision. Protect the workflow through repository rules and run it from a
+and requires an Actions policy allowing that event. It checks out the trusted
+base and fetches only Git objects for the PR head. The fetch assumes public
+read access. Stop on a missing or changed ref. Never check out the PR head
+in this job. Protect the workflow through repository rules and run it from a
 trusted base. Include every PR regardless of author or label. Require an up-to-date
 head and rerun after a base advance. Check the recorded target and head, fetch full
 history if the merge base is unavailable. Manual assessment leaves watcher counters
@@ -286,7 +288,7 @@ rechecks stable major tags ending in `.0.0` during preparation. The command
 records a private assessment without changing the watcher checkpoint or Git.
 
 ```sh
-factory maintenance release v0.21.0 --repo . --revision HEAD --examples --json
+factory maintenance release v0.21.1 --repo . --revision HEAD --examples --json
 ```
 
 For a designated release, verify the example image against the reviewed build.
@@ -310,7 +312,7 @@ timeout = 90
 ```
 
 Only after authorizing a potentially billable call, run
-`factory maintenance release v0.21.0 --revision HEAD --examples --review-policy "$private/review.toml" --json`.
+`factory maintenance release v0.21.1 --revision HEAD --examples --review-policy "$private/review.toml" --json`.
 For scheduled review add `scheduled` to the triggers and set the top-level
 `maintenance_review` in the private watcher policy to that absolute file path.
 Keep both options absent to disable calls. Codex and Copilot use the existing

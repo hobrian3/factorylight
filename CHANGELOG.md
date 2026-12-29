@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.21.1 — Downstream onboarding and review safeguards
+
+- Use `factory onboard --github-ci` in a repository that contains the exact FactoryLight reusable verifier. The verifier no longer blocks caller creation.
+- If onboarding fails during a write, it attempts to remove the files it just created.
+- Require human review for additional protected paths, including architecture and installer files. [Release notes](.github/releases/v0.21.1.md)
+
 ## v0.21.0 — Downstream pull request automation
 
 - Start with reports on downstream pull requests. Review the protected checks and policy before enabling automatic merges. [Release notes](.github/releases/v0.21.0.md)

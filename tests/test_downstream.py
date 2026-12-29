@@ -45,7 +45,7 @@ class Remote:
     ):
         repo = f"example/repo{repo_id}"
         self.context = Context(
-            repo, repo_id, PIN, mode, "refs/heads/" + branch, BASE, 1
+            repo, repo_id, PIN, mode, "refs/heads/" + branch, BASE, 1, "pilot-bot"
         )
         self.repo = {"id": repo_id, "full_name": repo}
         self.branch = "branches/" + branch
@@ -119,6 +119,7 @@ class Remote:
         self.bind(BASE)
         self.writes = []
         self.merges = []
+        self.merger = dict(type="Bot", login="pilot-bot[bot]", id=77)
         self.loss = None
         self.before = lambda: None
         self.reads = 0
@@ -158,7 +159,12 @@ class Remote:
                 raise ValueError("lost response")
             assert not self.active.pr["merged"]
             self.merges.append(self.active.pr["number"])
-            self.active.pr.update(state="closed", merged=True, merge_commit_sha=LANDED)
+            self.active.pr.update(
+                state="closed",
+                merged=True,
+                merge_commit_sha=LANDED,
+                merged_by=self.merger,
+            )
             self.active.routes["git/commits/" + LANDED] = dict(
                 self.active.routes["git/commits/" + MERGE], sha=LANDED
             )
@@ -345,6 +351,27 @@ def test_lost_reply(remote, loss, expected):
         assert not sweep(remote.runner()) and len(remote.writes) == 1
 
 
+@pytest.mark.parametrize("budget", ["calls", "time"])
+def test_reserve_confirmation_before_submission(remote, budget, monkeypatch):
+    runner = remote.runner()
+    runner.calls = 397 if budget == "calls" else 0
+    if budget == "time":
+        runner.deadline = time.monotonic() + 60
+    with pytest.raises(Hold, match="confirmation"):
+        runner.merge(1, HEAD)
+    assert not remote.writes
+
+
+@pytest.mark.parametrize(
+    "actor", [None, {"type": "Bot", "login": "other[bot]", "id": 77}]
+)
+def test_lost_response_needs_expected_merger(remote, actor):
+    remote.merger = actor
+    remote.loss = "after"
+    assert reconcile(remote.runner(), 1)["outcome"] == "uncertain"
+    assert len(remote.writes) == 1
+
+
 def test_cancel_then_fresh_runner(remote):
     remote.loss = "cancel"
     with pytest.raises(KeyboardInterrupt):
@@ -493,6 +520,7 @@ def test_action_environment_and_summary(remote, tmp_path, monkeypatch, capsys):
         GITHUB_WORKFLOW_SHA=BASE,
         GITHUB_RUN_NUMBER="2",
         GITHUB_RUN_ATTEMPT="1",
+        FACTORYLIGHT_APP_SLUG="pilot-bot",
         FACTORYLIGHT_ACTION_REF=PIN,
         FACTORYLIGHT_ACTION_REPOSITORY="hobrian3/factorylight",
         FACTORYLIGHT_PIN=PIN,
@@ -505,6 +533,8 @@ def test_action_environment_and_summary(remote, tmp_path, monkeypatch, capsys):
     for key, value in [
         ("GITHUB_RUN_ATTEMPT", "2"),
         ("GITHUB_REF", "refs/heads/topic"),
+        ("FACTORYLIGHT_MODE", "MERGE"),
+        ("FACTORYLIGHT_APP_SLUG", ""),
         ("GITHUB_WORKFLOW_REF", "other"),
         ("GITHUB_EVENT_NAME", "pull_request_target"),
         ("FACTORYLIGHT_ACTION_REF", "main"),

@@ -8,7 +8,7 @@ local watcher, model key or service is required. A green job alone never grants 
 
 ## Start with read-only verification
 
-1. Use a disposable GitHub.com repository. Keep existing protections. Require
+1. Use a disposable GitHub.com repository with owner approval. Keep existing protections. Require
    independent review of workflows, policy and acceptance changes. Use an
    Actions plan that permits GitHub-hosted Linux runners and pinned external
    workflows. Fork runs can require approval. Do not use self-hosted runners.
@@ -25,21 +25,21 @@ local watcher, model key or service is required. A green job alone never grants 
 factory onboard --repo . --github-ci
 ```
 
-4. **Wait for publication.** Resolve `PIN` using the [pin procedure](downstream-pilot.md#verify-the-published-pin).
-   The release must contain both the reusable workflow and the action. A
-   syntactically valid hash does not prove availability or approval. Replace
-   `main` below if necessary. Review the generated diff before adoption.
+4. [Confirm the published v0.21.0 pin](downstream-pilot.md#verify-the-published-pin).
+   The v0.21.1 CLI changes await publication. Use a reviewed build for those changes.
+   Replace `main` below if necessary. Review the generated diff before adoption.
 
 ```sh
+PIN=1f3f2636f5f88925c73e2a7e299c860ba6990323
 factory onboard --repo . --github-ci --base main --factorylight-sha "$PIN" --write
 factory onboard --repo . --github-ci --base main --factorylight-sha "$PIN" --check
 ```
 
 5. After review, land the caller. Observe a real pass and an intentional failure.
    [Discover the exact check and workflow](downstream-pilot.md#bind-the-required-check-to-a-real-run).
-   Require the observed unique context from GitHub Actions alongside native CI.
+   Verification needs only `contents: read`. Stop here for observation without settings changes.
+   For enforcement, obtain separate approval to require the observed unique context alongside native CI.
    Use strict up-to-date checks. Do not require the reconciliation job itself.
-   Verification needs only `contents: read`. Stop here for verification alone.
 
 The caller runs on PR opens, updates, reopens, edits and readiness changes.
 The reusable job installs checksum-pinned v0.20.0 outside the checkout. It
@@ -51,6 +51,31 @@ documentation and external evidence are **not assessed** by this acceptance job.
 Keep any mandatory assurance in independently protected, uniquely named CI.
 Do not grant automation if semantic risk or missing evidence requires judgment.
 
+### FactoryLight self-adoption
+
+First land the [independent self-check profile and JSON cases](development.md#independent-acceptance-for-this-repository) through review.
+This repository stages an inactive policy with the profile. The restoration guard
+therefore rejects the generic read-only `--write` above. Do not remove the policy
+or install a controller to bypass the guard. In a separate clean clone of the
+approved base, preview the caller with the reviewed CLI:
+
+```sh
+PIN=1f3f2636f5f88925c73e2a7e299c860ba6990323
+factory onboard --repo . --github-ci --base main --factorylight-sha "$PIN"
+```
+
+Review `preview[".github/workflows/factorylight-pr.yml"]` and save just that
+string at the missing path, preserving its final newline. Compare the diff to the
+preview. Run the read-only `--check` above. It checks neither policy nor controller.
+Submit just the caller in a separate PR.
+Retain Factory CI, advisory development checks and Maintenance. The
+[report policy](../.factory/merge.toml) limits suggestions to six changed lines in one
+existing documentation or example index. This is not a semantic check on links or prose.
+Do not install the privileged workflow until a compatible controller is published and reviewed.
+Leave `FACTORYLIGHT_MODE` unset, `workflow_id = 0` and `ownership_confirmed = false`.
+Do not provision an App, change settings or require a new check for this rehearsal.
+The [live pilot](downstream-pilot.md) belongs in a separate disposable repository.
+
 ## Evaluate merging without granting it
 
 Use the [separate pilot](downstream-pilot.md) with approval. The controller
@@ -61,6 +86,13 @@ Missing fields block eligibility. Duplicate required check names across attempts
 also block. Obtain a new reviewed head instead of repeatedly rerunning a check. Use a plan
 supporting these features and selected deployment branches for environments.
 Reject unsupported rulesets and queues. Never change a stricter rule for adoption.
+
+**Controller upgrade gate:** do not reuse the read-only example pin here.
+The v0.21.0 controller checks its original caller bytes and requests the wrong
+Variables permission. Use a separately approved full commit pin for a release
+matching the new template. Recreate both callers and the policy pin in a
+disposable copy. Review the diff before any installation. Confirm the
+[Variables permission limitation](downstream-pilot.md#limit-the-github-app-and-environment).
 
 ```sh
 factory onboard --repo . --github-ci --controller --base main --factorylight-sha "$PIN" --write
@@ -140,9 +172,27 @@ stops the next automatic run. Inspect the previous operation first. Resume with
 a **new manual dispatch in report mode** after resolving uncertainty. A successful
 manual report starts a new chain. Restrict dispatch access to trusted operators.
 Fresh runners assess open PRs again. Closed PRs leave the sweep. The reported
-merge proves landed state, not actor identity or exactly-once transport.
+merge requires the expected App slug with a bot identity, tested tree,
+ordered parents and branch tip. It does not prove which request caused the merge.
+A report dispatch cannot reconcile closed PRs. The operator must do that first.
+The controller reserves four requests and more than 120 seconds before a write.
+Required check runs must be unique on the head. A required name on the synthetic
+merge blocks this proof format. Native checks bind to an App and context, not to
+an individual workflow. Protect all producers of those checks.
 
-For emergencies [disable and recover](downstream-pilot.md#disable-and-recover).
-Remove only the generated files through review after coordinating replacement
-of required checks. Preserve unrelated workflows, application fixtures and history.
+## Troubleshoot and migrate
+
+| Symptom | Safe next step |
+| --- | --- |
+| `--check` exits 2 | Inspect `profile`, `files` and `possible_ambiguous_workflows` in the [local report](reference.md#github-ci-onboarding). Confirm the pin and approved base inputs. |
+| Verification passes but reconciliation skips | Check the default branch and repository variable. An unset mode deliberately skips the job. Do not enable it to test installation. |
+| A green PR remains blocked | Compare the [run, attempt and check identities](downstream-pilot.md#bind-the-required-check-to-a-real-run). Escalate missing evidence to the maintainer. Never weaken protections. |
+| Merge result unknown | [Disable and recover](downstream-pilot.md#disable-and-recover) immediately. The repository owner must resolve the outcome before another attempt. |
+
+The v0.21.0 read-only caller remains compatible. The new controller requires a coordinated pin and template change.
+The CLI never overwrites an existing different caller. Keep reconciliation disabled if `--check` fails.
+To change pins, disable reconciliation first. Compare freshly generated files in a disposable copy with the installed callers and policy.
+Review both callers and `factorylight_sha` together. Preserve custom restrictions. Repeat qualification before enabling writes.
+For rollback, restore the reviewed prior versions together or remove only the generated files after coordinating replacement of required checks.
+Preserve unrelated workflows, application fixtures and history.
 See the [architecture decision](decisions/005-downstream.md) for trust boundaries.

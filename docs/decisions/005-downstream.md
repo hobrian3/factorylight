@@ -1,6 +1,7 @@
 # Ordinary downstream pull requests
 
-Proposed for v0.21.0. Adoption needs separate owner approval and live qualification.
+Proposed for v0.21.0. The v0.21.1 self-adoption plan adds no merge authority.
+Adoption needs separate owner approval and live qualification.
 
 ## Problem and justification
 
@@ -10,6 +11,16 @@ records would invalidate the existing ownership checks.
 
 ## Current architecture
 
+Before downstream verification:
+
+```mermaid
+flowchart LR
+  PR[Ordinary PR] --> CI[Existing CI and review] --> M[Maintainer decision]
+  Issue[Approved issue] --> W[Local issue watcher] --> Managed[Reserved delivery PR]
+  Managed --> CI
+  Edit[Local edits] --> V[Local Docker checks] --> Dev[Developer decision]
+```
+
 The local verifier checks a snapshot in isolated Docker. The issue watcher
 coordinates its own grant, review, branch, recovery and protected merge. The
 [delivery prerequisite decision](004-delivery-prerequisites.md) assesses those
@@ -17,9 +28,12 @@ records. It does not confer authority over an unrelated PR.
 
 ## Proposed architecture
 
+After adoption, the read-only job complements existing CI. The controller is optional.
+
 ```mermaid
 flowchart TD
-  PR[Ordinary PR] --> V[Read-only PR caller]
+  PR[Ordinary PR] --> CI[Existing CI and review] --> GitHub
+  PR --> V[Read-only PR caller]
   V --> P[Pinned workflow and published verifier]
   Base[Protected base profile and cases] --> P
   P --> D[Docker acceptance on exact test merge]
@@ -37,8 +51,10 @@ flowchart TD
   Owned -->|Excluded from controller| R
 ```
 
-The application team owns policy, acceptance, branch protections, exclusive
-merger assignment and CI. GitHub owns credentials, concurrency and the durable
+The developer opens the PR and fixes failures. The application team owns policy,
+acceptance, branch protections, exclusive merger assignment and CI.
+Maintainers decide exceptions and investigate uncertain outcomes. The issue watcher
+alone manages its reserved deliveries, including refresh and recovery. GitHub owns credentials, concurrency and the durable
 PR state. The controller consumes metadata, not PR artifacts or runner caches.
 It cannot see private watcher state. Owners must maintain reservations and
 prevent competing mergers. CI/CD retains deployment and recovery authority.

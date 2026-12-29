@@ -45,9 +45,9 @@ jobs:
       - name: Install the pinned Linux release outside the target
         working-directory: ${{ runner.temp }}
         run: |
-          archive=software-factory-0.18.0-offline-linux-amd64.tar.gz
-          curl -fsSL --retry 3 "https://github.com/hobrian3/software-factory/releases/download/v0.18.0/$archive" -o "$archive"
-          echo "fa73f92e73f044ed6fcedc546062b689a9f33996707c513b45f3f554963bb889  $archive" | sha256sum -c -
+          archive=software-factory-0.21.0-offline-linux-amd64.tar.gz
+          curl -fsSL --retry 3 "https://github.com/hobrian3/factorylight/releases/download/v0.21.0/$archive" -o "$archive"
+          echo "d34d26197a7ff1ce1352b85af082b922e1f33b60fc1e81dc7c6d6c9abb1aaf00  $archive" | sha256sum -c -
           tar -xzf "$archive" software-factory-offline/wheels
           uv venv --python 3.12 verifier
           uv pip install --python verifier/bin/python --offline --no-index software-factory-offline/wheels/*.whl
