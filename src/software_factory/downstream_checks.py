@@ -130,13 +130,19 @@ def _reviews(pr, result, rows, count, get):
     raise Hold("blocked", "Missing human review permission evidence")
 
 
-def _required_checks(pages, head, bindings):
+def _required_checks(pages, head, merge, bindings):
     names = {name.casefold() for name in bindings}
-    for status in pages(f"commits/{head}/statuses"):
-        if status["context"].casefold() in names:
-            raise Hold(
-                "blocked", "A commit status conflicts with a required check name"
-            )
+    # This proof format binds check runs to H and the final marker to B/H/M.
+    # A same-name result on M can change what GitHub enforces.
+    for revision in (head, merge):
+        for status in pages(f"commits/{revision}/statuses"):
+            if status["context"].casefold() in names:
+                raise Hold(
+                    "blocked", "A commit status conflicts with a required check name"
+                )
+    for check in pages(f"commits/{merge}/check-runs?filter=all", "check_runs"):
+        if check["name"].casefold() in names:
+            raise Hold("blocked", "Resolve competing required checks on the test merge")
     selected = {}
     for check in pages(f"commits/{head}/check-runs?filter=all", "check_runs"):
         name = check["name"]
@@ -151,6 +157,15 @@ def _required_checks(pages, head, bindings):
             raise Hold("blocked", "Unexpected GitHub App for a required check")
         selected[name] = check
     for check in selected.values():
+        if check["status"] not in {
+            "queued",
+            "in_progress",
+            "waiting",
+            "requested",
+            "pending",
+            "completed",
+        }:
+            raise Hold("blocked", "Inspect unrecognized required check state")
         if check["status"] == "completed" and check["conclusion"] != "success":
             raise Hold("failed", "Inspect failed or inconclusive required checks")
     if len(selected) != len(bindings) or any(
@@ -175,7 +190,7 @@ def protected_checks(get, pages, review, policy: Policy, pr: dict) -> dict[str, 
         bindings = _bindings(protection, policy)
         count = _review_count(protection["required_pull_request_reviews"])
         _reviews(pr, review(number), pages(f"pulls/{number}/reviews"), count, get)
-        checks = _required_checks(pages, head, bindings)
+        checks = _required_checks(pages, head, pr["merge_commit_sha"], bindings)
         return verify_proof(
             get, pages, policy, pr, checks[policy.check_name], pr["merge_commit_sha"]
         )

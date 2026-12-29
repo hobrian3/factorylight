@@ -57,6 +57,11 @@ def checks_fixture(policy, pr):
             "check_runs": checks,
         },
         f"commits/{head}/statuses": [],
+        f"commits/{pr['merge_commit_sha']}/statuses": [],
+        f"commits/{pr['merge_commit_sha']}/check-runs?filter=all": {
+            "total_count": 0,
+            "check_runs": [],
+        },
         f"pulls/{pr['number']}/reviews": [],
     }
     review = {
@@ -226,6 +231,27 @@ def test_legacy_status_collision(case, name):
     statuses.extend([{"context": "unrelated", "state": "success"}] * 100)
     assert case.run()["job_id"] == 802
     statuses.append({"context": name, "state": "success"})
+    held(case)
+
+
+@pytest.mark.parametrize("source", ["status", "check"])
+def test_synthetic_merge_cannot_shadow_required_head_evidence(case, source):
+    merge = "d" * 40
+    if source == "status":
+        case.api[f"commits/{merge}/statuses"].append(
+            {"context": "Application CI", "state": "failure"}
+        )
+    else:
+        rows = case.api[f"commits/{merge}/check-runs?filter=all"]
+        rows.update(
+            total_count=1,
+            check_runs=[dict(case.checks[1], head_sha=merge, conclusion="failure")],
+        )
+    held(case)
+
+
+def test_unknown_check_state_is_not_ordinary_pending_ci(case):
+    case.checks[1]["status"] = "unexpected"
     held(case)
 
 

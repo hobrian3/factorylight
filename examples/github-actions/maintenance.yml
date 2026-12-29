@@ -13,7 +13,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Fetch the PR as objects without checking it out
+        env:
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          git fetch --no-tags origin "refs/pull/$NUMBER/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$HEAD_SHA"
       - name: Inspect Git objects only
         working-directory: ${{ runner.temp }}
         env:
@@ -22,7 +31,8 @@ jobs:
           FACTORY_OFFLINE: '1'
           FACTORY_UPDATE_CHECK: '0'
         run: |
-          export FACTORY_HOME="$(mktemp -d)"
+          FACTORY_HOME=$(mktemp -d)
+          export FACTORY_HOME
           echo "FACTORY_HOME=$FACTORY_HOME" >> "$GITHUB_ENV"
           /opt/factory/bin/factory maintenance check --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --head "$HEAD_SHA" --json > "$FACTORY_HOME/report.json"
       - name: Summarize introduced risks

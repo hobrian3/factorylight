@@ -9,17 +9,11 @@ from typing import Literal
 
 from pydantic import Field, PositiveInt, field_validator
 
+from .downstream_proof import ACCEPTANCE_JOB, Hold
 from .models import Model
 from .replay.bundle import safe_name
 from .test_quality import test_path
 from .workspace import CHECK_CONFIG
-
-
-class Hold(Exception):
-    def __init__(self, outcome, reason):
-        super().__init__(reason)
-        self.outcome = outcome
-        self.reason = reason
 
 
 def _sha(value):
@@ -41,7 +35,7 @@ class Policy(Model):
     max_files: int = Field(ge=1, le=300)
     max_changed_lines: int = Field(ge=1, le=10000)
     workflow_id: int = Field(default=0, ge=0)
-    check_name: str = "verify / FactoryLight acceptance"
+    check_name: str = ACCEPTANCE_JOB
     actions_app_id: PositiveInt = 15368
     reserved_prs: list[PositiveInt] = []
     ownership_confirmed: bool = False
@@ -89,20 +83,23 @@ class Policy(Model):
 
     @field_validator("check_name")
     @classmethod
-    def name(cls, value):
-        if (
-            not value.strip()
-            or value.strip() != value
-            or not value.isprintable()
-            or len(value) > 255
-        ):
-            raise ValueError("Invalid name")
+    def job(cls, value):
+        if value != ACCEPTANCE_JOB:
+            raise ValueError("Expected the pinned acceptance job name")
         return value
 
     @field_validator("hold_labels")
     @classmethod
     def labels(cls, values):
-        return [cls.name(value) for value in values]
+        for value in values:
+            if (
+                not value.strip()
+                or value.strip() != value
+                or not value.isprintable()
+                or len(value) > 255
+            ):
+                raise ValueError("Invalid name")
+        return values
 
 
 def parse_policy(raw: bytes) -> Policy:
@@ -136,6 +133,8 @@ _CONTROL = re.compile(
     r"circleci|buildkite|cloudbuild|buildspec|appveyor|bitbucket|travis|"
     r"owners?|codeowners|maintainers?|agents?|skills?|factorylight|factory|security|"
     r"controls?|polic(?:y|ies)|rulesets?|permissions?|approval[s]?|migrations?|"
+    r"architecture|authori[sz]ation|merge|proof|evidence|integrity|reviews?|"
+    r"sandbox(?:ing)?|isolation|install(?:er|ation)?|distribution|registry|"
     r"checks?|verification|acceptance|fixtures?|specs?|tests?|testing|e2e|"
     r"credentials?|secrets?|tokens?|passwords?|private|keys?|auth(?:n|z)?|oauth|env|"
     r"id_(?:rsa|dsa|ecdsa|ed25519)|kubeconfig|keystore|certificates?|"

@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 
 import pytest
 
@@ -6,6 +8,7 @@ from software_factory import github
 from software_factory.downstream_onboard import POLICY, RECONCILE, VERIFY, render
 from software_factory.downstream_policy import parse_policy
 
+PROVIDER = Path(__file__).parents[1] / ".github/workflows/verify-downstream.yml"
 PIN = "a1" * 20
 CONFIRM = ("--factorylight-sha", PIN)
 PROFILE = f"""version = 1
@@ -101,6 +104,164 @@ def test_controller_idempotent_and_custom_policy(repo, ci):
     assert not (repo / RECONCILE).exists()
 
 
+@pytest.mark.parametrize("name", [PROVIDER.name, "renamed.yaml"])
+def test_reusable_provider_is_listed_but_not_a_caller(repo, ci, name):
+    profile(repo)
+    path = Path(VERIFY).parent / name
+    (repo / path).parent.mkdir(parents=True)
+    data = PROVIDER.read_bytes()
+    (repo / path).write_bytes(data)
+    args = (*CONFIRM, "--controller")
+    preview = json.loads(ci(*args))
+    assert preview["other_workflows"] == [str(path)]
+    assert preview["possible_ambiguous_workflows"] == []
+    assert set(json.loads(ci(*args, "--write"))["files"].values()) == {"created"}
+    assert set(json.loads(ci(*args, "--write"))["files"].values()) == {"matches"}
+    assert json.loads(ci(*args, "--check"))["local_ok"]
+    assert (repo / path).read_bytes() == data
+
+
+@pytest.mark.parametrize(
+    "variant", ["edited", "mixed", "caller", "controller", "large"]
+)
+def test_provider_name_never_exempts_unknown_workflows(repo, ci, variant):
+    path = repo / ".github/workflows" / PROVIDER.name
+    path.parent.mkdir(parents=True)
+    provider = PROVIDER.read_bytes()
+    (path.parent / "known.yml").write_bytes(provider)
+    templates = render(PIN, "main")
+    data = {
+        "edited": provider + b"\n",
+        "mixed": provider.replace(
+            b"  workflow_call:", b"  workflow_call:\n  pull_request:"
+        ),
+        "caller": templates[VERIFY],
+        "controller": templates[RECONCILE],
+        "large": b" " * 1_048_577,
+    }[variant]
+    path.write_bytes(data)
+    assert json.loads(ci())["possible_ambiguous_workflows"] == [
+        str(path.relative_to(repo))
+    ]
+    ci(*CONFIRM, "--controller", "--write", code=2)
+    assert not any((repo / name).exists() for name in templates)
+    assert path.read_bytes() == data
+
+
+@pytest.mark.parametrize(
+    "race",
+    ["existing", "replacement", "in_place", "truncated", "directory", "collision"],
+)
+def test_late_failure_only_removes_own_files(repo, ci, monkeypatch, race):
+    verify = repo / VERIFY
+    policy = repo / POLICY
+    if race == "existing":
+        ci(*CONFIRM, "--write")
+    original_link = os.link
+    moved = repo / "moved"
+
+    def fail_policy(source, name, **kwargs):
+        assert source.startswith(".") and not source.endswith((".yml", ".yaml"))
+        assert kwargs["src_dir_fd"] == kwargs["dst_dir_fd"]
+        assert not kwargs["follow_symlinks"]
+        if name == policy.name:
+            assert (repo / RECONCILE).exists()
+            if race == "replacement":
+                verify.unlink()
+                verify.write_text("replacement")
+            elif race in ("in_place", "truncated"):
+                inode = verify.stat().st_ino
+                data = verify.read_bytes()
+                verify.write_bytes(b"#" + data[1:] if race == "in_place" else b"")
+                assert verify.stat().st_ino == inode
+            elif race == "directory":
+                verify.parent.rename(moved)
+                verify.parent.symlink_to(repo)
+                (repo / verify.name).write_text("unrelated")
+            elif race == "collision":
+                policy.write_text("custom")
+                return original_link(source, name, **kwargs)
+            raise OSError("late failure")
+        return original_link(source, name, **kwargs)
+
+    monkeypatch.setattr(os, "link", fail_policy)
+    ci(*CONFIRM, "--controller", "--write", code=2)
+    assert not (repo / RECONCILE).exists()
+    assert not list(repo.rglob(".factorylight-*.tmp"))
+    if race == "existing":
+        assert verify.read_bytes() == render(PIN, "main")[VERIFY]
+    elif race == "replacement":
+        assert verify.read_text() == "replacement"
+    elif race == "in_place":
+        assert verify.read_bytes() == b"#" + render(PIN, "main")[VERIFY][1:]
+    elif race == "truncated":
+        assert verify.read_bytes() == b""
+    elif race == "directory":
+        assert not list(moved.iterdir())
+        assert (repo / verify.name).read_text() == "unrelated"
+    else:
+        assert policy.read_text() == "custom"
+        assert not verify.exists()
+
+
+@pytest.mark.parametrize("failure", ["open", "partial", "short", "misreported"])
+@pytest.mark.parametrize("target", [VERIFY, POLICY])
+def test_failed_staging_leaves_no_files(repo, ci, monkeypatch, failure, target):
+    original_fdopen = os.fdopen
+    templates = render(PIN, "main")
+    writes = iter(templates)
+
+    def fail_stream(fd, mode, *args, **kwargs):
+        if mode != "wb" or next(writes) != target:
+            return original_fdopen(fd, mode, *args, **kwargs)
+        assert not any((repo / name).exists() for name in templates)
+        if failure == "open":
+            raise OSError("cannot open stream")
+        stream = original_fdopen(fd, mode, *args, **kwargs)
+
+        def partial(data):
+            assert data == templates[target]
+            count = os.write(fd, data[:10])
+            assert not (repo / target).exists()
+            if failure == "partial":
+                raise OSError("partial write")
+            return count if failure == "short" else len(data)
+
+        stream.write = partial
+        return stream
+
+    monkeypatch.setattr(os, "fdopen", fail_stream)
+    ci(*CONFIRM, "--controller", "--write", code=2)
+    for directory in {Path(name).parent for name in templates}:
+        assert not list((repo / directory).glob("*"))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "gh pr merge 4",
+        "github.rest.pulls.merge({})",
+        "permissions: {contents: write}",
+        "uses: owner/auto-merge@main",
+    ],
+)
+def test_competing_authority_without_product_name(repo, ci, body):
+    path = repo / ".github/workflows/custom.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(body)
+    ci(*CONFIRM, "--controller", "--write", code=2)
+    assert path.read_text() == body and not (repo / VERIFY).exists()
+
+
+def test_reviewed_advisory_uses_no_merge_authority(repo, ci):
+    path = repo / ".github/workflows/custom.yml"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(PROVIDER.with_name("self-verify.yml").read_bytes())
+    assert json.loads(ci(*CONFIRM))["possible_ambiguous_workflows"] == []
+    path.write_bytes(path.read_bytes() + b"\n")
+    ci(*CONFIRM, "--write", code=2)
+
+
 def test_trust_boundaries():
     templates = render(PIN, "main")
     pr, control = templates[VERIFY].decode(), templates[RECONCILE].decode()
@@ -134,16 +295,21 @@ def test_trust_boundaries():
         "actions",
         "administration",
         "checks",
-        "environments",
         "metadata",
         "pull-requests",
         "statuses",
-        "variables",
+        "actions-variables",
     ):
         assert f"permission-{permission}: read" in control
-    assert "checkout" not in control and "run:" not in control.replace(
-        "workflow_run:", ""
-    )
+    assert "permission-variables:" not in control
+    assert "permission-environments:" not in control
+    assert "FACTORYLIGHT_APP_SLUG: ${{ steps.app.outputs.app-slug }}" in control
+    assert "checkout" not in control and control.count("run: |") == 1
+    preflight, token = control.split("- id: app")
+    assert "secrets." not in preflight and "run:" not in token
+    assert 'case "$MODE" in report|merge)' in preflight
+    assert 'test "$GITHUB_RUN_ATTEMPT" = 1' in preflight
+    assert 'test "$GITHUB_REF" = "refs/heads/$BASE"' in preflight
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,8 @@
 """Synthetic REST records. No blobs, PR checkout or GitHub access."""
 
+import json
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +21,66 @@ max_files = 2
 max_changed_lines = 4
 '''.encode()
 POLICY = parse_policy(RAW)
+
+
+def test_self_policy_is_report_only_and_excludes_protected_or_mixed_changes():
+    root = Path(__file__).parents[1]
+    policy = parse_policy((root / ".factory/merge.toml").read_bytes())
+    assert policy.mode == "report" and policy.base == "main"
+    assert not policy.workflow_id and not policy.ownership_confirmed
+    assert policy.max_files == 1 and policy.max_changed_lines == 6
+    assert policy.auto_paths == ["docs/README.md", "examples/README.md"]
+    for path in policy.auto_paths:
+        files = [file(path)]
+        changes(policy, files, BASE, HEAD, api(files).pop)
+    for path in (
+        "docs/architecture.md",
+        "docs/reference.md",
+        "src/software_factory/downstream.py",
+        "examples/events/processor.py",
+        ".factory/ci.toml",
+        ".github/workflows/ci.yml",
+        "scripts/installer.py",
+        "tests/test_replay.py",
+        "unknown.md",
+    ):
+        for files in ([file(path)], [file("docs/README.md"), file(path)]):
+            with pytest.raises(Hold) as blocked:
+                changes(policy, files, BASE, HEAD, pytest.fail)
+            assert blocked.value.outcome == "human_review"
+
+
+def test_self_adoption_stages_only_the_pinned_read_only_caller(repo, factory):
+    from software_factory.downstream_onboard import POLICY, RECONCILE, VERIFY
+
+    root = Path(__file__).parents[1]
+    for path in (POLICY, ".factory/ci.toml", ".factory/integrity.json"):
+        (repo / path).parent.mkdir(exist_ok=True)
+        (repo / path).write_bytes((root / path).read_bytes())
+    workflows = (repo / VERIFY).parent
+    workflows.mkdir(parents=True)
+    for workflow in (root / workflows.relative_to(repo)).iterdir():
+        if workflow.name != Path(VERIFY).name:
+            (workflows / workflow.name).write_bytes(workflow.read_bytes())
+    args = (
+        "onboard",
+        "--repo",
+        repo,
+        "--github-ci",
+        "--base",
+        "main",
+        "--factorylight-sha",
+        "1f3f2636f5f88925c73e2a7e299c860ba6990323",
+    )
+    preview = json.loads(factory(*args))
+    assert not preview["possible_ambiguous_workflows"]
+    assert preview["files"] == {VERIFY: "missing"}
+    factory(*args, "--write", code=2)
+    assert not (repo / VERIFY).exists()
+    (repo / VERIFY).write_text(preview["preview"][VERIFY])
+    assert json.loads(factory(*args, "--check"))["local_ok"]
+    assert not (repo / RECONCILE).exists()
+    assert (repo / POLICY).read_bytes() == (root / POLICY).read_bytes()
 
 
 def test_defaults():
@@ -71,6 +133,7 @@ def test_strict_policy(old, new):
         b"reserved_prs = [true]",
         b"ownership_confirmed = 1",
         b'check_name = " "',
+        b'check_name = "not the pinned job"',
         b"ignore = 1",
         b"\xff",
     ],
@@ -172,6 +235,20 @@ def test_deny_mixed(path):
         "buildspec.yml",
         "appveyor.yml",
         "auth/README.md",
+        "docs/architecture.md",
+        "src/merge_authorization.py",
+        "src/authorization.py",
+        "src/downstream_proof.py",
+        "src/evidence.py",
+        "src/harness/integrity.py",
+        "src/review.py",
+        "src/sandbox.py",
+        "src/isolation.py",
+        "src/installer.py",
+        "src/distribution.py",
+        "src/merge.py",
+        "bin/install",
+        "src/registry.py",
         "config/permissions.toml",
         "tests/x.py",
         "docs/a.test.ts",

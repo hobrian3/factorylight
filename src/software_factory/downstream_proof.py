@@ -1,12 +1,23 @@
 """Bind the required check to one current GitHub Actions acceptance job."""
 
-import re
+from __future__ import annotations
 
-from .downstream_policy import Hold, Policy
+import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .downstream_policy import Policy
 
 _CALLER = ".github/workflows/factorylight-pr.yml"
 _REUSABLE = "hobrian3/factorylight/.github/workflows/verify-downstream.yml"
-_JOB = "verify / FactoryLight acceptance"
+ACCEPTANCE_JOB = "verify / FactoryLight acceptance"
+
+
+class Hold(Exception):
+    def __init__(self, outcome, reason):
+        super().__init__(reason)
+        self.outcome = outcome
+        self.reason = reason
 
 
 def _number(value, field: str) -> int:
@@ -120,8 +131,8 @@ def verify_proof(
         job = _one(pages(f"{path}/attempts/{attempt}/jobs", "jobs"), "acceptance job")
         job_id = _number(job["id"], "job ID")
         if (
-            job["name"] != _JOB
-            or check["name"] != _JOB
+            job["name"] != ACCEPTANCE_JOB
+            or check["name"] != ACCEPTANCE_JOB
             or _number(job["run_id"], "job run ID") != run_id
             or job["check_run_url"]
             != f"https://api.github.com/repos/{repo}/check-runs/{check_id}"

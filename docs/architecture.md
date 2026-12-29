@@ -196,7 +196,7 @@ Each run keeps events, a report, and per-attempt diagnostics. Functional runs al
 
 Keep the original repository path and reachable commit, saved state, matching Python patch version, platform, Git, verifier and dependencies, and cached image IDs. Versioned profiles also pin the harness source fingerprint. Use the original Factory build for a changed fingerprint unless `replay.matching_harness` explicitly qualifies the transition. Package compatibility alone never waives the fingerprint check. Browser replay also checks the Chromium version, Playwright version, and viewport. Fonts and rendering can still vary.
 
-The 0.20.0 and 0.21.0 mapping readers accept only direct transitions from listed releases with their audited harness fingerprints to their shared exact fingerprint. The source groups cover 0.9.2 through 0.13.0 (without test integrity), 0.14.0 through 0.15.1 (before the resolver change), and 0.16.0 through 0.19.0. Unlisted patch versions do not qualify. The exception accepts no mapping or a version 1 mapping. It does not convert historical evidence into version 2 coverage or qualify reverse replay.
+The 0.20.0, 0.21.0 and 0.21.1 mapping readers accept only direct transitions from listed releases with their audited harness fingerprints to their shared exact fingerprint. The source groups cover 0.9.2 through 0.13.0 (without test integrity), 0.14.0 through 0.15.1 (before the resolver change), and 0.16.0 through 0.19.0. Unlisted patch versions do not qualify. The exception accepts no mapping or a version 1 mapping. It does not convert historical evidence into version 2 coverage or qualify reverse replay.
 
 For a delivery with independent review probes, replay also runs the retained checks bound to the recorded attempt. It verifies each linked manifest digest, records the comparison in `review_checks` and includes the result in `matches`. Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
@@ -382,7 +382,7 @@ The [v0.18 simplification proposal](decisions/002-harness-boundaries.md) compare
 
 The [v0.20 prerequisite proposal](decisions/004-delivery-prerequisites.md) separates protected reports from live grants. It illustrates the refresh, verification and production evidence paths.
 
-The [ordinary PR decision and diagram](decisions/005-downstream.md) separate read-only verification from protected GitHub reconciliation. Watcher deliveries remain reserved. See [downstream adoption](downstream.md) for the supported subset.
+The [ordinary PR decision and before/after diagrams](decisions/005-downstream.md) separate read-only verification from protected GitHub reconciliation. Watcher deliveries remain reserved. See [downstream adoption](downstream.md) for the supported subset and [self-adoption](downstream.md#factorylight-self-adoption) for the disabled controller setup.
 
 ### Local alternatives
 
