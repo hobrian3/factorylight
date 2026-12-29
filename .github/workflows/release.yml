@@ -67,6 +67,8 @@ jobs:
   offline:
     needs: package
     strategy:
+      # Preserve the other native audit if one runner is unavailable.
+      fail-fast: false
       matrix:
         include:
           - {target: linux-amd64, runner: ubuntu-24.04}
@@ -132,16 +134,27 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Combine verified release files
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n standard -D dist
-          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'offline-*' -D bundles
-          for dir in bundles/offline-*; do
-            cp "$dir"/*-offline-*.tar.gz dist/
-            grep '  software-factory-.*-offline-.*\.tar\.gz$' "$dir/SHA256SUMS" >> dist/SHA256SUMS
+          version=${GITHUB_REF_NAME#v}
+          wheel="software_factory-$version-py3-none-any.whl"
+          source="software_factory-$version.tar.gz"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n standard -D standard
+          mkdir dist
+          cp "standard/$wheel" "standard/$source" dist/
+          (cd dist && sha256sum -- "$wheel" "$source") > dist/SHA256SUMS
+          cmp standard/SHA256SUMS dist/SHA256SUMS
+          for target in linux-amd64 macos-arm64; do
+            archive="software-factory-$version-offline-$target.tar.gz"
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "offline-$target" -D "$target"
+            cp "$target/$archive" dist/
+            # Each native audit must cover the same wheel and source, including on retry.
+            (cd dist && sha256sum -- "$wheel" "$source" "$archive") | cmp "$target/SHA256SUMS" -
+            tail -n 1 "$target/SHA256SUMS" >> dist/SHA256SUMS
           done
-          (cd dist && sha256sum -c SHA256SUMS)
+          (cd dist && sha256sum --strict -c SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: software-factory-${{ github.ref_name }}

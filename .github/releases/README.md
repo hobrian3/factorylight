@@ -57,6 +57,30 @@ replays an actual scripted run after upgrade. When adding a target, update
 `distribution.TARGETS`, add its native runner and network isolation step, and verify
 the supported interpreter and wheel tags. Do not publish intermediate artifacts.
 
+## Recover a native job that never started
+
+Both platforms remain mandatory. A failed matrix job does not cancel its sibling.
+If GitHub reports a runner shortage, check the affected job's annotations.
+Confirm that no runner started, no steps ran and the other required jobs passed.
+Use the job database ID from the same tag run, not a job number from a URL.
+
+```sh
+gh run view "$release_run" --json headBranch,headSha,workflowName,jobs \
+  --jq '{tag:.headBranch,sha:.headSha,name:.workflowName,jobs:[.jobs[]|{name,databaseId,conclusion,steps:(.steps|length)}]}'
+```
+
+Confirm **Prepare release**, the existing tag and its reviewed SHA.
+After approval, retry only the affected job and its dependents:
+
+```sh
+gh run rerun --job "${job_id:?set the verified job database ID}"
+```
+
+Resume the download checks below only after both native jobs and collection pass.
+Collection requires each native manifest to match the same audited wheel and source.
+If capacity remains unavailable, wait for a runner. If a step failed or an artifact
+expired, stop and investigate. Never move the tag or combine files from different runs.
+
 ## Remote gates
 
 Run each block only with the relevant authorization. Keep the same shell and set `sha` to the reviewed main commit, `ci_run` to its successful main run ID and `release_run` to the subsequent tag run ID.
