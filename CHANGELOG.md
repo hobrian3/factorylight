@@ -2,6 +2,11 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/software-factory/releases) for published assets.
 
+## v0.21.2 — Branch protection evidence for personal repositories
+
+- Check the exact branch rule when GitHub omits the REST review bypass list on a personal repository. Missing or conflicting proof still blocks a merge.
+- Keep both native release builds independent. Require both verified archives before publication. [Release notes](.github/releases/v0.21.2.md)
+
 ## v0.21.1 — Downstream onboarding and review safeguards
 
 - Use `factory onboard --github-ci` in a repository that contains the exact FactoryLight reusable verifier. The verifier no longer blocks caller creation.

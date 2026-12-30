@@ -116,7 +116,9 @@ export PATH="$(uv tool dir --bin):$PATH"
 factory --help
 ```
 
-The v0.21.1 onboarding changes await publication. Use a reviewed checkout for those changes, not an assumed release tag.
+The published v0.21.1 CLI includes the onboarding changes. The proposed v0.21.2
+[personal repository check](docs/downstream-pilot.md#prepare-branch-protection) remains unpublished.
+A local upgrade does not change a workflow pin.
 Already installed? See [upgrades and rollback](docs/reference.md#upgrades-and-rollback).
 For disconnected machines, download an [offline bundle](docs/reference.md#offline-installation)
 and transfer the [verification images](docs/reference.md#offline-verification) separately.

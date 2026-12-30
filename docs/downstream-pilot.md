@@ -29,8 +29,9 @@ before investigation. Keep all existing checks and reviews.
 
 ## Verify the published pin
 
-1. Confirm the published `hobrian3/factorylight` tag `v0.21.0` against the release record and reviewed commit
-   `1f3f2636f5f88925c73e2a7e299c860ba6990323`. The v0.21.1 CLI changes do not establish a new published pin.
+1. Confirm the selected `hobrian3/factorylight` tag against its release record and reviewed commit:
+   - `v0.21.0`: `1f3f2636f5f88925c73e2a7e299c860ba6990323` (existing read-only example).
+   - `v0.21.1`: `265cee690d0b55196b8fbd52437c5941bb513234` (published, requires separate approval for use).
 2. Read `GET /repos/hobrian3/factorylight/git/ref/tags/TAG`. For each `tag`
    object, read `GET /repos/hobrian3/factorylight/git/tags/OBJECT_SHA` and
    follow its `object`. Require a final `commit` and an exact 40-hex match
@@ -104,8 +105,11 @@ rules for administrators too. Verify no App, user or team can bypass them.
 Block force pushes and deletion. Preserve other CI and review requirements.
 Do not use a merge queue with the synchronous merge endpoint.
 
-If REST omits `bypass_pull_request_allowances` on a personal repository,
-use only a reviewed controller release that supports the GraphQL check.
+The published v0.21.1 controller blocks eligibility if REST omits
+`bypass_pull_request_allowances`, even on a personal repository.
+The proposed v0.21.2 GraphQL check for that omission on personal repositories
+is unpublished. Wait for a reviewed release that supports it.
+Never use this check for a null, partial or populated REST field.
 In report mode, confirm the dedicated App can read the exact base ref's
 `branchProtectionRule`. Compare `branch_rule_id` with the effective rule ID.
 Check the repository ID, branch, current base SHA, exact pattern and matching
