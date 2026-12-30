@@ -48,13 +48,50 @@ def _bindings(protection, policy):
     return bindings
 
 
+def _personal_rule(ref, base, settings):
+    """Only a missing REST bypass field can use the effective rule on this exact ref."""
+    if ref["prefix"] != "refs/heads/" or ref["name"] != base["ref"]:
+        raise Hold("blocked", "Expected the protected branch ref")
+    if ref["target"]["oid"] != base["sha"]:
+        raise Hold("stale", "Refresh protection evidence for the current base")
+    rule = ref["branchProtectionRule"]
+    if (
+        not isinstance(rule["id"], str)
+        or not rule["id"].strip()
+        or rule["pattern"] != base["ref"]
+        or rule["isAdminEnforced"] is not True
+        or rule["requiresApprovingReviews"] is not True
+        or rule["allowsForcePushes"] is not False
+        or rule["allowsDeletions"] is not False
+        or type(rule["requiredApprovingReviewCount"]) is not int
+        or rule["requiredApprovingReviewCount"]
+        != settings["required_approving_review_count"]
+        or type(rule["dismissesStaleReviews"]) is not bool
+        or rule["dismissesStaleReviews"] is not settings["dismiss_stale_reviews"]
+        or type(rule["requiresCodeOwnerReviews"]) is not bool
+        or rule["requiresCodeOwnerReviews"]
+        is not settings["require_code_owner_reviews"]
+        or type(rule["requireLastPushApproval"]) is not bool
+        or rule["requireLastPushApproval"] is not settings["require_last_push_approval"]
+    ):
+        raise Hold("blocked", "Require a matching exact branch protection rule")
+    for key in ("bypassPullRequestAllowances", "bypassForcePushAllowances"):
+        entries = rule[key]
+        if (
+            type(entries["totalCount"]) is not int
+            or entries["totalCount"] != 0
+            or entries["nodes"] != []
+            or entries["pageInfo"]["hasNextPage"] is not False
+        ):
+            raise Hold("blocked", "Require complete empty branch bypass lists")
+    return rule["id"]
+
+
 def _review_count(settings):
     count = settings["required_approving_review_count"]
-    bypass = settings["bypass_pull_request_allowances"]
     if (
         type(count) is not int
         or not 0 <= count <= 6
-        or bypass != {"users": [], "teams": [], "apps": []}
         or (count and settings["dismiss_stale_reviews"] is not True)
         or (
             not count
@@ -175,7 +212,9 @@ def _required_checks(pages, head, merge, bindings):
     return selected
 
 
-def protected_checks(get, pages, review, policy: Policy, pr: dict) -> dict[str, int]:
+def protected_checks(
+    get, pages, review, policy: Policy, pr: dict, *, branch_rule=None
+) -> dict[str, int | str | dict[str, int]]:
     """Require protected CI and fresh review evidence before accepting the job proof."""
     try:
         head, number = pr["head"]["sha"], pr["number"]
@@ -188,12 +227,36 @@ def protected_checks(get, pages, review, policy: Policy, pr: dict) -> dict[str, 
         if pages(f"rules/branches/{branch}") != []:
             raise Hold("blocked", "Rulesets and merge queues require manual review")
         bindings = _bindings(protection, policy)
-        count = _review_count(protection["required_pull_request_reviews"])
+        settings = protection["required_pull_request_reviews"]
+        count = _review_count(settings)
+        rule_id = None
+        if "bypass_pull_request_allowances" not in settings:
+            if branch_rule is None:
+                raise Hold("blocked", "Missing branch bypass evidence")
+            rule_id = _personal_rule(branch_rule(policy.base), pr["base"], settings)
+        elif settings["bypass_pull_request_allowances"] != {
+            "users": [],
+            "teams": [],
+            "apps": [],
+        }:
+            raise Hold("blocked", "Require explicit empty PR bypass lists")
         _reviews(pr, review(number), pages(f"pulls/{number}/reviews"), count, get)
         checks = _required_checks(pages, head, pr["merge_commit_sha"], bindings)
-        return verify_proof(
+        proof = verify_proof(
             get, pages, policy, pr, checks[policy.check_name], pr["merge_commit_sha"]
         )
+        if rule_id is not None:
+            # GitHub can change the effective settings without replacing the rule.
+            return {
+                **proof,
+                "branch_rule_id": rule_id,
+                "required_checks": bindings,
+                "required_approving_review_count": count,
+                "dismiss_stale_reviews": settings["dismiss_stale_reviews"],
+                "require_code_owner_reviews": settings["require_code_owner_reviews"],
+                "require_last_push_approval": settings["require_last_push_approval"],
+            }
+        return proof
     except (KeyError, TypeError, AttributeError) as error:
         raise Hold(
             "blocked", "Missing or malformed branch protection, review or CI evidence"

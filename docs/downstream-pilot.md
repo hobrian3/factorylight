@@ -104,6 +104,18 @@ rules for administrators too. Verify no App, user or team can bypass them.
 Block force pushes and deletion. Preserve other CI and review requirements.
 Do not use a merge queue with the synchronous merge endpoint.
 
+If REST omits `bypass_pull_request_allowances` on a personal repository,
+use only a reviewed controller release that supports the GraphQL check.
+In report mode, confirm the dedicated App can read the exact base ref's
+`branchProtectionRule`. Compare `branch_rule_id` with the effective rule ID.
+Check the repository ID, branch, current base SHA, exact pattern and matching
+review settings. Require complete empty `bypassPullRequestAllowances` and
+`bypassForcePushAllowances` connections. A wildcard rule, partial response or
+permission error blocks this path. A change to the rule ID, validated review
+settings or required check bindings stops the final merge check.
+The owner's API response cannot substitute for the App's proof. If the App
+cannot read the evidence, keep merging disabled. Do not broaden its permissions.
+
 ## Add the controller in report mode
 
 Stop before provisioning until a released controller matches the reviewed caller.

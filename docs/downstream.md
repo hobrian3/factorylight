@@ -81,8 +81,12 @@ The [live pilot](downstream-pilot.md) belongs in a separate disposable repositor
 Use the [separate pilot](downstream-pilot.md) with approval. The controller
 requires classic protection, enforced admins, no bypass, no force pushes,
 conversation resolution, disabled deletion, merge commits and app-bound checks.
-The protection response must explicitly show empty user, team and App bypass lists.
-Missing fields block eligibility. Duplicate required check names across attempts
+Require empty REST user, team and App bypass lists. Only when the field is
+absent on a personal repository can the controller use the [exact GitHub
+branch rule](downstream-pilot.md#prepare-branch-protection) instead. A null,
+partial or populated REST field still blocks eligibility. The tagged v0.21.1
+controller requires explicit REST lists. A local upgrade does not change its pin.
+Duplicate required check names across attempts
 also block. Obtain a new reviewed head instead of repeatedly rerunning a check. Use a plan
 supporting these features and selected deployment branches for environments.
 Reject unsupported rulesets and queues. Never change a stricter rule for adoption.

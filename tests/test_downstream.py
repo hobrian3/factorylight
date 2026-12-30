@@ -201,6 +201,164 @@ def remote(monkeypatch):
     return server
 
 
+@pytest.fixture
+def personal(remote, monkeypatch):
+    settings = remote.routes[remote.branch + "/protection"][
+        "required_pull_request_reviews"
+    ]
+    del settings["bypass_pull_request_allowances"]
+    empty = dict(totalCount=0, nodes=[], pageInfo=dict(hasNextPage=False))
+    rule = dict(
+        id="rule-1",
+        pattern="main",
+        isAdminEnforced=True,
+        requiresApprovingReviews=True,
+        requiredApprovingReviewCount=0,
+        dismissesStaleReviews=True,
+        requiresCodeOwnerReviews=False,
+        requireLastPushApproval=False,
+        allowsDeletions=False,
+        allowsForcePushes=False,
+        bypassPullRequestAllowances=empty,
+        bypassForcePushAllowances=deepcopy(empty),
+    )
+    repo = dict(
+        databaseId=remote.repo["id"],
+        owner={"__typename": "User"},
+        ref=dict(
+            name="main",
+            prefix="refs/heads/",
+            target=dict(oid=BASE),
+            branchProtectionRule=rule,
+        ),
+    )
+    response = dict(data=dict(repository=repo))
+    calls = []
+
+    def request(endpoint, payload=None, **kwargs):
+        if endpoint == "graphql" and "branchProtectionRule" in payload["query"]:
+            assert payload["variables"] == dict(
+                owner="example", name="repo73", ref="refs/heads/main"
+            )
+            calls.append(remote.reads)
+            return deepcopy(response)
+        return remote(endpoint, payload, **kwargs)
+
+    monkeypatch.setattr(controller.github, "api", request)
+    return settings, response, repo, rule, calls
+
+
+@pytest.mark.parametrize("mode", ["report", "merge"])
+def test_personal_rule_proof(remote, personal, mode):
+    settings, _, _, rule, calls = personal
+    settings["dismiss_stale_reviews"] = rule["dismissesStaleReviews"] = False
+    remote.context = replace(remote.context, mode=mode)
+    remote.routes[VARIABLE]["value"] = mode
+    row = reconcile(remote.runner(), 1)
+    assert row["outcome"] == ("merged" if mode == "merge" else "eligible")
+    assert row["branch_rule_id"] == rule["id"]
+    assert calls == ([1, 2] if mode == "merge" else [1])
+    assert len(remote.writes) == int(mode == "merge")
+
+
+@pytest.mark.parametrize("value", [None, {}, {"apps": [1], "teams": [], "users": []}])
+def test_personal_rule_never_overrides_rest(remote, personal, value):
+    settings, _, _, _, calls = personal
+    settings["bypass_pull_request_allowances"] = value
+    assert reconcile(remote.runner(), 1)["outcome"] == "blocked"
+    assert not remote.writes and not calls
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("errors", [{"message": "permission denied"}]),
+        ("databaseId", 74),
+        ("owner", {"__typename": "Organization"}),
+        ("ref", None),
+        ("ref.name", "other"),
+        ("ref.prefix", "refs/tags/"),
+        ("ref.target.oid", HEAD),
+        ("ref.branchProtectionRule", None),
+        ("rule.id", ""),
+        ("rule.pattern", "*"),
+        ("rule.isAdminEnforced", False),
+        ("rule.requiresApprovingReviews", False),
+        ("rule.requiredApprovingReviewCount", False),
+        ("rule.requiredApprovingReviewCount", 1),
+        ("rule.dismissesStaleReviews", False),
+        ("rule.requiresCodeOwnerReviews", True),
+        ("rule.requireLastPushApproval", True),
+        ("rule.allowsForcePushes", True),
+        ("rule.allowsDeletions", True),
+        ("rule.bypassPullRequestAllowances", None),
+        ("rule.bypassPullRequestAllowances.totalCount", False),
+        ("rule.bypassPullRequestAllowances.totalCount", 1),
+        ("rule.bypassPullRequestAllowances.nodes", [{"id": "bypass"}]),
+        ("rule.bypassForcePushAllowances.pageInfo.hasNextPage", True),
+        ("rule.bypassForcePushAllowances", {}),
+    ],
+)
+def test_personal_proof_fails_closed_on_final_read(remote, personal, field, value):
+    _, response, repo, rule, calls = personal
+
+    def change():
+        obj = response if field == "errors" else {**repo, "rule": rule}
+        if field in repo:
+            obj = repo
+        *parents, key = field.split(".")
+        for parent in parents:
+            obj = obj[parent]
+        obj[key] = value
+
+    remote.before = change
+    assert reconcile(remote.runner(), 1)["outcome"] in {"blocked", "stale"}
+    assert calls == [1, 2] and not remote.writes
+
+
+def test_personal_same_rule_lower_approval_count(remote, personal):
+    settings, _, _, rule, calls = personal
+    settings["required_approving_review_count"] = rule[
+        "requiredApprovingReviewCount"
+    ] = 1
+    remote.review["reviewDecision"] = "APPROVED"
+    user = dict(id=14, login="alice", type="User")
+    remote.routes["pulls/1/reviews"] = [
+        dict(state="APPROVED", commit_id=HEAD, user=user, author_association="MEMBER")
+    ]
+    remote.routes["collaborators/alice/permission"] = dict(
+        user=user, permission="write"
+    )
+
+    def lower():
+        settings["required_approving_review_count"] = rule[
+            "requiredApprovingReviewCount"
+        ] = 0
+
+    remote.before = lower
+    assert reconcile(remote.runner(), 1)["outcome"] == "stale"
+    assert calls == [1, 2] and not remote.writes
+
+
+def test_personal_same_rule_dropped_required_check(remote, personal):
+    required = remote.routes[remote.branch + "/protection"]["required_status_checks"]
+
+    def remove_application_ci():
+        required["contexts"].pop()
+        required["checks"].pop()
+
+    remote.before = remove_application_ci
+    assert reconcile(remote.runner(), 1)["outcome"] == "stale"
+    assert not remote.writes
+
+
+def test_personal_rule_replacement(remote, personal):
+    _, _, _, rule, _ = personal
+    remote.before = lambda: rule.update(id="rule-2")
+    assert reconcile(remote.runner(), 1)["outcome"] == "stale"
+    assert not remote.writes
+
+
 @pytest.mark.parametrize(
     "variable,protected,expected",
     [

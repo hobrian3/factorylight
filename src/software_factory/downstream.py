@@ -124,6 +124,32 @@ class GitHub:
                 return rows
         raise Hold("blocked", "Too many results. Narrow the protected pilot")
 
+    def branch_rule(self, branch):
+        owner, name = self.context.repo.split("/")
+        response = self.request(
+            "graphql",
+            dict(
+                query="""query($owner:String!,$name:String!,$ref:String!){
+                  repository(owner:$owner,name:$name){databaseId owner{__typename}
+                    ref(qualifiedName:$ref){name prefix target{oid} branchProtectionRule{
+                      id pattern isAdminEnforced requiresApprovingReviews
+                      requiredApprovingReviewCount dismissesStaleReviews requiresCodeOwnerReviews
+                      requireLastPushApproval allowsForcePushes allowsDeletions
+                      bypassPullRequestAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
+                      bypassForcePushAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
+                    }}}}""",
+                variables=dict(owner=owner, name=name, ref="refs/heads/" + branch),
+            ),
+        )
+        require("errors" not in response, "Branch rule evidence unavailable")
+        repo = response["data"]["repository"]
+        require(
+            number(repo["databaseId"]) == self.context.repository_id
+            and repo["owner"]["__typename"] == "User",
+            "Require the same personal repository for branch rule evidence",
+        )
+        return repo["ref"]
+
     def review(self, n):
         owner, name = self.context.repo.split("/")
         data = self.request(
@@ -328,7 +354,11 @@ def assess(api, n, record):
         "Test merge differs from the up-to-date head",
         "stale",
     )
-    record.update(protected_checks(api.get, api.pages, api.review, policy, pr))
+    record.update(
+        protected_checks(
+            api.get, api.pages, api.review, policy, pr, branch_rule=api.branch_rule
+        )
+    )
     require(
         pr["mergeable_state"] == "clean",
         "Check remaining GitHub merge requirements",
