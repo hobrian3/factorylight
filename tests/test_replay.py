@@ -382,6 +382,24 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.19.0", "0.21.1"),
         ("0.20.0", "0.21.1"),
         ("0.21.0", "0.21.1"),
+        ("0.9.2", "0.21.2"),
+        ("0.10.0", "0.21.2"),
+        ("0.11.0", "0.21.2"),
+        ("0.11.1", "0.21.2"),
+        ("0.11.2", "0.21.2"),
+        ("0.12.0", "0.21.2"),
+        ("0.13.0", "0.21.2"),
+        ("0.14.0", "0.21.2"),
+        ("0.15.0", "0.21.2"),
+        ("0.15.1", "0.21.2"),
+        ("0.16.0", "0.21.2"),
+        ("0.16.1", "0.21.2"),
+        ("0.17.0", "0.21.2"),
+        ("0.18.0", "0.21.2"),
+        ("0.19.0", "0.21.2"),
+        ("0.20.0", "0.21.2"),
+        ("0.21.0", "0.21.2"),
+        ("0.21.1", "0.21.2"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):
@@ -516,7 +534,7 @@ def test_mapping_transition_rejects_unqualified_sources(
 
 def test_mapping_transition_with_installed_metadata():
     installed = replay.version("software-factory")
-    readers = {"0.20.0", "0.21.0", "0.21.1"}
+    readers = {"0.20.0", "0.21.0", "0.21.1", "0.21.2"}
     assert installed in {"0.19.0", *readers}
     assert replay.matching_harness(historical()) is (installed in readers)
 
@@ -531,6 +549,10 @@ def test_mapping_reader_021(monkeypatch):
     assert not replay.matching_harness(historical("0.21.0", MAPPING_V1))
     assert replay.matching_harness(historical("0.21.0", replay.harness.fingerprint()))
     monkeypatch.setattr(replay, "version", lambda name: "0.21.2")
+    assert replay.matching_harness(historical())
+    assert not replay.matching_harness(historical("0.21.1", MAPPING_V1))
+    assert replay.matching_harness(historical("0.21.1", replay.harness.fingerprint()))
+    monkeypatch.setattr(replay, "version", lambda name: "0.21.3")
     assert not replay.matching_harness(historical())
 
 
@@ -571,4 +593,6 @@ def test_replay_pairs_are_explicit_and_directional():
     assert not replay.compatible(record("0.20.1"), record("0.21.0"))
     assert not replay.compatible(record("0.9.1"), record("0.21.1"))
     assert not replay.compatible(record("0.20.1"), record("0.21.1"))
-    assert not replay.compatible(record("0.21.1"), record("0.21.2"))
+    assert not replay.compatible(record("0.9.1"), record("0.21.2"))
+    assert not replay.compatible(record("0.20.1"), record("0.21.2"))
+    assert not replay.compatible(record("0.21.2"), record("0.21.3"))

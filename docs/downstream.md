@@ -25,8 +25,8 @@ local watcher, model key or service is required. A green job alone never grants 
 factory onboard --repo . --github-ci
 ```
 
-4. [Confirm the published v0.21.0 pin](downstream-pilot.md#verify-the-published-pin).
-   The v0.21.1 CLI changes await publication. Use a reviewed build for those changes.
+4. [Confirm the published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin).
+   The published v0.21.1 CLI includes the onboarding changes. It does not replace this pin.
    Replace `main` below if necessary. Review the generated diff before adoption.
 
 ```sh
@@ -71,7 +71,7 @@ Submit just the caller in a separate PR.
 Retain Factory CI, advisory development checks and Maintenance. The
 [report policy](../.factory/merge.toml) limits suggestions to six changed lines in one
 existing documentation or example index. This is not a semantic check on links or prose.
-Do not install the privileged workflow until a compatible controller is published and reviewed.
+Do not install the privileged workflow in this rehearsal. Require a published, reviewed controller before a separate pilot.
 Leave `FACTORYLIGHT_MODE` unset, `workflow_id = 0` and `ownership_confirmed = false`.
 Do not provision an App, change settings or require a new check for this rehearsal.
 The [live pilot](downstream-pilot.md) belongs in a separate disposable repository.
@@ -81,11 +81,11 @@ The [live pilot](downstream-pilot.md) belongs in a separate disposable repositor
 Use the [separate pilot](downstream-pilot.md) with approval. The controller
 requires classic protection, enforced admins, no bypass, no force pushes,
 conversation resolution, disabled deletion, merge commits and app-bound checks.
-Require empty REST user, team and App bypass lists. Only when the field is
-absent on a personal repository can the controller use the [exact GitHub
-branch rule](downstream-pilot.md#prepare-branch-protection) instead. A null,
-partial or populated REST field still blocks eligibility. The tagged v0.21.1
-controller requires explicit REST lists. A local upgrade does not change its pin.
+The published v0.21.1 controller requires explicit empty REST user, team and App bypass lists.
+The proposed v0.21.2 controller is unpublished. It can use the [exact GitHub
+branch rule](downstream-pilot.md#prepare-branch-protection) only when REST omits
+the field on a personal repository. A null, partial or populated REST field
+still blocks eligibility. A local upgrade does not change the controller pin.
 Duplicate required check names across attempts
 also block. Obtain a new reviewed head instead of repeatedly rerunning a check. Use a plan
 supporting these features and selected deployment branches for environments.
