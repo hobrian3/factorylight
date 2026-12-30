@@ -1,6 +1,6 @@
 ---
 name: factory-triage
-description: "Diagnose a failed, blocked, stalled or retry-exhausted software-factory run. Use to explain which stage failed, what work was saved, whether unrelated work can continue and how to recover safely."
+description: "Diagnose a failed, blocked, stalled or retry-exhausted FactoryLight run. Use to explain which stage failed, what work was saved, whether unrelated work can continue and how to recover safely."
 ---
 
 # Diagnose a factory run

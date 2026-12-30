@@ -1,6 +1,6 @@
 ---
 name: factory-self-improve
-description: "Analyze repeated software-factory failures or a reproducible harness defect and design one regression-backed improvement. Use to improve the harness itself, not to repair a single target application's patch."
+description: "Analyze repeated FactoryLight failures or a reproducible harness defect and design one regression-backed improvement. Use to improve the harness itself, not to repair a single target application's patch."
 ---
 
 # Improve the harness from evidence

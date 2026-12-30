@@ -4,6 +4,49 @@ Start with the read-only inbox. To delegate work, [configure the runner](#one-ti
 and [preview the next cycle](#daily-operation). Execution, publication and
 [protected merging](#protected-merging) are off by default. For a blocked
 delivery, see [pause and recovery](#pause-and-recovery).
+For installation and private settings ownership, start with [repository onboarding](onboarding.md).
+For ordinary PR CI without issues or agents, use [the downstream guide](downstream.md).
+
+## Choose an automation level
+
+These eight levels describe existing workflows, not new CLI modes or a mandatory sequence.
+Choose the minimum authority needed. Keep each grant separate.
+A model selection never authorizes execution, publication or integration.
+No row grants an external write or a paid call without operator approval.
+
+| Level and purpose | Permissions | Models | Worker or service | Qualification before use | Failure and recovery |
+| --- | --- | --- | --- | --- | --- |
+| 1. Local verification | Local source read, private evidence write, trusted Docker | None | One-shot `factory verify`, no queue worker | Approved profile, images, doctor and synthetic pass/fail | Inspect JSON and environment. Correct the cause before repeating. |
+| 2. Ordinary PR verification | Actions `contents: read`, no App key | None | GitHub-hosted job, no local worker | Reviewed base cases and pinned caller. Observe pass/fail before requiring the check. | Keep native CI. Inspect exact run and check identities. |
+| 3. Issue inbox and draft preview | Metadata, Issues and discovery reads through existing GitHub CLI authentication | None, including `--suggest-tests` | One-shot sync or foreground read-only watcher | Confirm target and cached issue revision | Failed polling retains old data. Do not treat it as current approval. |
+| 4. Controller report | Dedicated single-repository read-only App, restricted environment | None | GitHub reconciliation workflow, no local worker | Separate [report pilot](downstream-pilot.md), token scope and mode readback | Keep merge disabled. Resolve missing evidence and uncertain prior operations. |
+| 5. Local issue execution | Fresh issue reads, explicit private `execute` grant. Keep `publish` and `merge` false. | Approved planner, implementer and independent reviewer | Dedicated local runner and queue worker, one writer per target | Review issue revision, external acceptance, provider authentication and budget | Stop polling. Inspect run and receipts before any retry. |
+| 6. Issue-to-PR publication | Separate publication grant, Contents and Pull requests write | Execution and review roles as configured | Same private runner and state home | Approve repository, target and reviewed revision for each external action | Reconcile uncertain publication. Never repeat a possible write. |
+| 7. Stale evidence or PR refresh | Separate `revalidate_stale` or `refresh_stale` grant before reservation. Refresh also needs publication authority. | Recheck uses none. PR refresh adds one reviewer session. | Existing issue runner, one reserved attempt | Review [recheck](#stale-base-recheck) versus [refresh](#stale-pr-refresh), original receipts and strict protection | Recheck stays held. Conflicts, changed evidence and uncertain updates require human inspection. |
+| 8. Protected integration | Separate merge grant, strict protection and current-head checks/reviews. No bypass. | Controller uses none. Issue delivery retains separate review evidence. | Choose either issue runner or downstream controller, never competing owners | Qualify the selected path. Authorize exact PR and revision before each pilot opportunity. | Disable writes. Resolve actual merge outcome before any new attempt. |
+
+The issue runner and downstream controller have different policies and credentials.
+Do not combine their grants or let them own the same PR.
+The downstream controller does not require an issue, provider login or local worker.
+Local issue execution does require the selected provider CLIs and explicit live-call authorization.
+Dry runs refresh GitHub reads. They do not call models or prove provider availability.
+`report` decisions alone do not pause an issue runner with execution enabled.
+
+### Safe report-only pilot
+
+For ordinary PR CI, stop at level 2 and follow [read-only verification](downstream.md#start-with-read-only-verification).
+To test controller decisions, obtain approval for a disposable repository and follow the [separate pilot](downstream-pilot.md).
+Use synthetic cases, read-only App grants and a restricted environment.
+Keep policy and repository mode at `report` during the initial observation.
+Compare decisions against independent human judgments. Record gaps without enabling writes.
+The App permission and environment checks remain unqualified until that live trial succeeds.
+
+For an issue preview, keep `execute = false`, `publish = false`, `merge = false`,
+`revalidate_stale = false` and `refresh_stale = false` in the private policy.
+Run `factory issues run --repo . --policy "$policy" --dry-run`.
+Inspect the repository, issue revision, acceptance hashes, requested agents and proposed scope.
+Do not start an executing watcher to test installation.
+No hosted controller run or new live model result is established by this guide.
 
 ## GitHub issue inbox
 

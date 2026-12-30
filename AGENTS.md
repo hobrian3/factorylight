@@ -1,6 +1,8 @@
-# Working on Software Factory
+<a id="working-on-software-factory"></a>
 
-- [Quickstart and CLI](README.md#install) · [Task contract](docs/architecture.md#task-contract)
+# Working on FactoryLight
+
+- [Reader paths](docs/README.md) · [Quickstart and CLI](README.md#install) · [Task contract](docs/architecture.md#task-contract)
 - [Isolation, verification and recovery](docs/architecture.md) · [Offline examples](examples/events/README.md) · [Release procedure](.github/releases/README.md)
 
 Preserve the target and trusted checks. Never execute candidate code on the host, expose credentials, push, merge or deploy. Live model calls require explicit operator choice.
@@ -52,6 +54,7 @@ Use these short templates as sections where possible. Omit irrelevant fields.
 | CLI reference | Purpose → syntax → options, types and defaults → example → output, exit codes and side effects |
 | Business requirement and test plan | [Traceability table](docs/getting-started.md#what-the-three-examples-establish) → planned versus executed checks → patch and review references → open risks |
 | Troubleshooting | Observable symptom → safe diagnostic → likely cause → reversible action → verify or escalate |
+| Release notes | Milestone objective → capabilities → improvements → compatibility → exact verification evidence → limits → upgrade and rollback |
 
 Classify relevant scenarios by risk. Include happy paths, negative cases,
 boundaries, invalid inputs and regressions. Consider integration, authorization,

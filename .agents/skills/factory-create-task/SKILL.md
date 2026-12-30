@@ -1,6 +1,6 @@
 ---
 name: factory-create-task
-description: "Turn an engineering request into one software-factory task file with independently checkable acceptance criteria. Use to draft or validate a task.toml, including a self-development task, before execution."
+description: "Turn an engineering request into one FactoryLight task file with independently checkable acceptance criteria. Use to draft or validate a task.toml, including a self-development task, before execution."
 ---
 
 # Create one verifiable task

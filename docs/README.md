@@ -1,55 +1,93 @@
-# Software Factory documentation
+<a id="software-factory-documentation"></a>
 
-Use Software Factory to check a change against a business rule, review the
-exact patch that passed, and reproduce a result later. You can start with
-your own edits and add coding agents or GitHub delivery when you need them.
+# FactoryLight documentation
+
+Use FactoryLight to check a patch against rules you control, inspect the saved diff and reproduce its checks.
+Choose one entry path. Add agents, GitHub delivery and release assessment only when you need them.
 
 ## Start with one business rule
 
-[Verify your first Python change](getting-started.md) walks through a shipping
-rule. An order totaling exactly 50 qualifies for free shipping. Changing one
-comparison incorrectly charges that customer a fee. You’ll see the check fail,
-correct the rule, and verify the result without a model account.
+| Your starting point | Read this guide | First result |
+| --- | --- | --- |
+| A disposable sample | [Shipping tutorial](getting-started.md) | Observe a project pass, independent failure and correction without a model account |
+| Your existing Git repository | [Repository onboarding](onboarding.md) | Review configuration, prepare images and verify your edits |
+| Ordinary GitHub pull requests | [Read-only PR verification](downstream.md#start-with-read-only-verification) | Check the proposed merge against protected base cases |
 
-Already have a project? [Check your workstation](reference.md#workstation-checks),
-[configure the repository](reference.md#project-setup), then
-[verify your local changes](reference.md#local-verification).
+## Installation
+
+[Install the CLI](../README.md#install), then check your [workstation](reference.md#workstation-checks).
+An installed CLI and the reviewed source checkout serve different purposes. Image scripts require source.
+Prepare verification images separately from the CLI.
+
+- [Offline installation](reference.md#offline-installation): transfer the CLI and verify archive checksums.
+- [Offline verification](reference.md#offline-verification): transfer cached images and other check inputs.
+- [Managed dependencies](managed-dependencies.md): prepare locked Python or npm images, including private registries.
+- [Upgrades and rollback](reference.md#upgrades-and-rollback): select compatible versions and preserve historical readers.
+- [Corporate workstations](reference.md#corporate-workstations): follow proxy and certificate requirements.
+
+## Concepts
+
+- [Architecture](architecture.md): responsibilities, trust boundaries, execution records and design decisions.
+- [Independent review](architecture.md#independent-review): separate review from required verification.
+- [Requirement mapping](reference.md#requirement-mapping): connect a business rule to named checks and observations.
+- [Replay](architecture.md#replay): understand preserved inputs, runtime identity and historical results.
+- [Generalized evidence](reference.md#generalized-evidence-assessment): assess protected observations without granting deployment permissions.
 
 ## Choose a task
 
-| I want to… | Start here | What to look for |
-| --- | --- | --- |
-| Check a business requirement | [Two-requirement example](../examples/spans/README.md) · [Requirement mapping](reference.md#requirement-mapping) | Which behavior failed on the base and whether the passing control regressed |
-| Delegate a change | [Task inputs](reference.md#task-inputs) · [Run commands](reference.md#run-commands) | The files the agent may change and the checks the candidate must pass |
-| Work on several issues | [Parallel execution](reference.md#parallel-execution) | Which tasks can overlap and which must wait |
-| Review a proposed patch | [Review options](reference.md#review-options) · [Independent review](architecture.md#independent-review) | The review verdict, verification results and unresolved findings |
-| Verify ordinary PRs | [Downstream setup](downstream.md) · [Live pilot plan](downstream-pilot.md) | Separate read-only acceptance from protected merge eligibility |
-| Connect a GitHub repository | [Issue inbox](github-delivery.md#github-issue-inbox) · [Issue delivery](github-delivery.md#github-issue-delivery) | Separate permissions for running work, opening a PR and merging |
-| Reproduce a result | [Replay](architecture.md#replay) · [Portable bundles](reference.md#bundle-commands) | The saved candidate, inputs and runtime needed to repeat the checks |
-| Recover a blocked run | [Retries and blockers](reference.md#retries-and-blockers) · [Troubleshooting](reference.md#troubleshooting) | What blocked the run and when it is safe to resume |
-| Investigate recurring Factory failures | [Operational improvements](reference.md#evidence-driven-improvements) | Which failures recur and what evidence supports a proposed fix |
-| Maintain a repository | [Maintenance](maintenance.md) · [Approved cleanup](cleanup.md) | Which guides need updates and what must be proven before retiring a test |
+This compatibility section is the **guides** entry. Choose by the action you need, not by internal component names.
 
-[Choose a working example](../examples/README.md) by the behavior you want to verify.
+| I want to… | Authoritative guide | What to inspect |
+| --- | --- | --- |
+| Verify local edits | [Repository onboarding](onboarding.md) | The configuration, exact diff and separate acceptance result |
+| Check a business requirement | [Two-requirement example](../examples/spans/README.md) | The intended base failure and passing control |
+| Delegate a change | [Task inputs](reference.md#task-inputs) | Editable paths, independent checks and repair limits |
+| Run several tasks | [Parallel execution](reference.md#parallel-execution) | Conflicting files and ordering |
+| Review a patch | [Review options](reference.md#review-options) | Advisory findings versus required checks and authorized repair |
+| Verify ordinary PRs | [Downstream setup](downstream.md) | Read-only results, not merge authorization |
+| Connect issue delivery | [GitHub delivery](github-delivery.md) | Separate grants for execution, PR creation, refresh and merging |
+| Test browser behavior | [Browser checks](reference.md#browser-checks) | Interaction and screenshot expectations |
+| Test a built container | [Final image checks](final-image.md) | Startup behavior under the declared non-root user |
+| Maintain documentation and architecture | [Maintenance](maintenance.md) | Mapped interfaces and evidence for each finding |
+| Retire a test safely | [Approved cleanup](cleanup.md) | Independent evidence and retained coverage |
+
+[Examples](../examples/README.md) provide bounded demonstrations. A scripted example is not evidence of autonomous development.
+
+## Reference
+
+Use the [Operator reference](reference.md) for command syntax, options, defaults, outputs and exit behavior.
+Use [portable verification](reference.md#portable-verification) for profile formats.
+Use [pytest integrity](reference.md#pytest-integrity) for baseline comparison rules.
+Match the documentation and installed CLI to the reviewed [release](https://github.com/hobrian3/factorylight/releases).
+
+## Operations
+
+- [Retries and blockers](reference.md#retries-and-blockers) and [troubleshooting](reference.md#troubleshooting): diagnose before retrying.
+- [Pause and recovery](github-delivery.md#pause-and-recovery): stop dispatch and reconcile uncertain remote writes.
+- [History and replay](architecture.md#replay): reproduce checks without treating a historical pass as current permission.
+- [Portable bundles](reference.md#bundle-commands): transfer supported legacy verification records.
+- [Operational improvements](reference.md#evidence-driven-improvements): reproduce recurring failures and verify corrections.
+- [Metrics](reference.md#run-commands) and [evaluations](reference.md#evaluations): inspect recorded outcomes and comparisons.
+- [Downstream pilot](downstream-pilot.md): distinguish a local rehearsal from hosted qualification.
+
+## Contributors
+
+[Develop locally and verify in Docker](development.md) defines source prerequisites, host checks, container checks and historical release rehearsals.
+Read the [project guidelines](../AGENTS.md) before editing.
+Use the [release procedure](../.github/releases/README.md) for release work.
+No onboarding path requires publication, a paid model call or changes to release policy.
 
 ## Set up a verification environment
 
-- [Develop locally and verify in Docker](development.md) separates host contributor checks from managed verification.
-
-- [Offline installation](reference.md#offline-installation) covers the CLI. [Offline verification](reference.md#offline-verification) covers the additional images and inputs needed to run checks.
-- [Managed dependencies](managed-dependencies.md) explains how to prepare Python and npm dependencies.
-- Use [browser checks](reference.md#browser-checks) to test interactions with a running application.
-- Use [final image checks](final-image.md) to test how a built image starts.
-- [Upgrades and rollback](reference.md#upgrades-and-rollback) explains how to change versions and check a saved run.
+This compatibility entry points to [installation](#installation), [repository onboarding](onboarding.md)
+and the [contributor environment](development.md#set-up-a-laptop).
+A host virtual environment does not populate a verification container.
+Missing Docker or images blocks configured verification. There is no native fallback.
 
 ## Read the evidence
 
-For a managed change, start with the [execution record](architecture.md#execution-records).
-Match the reported checks to the patch under review. A passing test suite can
-leave an important business rule untested. Check that the assertions would
-catch the [specific mistake you care about](../examples/events/README.md#which-event-survived).
-
-For the full design, read [Architecture](architecture.md). For commands and
-settings, use the [Operator reference](reference.md). Match these guides to
-your [release](https://github.com/hobrian3/software-factory/releases).
+Match the [execution record](architecture.md#execution-records), saved patch and check inputs before accepting a result.
+A passing suite can omit an important business rule.
+Check whether the assertions catch the [specific defect](../examples/events/README.md#which-event-survived), not just whether the command passed.
+Distinguish expected observations, locally executed checks, synthetic demonstrations and hosted qualification.
 Return to the [project overview](../README.md).

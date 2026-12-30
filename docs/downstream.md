@@ -1,12 +1,19 @@
 # Verify ordinary pull requests
 
-**Preview for qualification, not a live rollout.** A developer opens a normal PR.
-The team keeps its tools and existing CI. One read-only job tests a synthetic
-merge against the application's approved inputs. An optional controller asks
-whether GitHub and the maintainer permit merging. No issue, label, agent,
-local watcher, model key or service is required. A green job alone never grants permission.
+A developer opens a normal PR. The team keeps its tools and existing CI.
+One read-only job tests a synthetic merge against the application's approved inputs.
+No issue, label, agent, local worker, model key or service is required.
+Start with [installation and local onboarding](onboarding.md) if the CLI is not ready.
+This page is the canonical ordinary PR CI guide.
+The [separate qualification pilot](downstream-pilot.md) covers GitHub enforcement and the optional controller.
+A green job alone never grants merge permission. No live downstream qualification is claimed here.
 
 ## Start with read-only verification
+
+Run the commands below from the target repository's Git root with a committed baseline.
+For a local-only rehearsal, first [create the disposable integer target](../examples/downstream/docs/guides/double.md#prepare-the-disposable-repository).
+Preview, generation and local verification need no GitHub write access.
+Hosted rollout and required-check changes need separate repository-owner approval.
 
 1. Use a disposable GitHub.com repository with owner approval. Keep existing protections. Require
    independent review of workflows, policy and acceptance changes. Use an
@@ -26,7 +33,7 @@ factory onboard --repo . --github-ci
 ```
 
 4. [Confirm the published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin).
-   The published v0.21.1 CLI includes the onboarding changes. It does not replace this pin.
+   The published v0.21.2 CLI includes onboarding. Installing it does not replace this reviewed workflow pin.
    Replace `main` below if necessary. Review the generated diff before adoption.
 
 ```sh
@@ -50,6 +57,46 @@ Commands-only, browser, requirement coverage, integrity baselines, architecture,
 documentation and external evidence are **not assessed** by this acceptance job.
 Keep any mandatory assurance in independently protected, uniquely named CI.
 Do not grant automation if semantic risk or missing evidence requires judgment.
+
+### Offline command contract
+
+```text
+factory onboard --repo PATH --github-ci [--controller] [--base BRANCH]
+    [--factorylight-sha PIN] [--write | --check]
+```
+
+| Option or result | Contract |
+| --- | --- |
+| `--github-ci` alone | Print a JSON preview of the PR caller. No GitHub authentication or remote write occurs. |
+| `--factorylight-sha PIN` | Require a full nonzero 40-character lowercase commit ID. Without it, preview contains a placeholder. |
+| `--base BRANCH` | Default `main`. Set the policy base. It does not select a branch or discover the remote default. |
+| `--write` | Require the pin. Create missing files only. Preserve matching callers and valid custom policies with the same base and pin. |
+| `--check` | Write nothing. Compare caller bytes and validate local profile inputs. Require the pin for a passing result. |
+| `--controller` | Also select the reconciliation caller and merge policy. A new policy starts in `report`, with workflow ID `0` and ownership false. |
+| Preview or successful creation | Exit 0 even if `local_ok` is false. Read the report before proceeding. |
+| Check | Exit 0 for local consistency. Exit 2 for discrepancies. |
+| Invalid options or conflicts | Exit 2. `--write` and `--check` cannot be combined. |
+
+Use this mode at the repository root. Do not combine it with `--project`,
+`--github`, `--github-remote` or approval changes.
+The generator never creates `.factory/ci.toml` or its cases.
+The profile must contain version 1, only the `data` capability, a command array,
+a digest-pinned Docker Official Image and a local JSON fixture with 1–32 cases.
+Each case must contain exactly `input` and `expected`.
+See the [full format and report fields](reference.md#github-ci-onboarding).
+
+Inspect `files`, `profile`, `local_ok`, `possible_ambiguous_workflows` and `rollout`.
+`remote` reports unknown permissions, pin availability, workflow identity, protection and rollout readiness.
+The CLI inspects local files. It never runs acceptance or proves a hosted workflow works.
+The ambiguity scan flags detected mergers, contents writes and FactoryLight references in other workflows.
+Only exact audited read-only workflow bytes bypass that scan.
+Unknown actions and external integrations still need human inspection.
+
+Use a clean checkout with exclusive access and a filesystem that supports hard links.
+The CLI stages missing files before creating their final names without overwriting files.
+Installation and rollback are not atomic. Inspect remaining files after an error or interruption.
+Repeating the same command preserves matching files. Never erase custom restrictions to make it pass.
+A missing PR caller beside a controller or policy requires `--controller` and a reviewed report policy.
 
 ### FactoryLight self-adoption
 
@@ -81,10 +128,10 @@ The [live pilot](downstream-pilot.md) belongs in a separate disposable repositor
 Use the [separate pilot](downstream-pilot.md) with approval. The controller
 requires classic protection, enforced admins, no bypass, no force pushes,
 conversation resolution, disabled deletion, merge commits and app-bound checks.
-The published v0.21.1 controller requires explicit empty REST user, team and App bypass lists.
-The proposed v0.21.2 controller is unpublished. It can use the [exact GitHub
-branch rule](downstream-pilot.md#prepare-branch-protection) only when REST omits
-the field on a personal repository. A null, partial or populated REST field
+The v0.21.1 controller requires explicit empty REST user, team and App bypass lists.
+The [published v0.21.2 controller](https://github.com/hobrian3/factorylight/releases/tag/v0.21.2)
+can use the [exact GitHub branch rule](downstream-pilot.md#prepare-branch-protection)
+only when REST omits the field on a personal repository. A null, partial or populated REST field
 still blocks eligibility. A local upgrade does not change the controller pin.
 Duplicate required check names across attempts
 also block. Obtain a new reviewed head instead of repeatedly rerunning a check. Use a plan
@@ -193,7 +240,9 @@ an individual workflow. Protect all producers of those checks.
 | A green PR remains blocked | Compare the [run, attempt and check identities](downstream-pilot.md#bind-the-required-check-to-a-real-run). Escalate missing evidence to the maintainer. Never weaken protections. |
 | Merge result unknown | [Disable and recover](downstream-pilot.md#disable-and-recover) immediately. The repository owner must resolve the outcome before another attempt. |
 
-The v0.21.0 read-only caller remains compatible. The new controller requires a coordinated pin and template change.
+The v0.21.0 read-only caller remains compatible. The v0.21.2 controller requires a coordinated pin and template change.
+Published CLI, upstream workflow pin and embedded verifier version are separate identities.
+The reviewed read-only pin above still installs v0.20.0. Do not silently replace any of these pins.
 The CLI never overwrites an existing different caller. Keep reconciliation disabled if `--check` fails.
 To change pins, disable reconciliation first. Compare freshly generated files in a disposable copy with the installed callers and policy.
 Review both callers and `factorylight_sha` together. Preserve custom restrictions. Repeat qualification before enabling writes.

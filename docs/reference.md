@@ -4,7 +4,9 @@
 
 [Issue delivery](github-delivery.md) · [Maintenance](maintenance.md) · [Approved cleanup](cleanup.md) · [Command index](#public-command-index)
 
-Run project commands from the target repository and `examples/` scripts from the Software Factory checkout. If your shell can't find `factory` after installation, add the directory printed by `uv tool dir --bin` to `PATH`.
+For a first setup, use the [repository onboarding guide](onboarding.md).
+This page is the detailed CLI and operator reference, not a beginner tutorial.
+Run project commands from the target repository and `examples/` scripts from the FactoryLight checkout. If your shell can't find `factory` after installation, add the directory printed by `uv tool dir --bin` to `PATH`.
 
 ## Workstation checks
 
@@ -55,7 +57,7 @@ For locked Python, npm or mixed repositories see [managed dependencies](managed-
 
 Commit approved project settings for local verification. Pull or build trusted images with dependencies ahead of time. Verification never pulls missing images.
 
-For Software Factory itself, run `sh scripts/build-self-image.sh` from the reviewed checkout. The committed profile runs Ruff and the non-Docker suite with Git, OpenSSH, package metadata and Tini to reap subprocesses within the PID limit. Run Docker integration tests separately as described in [development checks](../AGENTS.md#development-checks).
+For FactoryLight itself, run `sh scripts/build-self-image.sh` from the reviewed checkout. The committed profile runs Ruff and the non-Docker suite with Git, OpenSSH, package metadata and Tini to reap subprocesses within the PID limit. Run Docker integration tests separately as described in [development checks](../AGENTS.md#development-checks).
 
 ### GitHub CI onboarding
 
@@ -981,7 +983,7 @@ Expect `verification_ready` to be true and `development passed`. A missing image
 
 Before disconnecting, install uv and native CPython 3.12, then run `uv python find --offline --no-python-downloads --no-config --system cpython@3.12`. Have a POSIX shell, `awk`, tar with gzip support, `sha256sum` or `shasum`, and writable user tool directories. Follow the [installer checklist](../scripts/offline/README.md#before-disconnecting) for architecture, libc and filesystem requirements. Transfer a trusted, version-matched archive and checksums. A standard wheel alone needs its dependencies separately.
 
-Choose the [latest stable release](https://github.com/hobrian3/software-factory/releases/latest)
+Choose the [latest stable release](https://github.com/hobrian3/factorylight/releases/latest)
 or an approved earlier release. Download `SHA256SUMS` and the matching archive
 from that same release. Check the release notes for the features you need.
 An unreleased checkout may document features missing from the stable CLI.
@@ -1013,7 +1015,14 @@ before extracting. Stop on any mismatch.
 
 For an existing installation, follow [upgrades and rollback](#upgrades-and-rollback). The offline CLI archive excludes Docker and project images. Follow [offline verification](#offline-verification) for those.
 
-For a new installation use the matching assets above. The following v0.6 examples preserve the original installer procedures for historical environments.
+For a new installation use the matching assets above or the [verified published installation](onboarding.md#installation).
+The confirmed published baseline for this candidate is v0.21.2. v0.22.0 remains a local candidate.
+
+<details>
+<summary>Historical v0.6 installer recovery, not a new installation path</summary>
+
+The following procedures remain for old installations and historical release links.
+They do not recommend v0.6 for new users.
 
 ### Published v0.6.0 installer
 
@@ -1078,6 +1087,8 @@ On Linux substitute `linux-amd64` and use `sha256sum -c -`. Put the directory
 printed by `uv tool dir --bin` on PATH. The historical v0.6.1 installer
 synchronizes missing skill links on repeat installation. For v0.18 and later,
 use the [explicit skill commands](#optional-shared-skills). Keep the archive for recovery.
+
+</details>
 
 ## Updates
 
@@ -1155,7 +1166,11 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
-When testing the 0.21.2 upgrade, use `factory replay RUN_ID` on a retained 0.21.1 run.
+The v0.22.0 candidate installs and upgrades locally, but its v0.21.2 replay transition is not qualified.
+The current upgrade gate reports `Replay unavailable: Environment mismatch: packages`.
+Preserve the original v0.21.2 environment and state for those runs. Do not edit manifests or compatibility lists to force a match.
+Use a fresh verification under the candidate, or restore the original CLI before replaying old evidence.
+The historical v0.21.1-to-v0.21.2 qualification remains unchanged.
 Check `matches`, not just the exit code. A reproduced failure still exits 1.
 [Eligible earlier runs](architecture.md#replay) keep their original checks and
 version 1 mappings. Keep the newer reader for version 2 mappings after rollback.
@@ -1393,6 +1408,8 @@ maintenance check assess status cleanup release compare
 The mapped defaults below are checked against Python declarations.
 `@DEFAULT` refers to the state directory. `required` means the caller must supply the option.
 `factory worker` drains the queue. `factory verify` tests a snapshot. `factory verify-image` checks a built image.
+`factory onboard` previews repository settings. `factory doctor` checks verification prerequisites.
+The raw `factory onboard --base` default is `null`. GitHub CI mode resolves omission to `main`.
 Use `factory status`, `factory inspect` and `factory metrics` to read private evidence.
 
 `factory maintenance check` compares a change. `factory maintenance assess` scans one revision.
@@ -1410,6 +1427,26 @@ Use `factory status`, `factory inspect` and `factory metrics` to read private ev
 | `factory verify --capability` | `null` |
 | `factory verify --json` | `false` |
 | `factory verify --out` | `@DEFAULT` |
+| `factory onboard --project` | `"."` |
+| `factory onboard --repo` | `required` |
+| `factory onboard --write` | `false` |
+| `factory onboard --github` | `false` |
+| `factory onboard --github-remote` | `null` |
+| `factory onboard --approve-drafts` | `null` |
+| `factory onboard --disable-drafts` | `false` |
+| `factory onboard --approve-issues` | `null` |
+| `factory onboard --disable-issues` | `false` |
+| `factory onboard --github-ci` | `false` |
+| `factory onboard --controller` | `false` |
+| `factory onboard --check` | `false` |
+| `factory onboard --factorylight-sha` | `null` |
+| `factory onboard --base` | `null` |
+| `factory doctor --out` | `@DEFAULT` |
+| `factory doctor --repo` | `"."` |
+| `factory doctor --verification` | `null` |
+| `factory doctor --operator` | `null` |
+| `factory doctor --connect` | `false` |
+| `factory doctor --github` | `false` |
 | `factory verify-image --verification` | `required` |
 | `factory verify-image --repo` | `"."` |
 | `factory verify-image --out` | `@DEFAULT` |
