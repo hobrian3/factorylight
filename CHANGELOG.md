@@ -8,6 +8,8 @@ Minor versions mark engineering capabilities. Patch versions cover compatible fi
 - Demonstrate the shipping boundary regression, independent acceptance failure, correction and matching failed replay.
 - Consolidate repository setup and separate ordinary pull request adoption from operator qualification.
 - Strengthen deterministic documentation checks without adding model calls or changing verification and merge permissions.
+- Qualify the explicit v0.21.2-to-v0.22.0 replay transition with existing environment and integrity checks intact.
+- Normalize maintenance-refresh fixtures before hashing so tests preserve declared file modes under permissive umasks.
 - This local candidate is not a published release. See [draft release notes](.github/releases/v0.22.0.md) for verification limits.
 
 ## v0.21.2 — Branch protection evidence for personal repositories

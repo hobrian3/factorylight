@@ -80,8 +80,9 @@ That scripted check does not prove autonomous self-development.
 ## Rehearse v0.20.0 delivery and rollback
 
 These historical procedures do not establish v0.22 upgrade compatibility.
-The current v0.21.2-to-v0.22 replay gate fails with `Environment mismatch: packages`.
-Keep the original installation for historical replay. Do not infer compatibility from a successful installation or upgrade.
+The separate installer gate qualifies the explicit v0.21.2-to-v0.22.0 replay transition with unchanged verification fingerprints.
+It checks historical state, matching replay and rollback. Earlier versions do not gain a transitive transition to v0.22.0.
+Keep original installations and images for other historical runs. Installation alone does not qualify replay.
 
 These increments ship together. None requires a new service or a live model.
 Use a disposable, isolated checkout with the dependencies above and no credentials.

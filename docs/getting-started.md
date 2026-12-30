@@ -190,8 +190,8 @@ It does not call an agent or turn a historical failure into a pass.
 Keep the original repository, private state, matching CLI, Python patch version, Git, dependencies and image identities.
 An environment mismatch returns 2. Do not edit the manifest to bypass it.
 Use the original environment or perform a fresh verification. See [replay prerequisites](architecture.md#replay).
-The v0.21.2-to-v0.22 upgrade replay gate currently fails with `Environment mismatch: packages`.
-This same-version exercise does not establish cross-version replay compatibility.
+A separate installer rehearsal qualifies the explicit v0.21.2-to-v0.22.0 replay transition under matching runtime conditions.
+This same-version exercise does not establish that transition or compatibility with other historical versions.
 
 Project checks and external acceptance are separate runs. Inspect both results before deciding what to commit.
 No command here starts an agent, processes queued tasks, pushes code or publishes anything.

@@ -37,6 +37,7 @@ requirement = "Check that example commands, arguments and expected output agree 
 "scripts/offline" = "docs/reference.md"
 "scripts/offline.py" = "docs/reference.md"
 "src/software_factory/distribution.py" = "docs/reference.md"
+"src/software_factory/replay" = "docs/reference.md"
 "src/software_factory/issue_delivery.py" = "docs/github-delivery.md"
 "src/software_factory/traceability.py" = "examples/spans/README.md"
 "src/software_factory/evidence_rules.py" = "docs/reference.md"

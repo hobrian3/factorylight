@@ -1166,10 +1166,11 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
-The v0.22.0 candidate installs and upgrades locally, but its v0.21.2 replay transition is not qualified.
-The current upgrade gate reports `Replay unavailable: Environment mismatch: packages`.
-Preserve the original v0.21.2 environment and state for those runs. Do not edit manifests or compatibility lists to force a match.
-Use a fresh verification under the candidate, or restore the original CLI before replaying old evidence.
+The v0.22.0 installer gate qualifies the explicit v0.21.2-to-v0.22.0 replay transition.
+It checks unchanged historical state, matching replay and rollback with the audited harness and verifier fingerprints.
+Other interpreter, dependency, profile, artifact and image requirements still apply. Other earlier versions gain no transitive transition to v0.22.0.
+Preserve original environments and state for historical runs. Do not edit manifests or compatibility lists to force a match.
+If replay reports a mismatch, restore the original environment or perform a fresh verification.
 The historical v0.21.1-to-v0.21.2 qualification remains unchanged.
 Check `matches`, not just the exit code. A reproduced failure still exits 1.
 [Eligible earlier runs](architecture.md#replay) keep their original checks and
