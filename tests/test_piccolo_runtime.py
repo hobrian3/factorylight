@@ -37,7 +37,7 @@ def profile(out, generation, node, port):
 
 
 @pytest.fixture
-def pinned(tmp_path):
+def node_profile(tmp_path):
     generation = tmp_path / "generation"
     generation.mkdir(mode=0o700)
     bundle = generation / "bundle"
@@ -71,6 +71,26 @@ def pinned(tmp_path):
     node.write_text("fixture")
     node.chmod(0o700)
     return profile(tmp_path, generation, node, 1234)
+
+
+@pytest.fixture
+def pinned(tmp_path, node_profile, monkeypatch):
+    # The self-check mounts /tmp noexec. Simulate only the fake Node file's
+    # execute permission, including after the ancestor tests move it.
+    node = tmp_path / "node"
+    if os.statvfs(node).f_flag & getattr(os, "ST_NOEXEC", 0):
+        real_access = os.access
+        original = node.stat()
+
+        def access(path, mode, **kwargs):
+            if mode == os.X_OK and isinstance(path, Path) and path.is_file():
+                info = path.stat()
+                if os.path.samestat(info, original):
+                    return bool(info.st_mode & 0o100)
+            return real_access(path, mode, **kwargs)
+
+        monkeypatch.setattr(os, "access", access)
+    return node_profile
 
 
 def exercise(out, monkeypatch, reply):
@@ -183,7 +203,15 @@ def test_rejects_unsafe_ancestor(tmp_path, pinned, monkeypatch, name, change):
         session.invoke("Plan", Task, 10)
 
 
-def test_trusted_system_executable(tmp_path, pinned):
+def test_rejects_non_executable_node(tmp_path, node_profile):
+    node = tmp_path / "node"
+    if os.access(node, os.X_OK):
+        node.chmod(0o600)
+    with pytest.raises(ValueError):
+        piccolo.runtime(tmp_path)
+
+
+def test_trusted_system_executable(tmp_path, node_profile):
     # Validate the pin only. Never launch the system executable as a provider.
     node = Path("/usr/bin/true").resolve()
     if not node.is_file() or node.stat().st_uid != 0:
