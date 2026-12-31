@@ -36,16 +36,22 @@ The [shipping tutorial](docs/getting-started.md) freezes both sets of assertions
 
 <a id="built-for-controlled-autonomy"></a>
 
-## How it works
+<a id="how-it-works"></a>
 
-1. Keep approved project checks or an external acceptance profile.
-2. Run `factory verify` against a snapshot of your edits.
-3. Inspect the saved result and diff. Correct failures and verify again.
-4. Replay the saved checks without an agent. Decide separately whether to commit or publish.
+## Where FactoryLight fits in your development workflow
 
-Checks run in Docker. FactoryLight leaves your working tree unchanged.
-An external profile selects a separate check. Run project verification and independent verification when you need both results.
-Checks establish only the behavior their assertions cover.
+**Start before you commit.** Run FactoryLight after your usual tests. Optionally add a read-only check to pull requests alongside your existing CI.
+
+| Stage | What your team does | Where FactoryLight helps |
+| --- | --- | --- |
+| Define the requirement | Agree on the rule and expected results before coding. | An [external acceptance profile](docs/getting-started.md) keeps expected results outside the editable repository. For example, shipping costs `$5` on a `$49.99` order. |
+| Write and test the change | Use your editor or coding agent. Run your project tests. | No integration is required. Your tests may pass even with the wrong shipping threshold. |
+| **Before commit** | Check the actual edits against the agreed rule. | Run `factory verify` with [an external profile](docs/onboarding.md#keep-independent-acceptance-separate). It checks a snapshot in Docker without changing your working tree. |
+| Investigate a failure | Inspect the saved diff, fix the threshold and verify again. | [Replay](docs/architecture.md#replay) the original failure without an agent, even after you fix the code. |
+| **Pull request** | Open a PR and keep your existing CI and review process. | The optional [read-only GitHub check](docs/downstream.md) tests the proposed merge against approved data cases from the base branch. |
+| Merge and release | Apply branch protections, decide what to ship and use your deployment pipeline. | [Release readiness](docs/reference.md#generalized-evidence-assessment) can assess evidence. It does not authorize a merge or deploy code. |
+
+Local project checks and external acceptance require separate runs. The GitHub check uses its own data contract, not your local profiles.
 
 **Automatic merging is off by default.** Live agents need explicit approval and can incur costs or disclose selected context.
 Execution, PR creation, PR refresh and protected merging require separate grants.
