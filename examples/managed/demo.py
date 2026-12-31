@@ -221,7 +221,10 @@ command = {json.dumps(cmd)}
             ],
         ):
             subprocess.run(["git", *args], cwd=repo, check=True)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        # Avoid waiting up to half a second to stop each short-lived server.
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+        )
         thread.start()
         try:
             yield repo, profile, suffix, requests

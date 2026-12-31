@@ -80,7 +80,32 @@ def _jobs(db):
     }
 
 
-def _issues(db, tables):
+def _revalidation(state, run, base, grant):
+    # Later polls replace the delivery reason with a generic reservation hold.
+    from .evidence_rules import strict_json
+    from .evidence_source import read
+
+    try:
+        record = strict_json(read(state / run / "issue-revalidation.json"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        return {"next_action": "inspect_revalidation"}
+    details = {"next_action": "inspect_revalidation"}
+    if (
+        record.get("version") == 1
+        and record.get("run") == run
+        and record.get("original_base") == base
+        and record.get("grant_hash") == grant
+        and record.get("publication_authorized") is False
+        and record.get("review_inherited") is False
+        and record.get("status") in ("reserved", "passed", "failed", "blocked")
+    ):
+        details["revalidation"] = record["status"]
+    return details
+
+
+def _issues(db, tables, state=None):
     counts = Counter()
     issues = []
 
@@ -96,11 +121,18 @@ def _issues(db, tables):
             issues.append({"number": number, "phase": phase, **details})
 
     if "issue_deliveries" in tables:
-        for number, phase, pr, head, run, reason in db.execute(
-            "SELECT number,phase,pr,head,run,reason FROM issue_deliveries ORDER BY rowid DESC"
+        for number, phase, pr, head, run, reason, base, grant in db.execute(
+            "SELECT number,phase,pr,head,run,reason,base,grant_hash "
+            "FROM issue_deliveries ORDER BY rowid DESC"
         ):
             details = {}
-            if type(pr) is int and pr > 0 and len(issues) < _LIMIT:
+            if (
+                type(pr) is int
+                and pr > 0
+                and type(number) is int
+                and number > 0
+                and len(issues) < _LIMIT
+            ):
                 details["pr"] = pr
                 if isinstance(run, str) and re.fullmatch("[a-f0-9]{32}", run):
                     details["run_id"] = run
@@ -139,6 +171,24 @@ def _issues(db, tables):
                             details["review"] = review
                         if type(observed) is int:
                             details["observed"] = observed
+                if phase in ("pending", "held") and details.get("ci") == "stale":
+                    details["next_action"] = "manual_revalidation"
+                if phase == "held":
+                    if reason in (
+                        "Base advanced. Human revalidation required",
+                        "Baseline-bound evidence requires human revalidation",
+                    ):
+                        details["next_action"] = "manual_revalidation"
+                    elif reason in (
+                        "Automatic revalidation reserved. Human review required",
+                        "Revalidation reserved. Fresh human review required. PR unchanged",
+                        "Revalidation interrupted or blocked. Inspect private evidence",
+                        "Refreshed-base checks passed. Fresh human review required. PR unchanged",
+                        "Refreshed-base checks failed. Fresh human review required. PR unchanged",
+                    ):
+                        details["next_action"] = "inspect_revalidation"
+                    if state is not None and "run_id" in details:
+                        details.update(_revalidation(state, run, base, grant))
             add(number, phase, **details)
     if "intake_requests" in tables:
         query = "SELECT number FROM intake_requests i WHERE eligible=1"
@@ -204,7 +254,7 @@ def snapshot(state: Path) -> dict:
             return {
                 "status": "ok",
                 **_jobs(db),
-                **_issues(db, tables),
+                **_issues(db, tables, state),
                 "maintenance": _maintenance(db, tables),
             }
     except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):

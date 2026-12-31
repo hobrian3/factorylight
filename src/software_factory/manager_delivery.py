@@ -61,10 +61,32 @@ def read_policy():
     )
 
 
+def documentation_rule(p, base, reviews, owner_type):
+    """Bind complete bypass evidence to the registered repository and current base."""
+    from . import downstream_checks as proof
+    from .issue_delivery import Hold, require
+
+    require(base["ref"] == p.base, "Unexpected branch rule base")
+    result = github.api(
+        "graphql", proof.branch_rule_request(p.target, p.base), host=p.host
+    )
+    require("errors" not in result, "Incomplete branch rule evidence")
+    try:
+        repo = result["data"]["repository"]
+        require(
+            type(repo["databaseId"]) is int
+            and repo["databaseId"] == p.repository_id
+            and repo["owner"]["__typename"] == owner_type,
+            "Unexpected branch rule owner",
+        )
+        return proof.exact_rule(repo["ref"], base, reviews)
+    except (downstream_policy.Hold, KeyError, TypeError) as exc:
+        raise Hold("Missing exact branch protection evidence") from exc
+
+
 def solo_protection(p, base, policy):
     """Prove the opt-in organization's exact zero-review rule. Never infer missing settings."""
-    from . import downstream_checks as proof
-    from .issue_delivery import Hold, protection_policy, require
+    from .issue_delivery import protection_policy, require
 
     rule = policy.solo_rule
     require(
@@ -98,20 +120,7 @@ def solo_protection(p, base, policy):
         and {c["context"]: c["app_id"] for c in checks} == policy.trusted_checks,
         "Incompatible documentation branch protection",
     )
-    result = github.api(
-        "graphql", proof.branch_rule_request(p.target, p.base), host=p.host
-    )
-    require("errors" not in result, "Incomplete branch rule evidence")
-    repo = result["data"]["repository"]
-    require(
-        repo["databaseId"] == p.repository_id
-        and repo["owner"]["__typename"] == "Organization",
-        "Unexpected branch rule owner",
-    )
-    try:
-        identity = proof.exact_rule(repo["ref"], base, reviews)
-    except downstream_policy.Hold as exc:
-        raise Hold("Missing exact branch protection evidence") from exc
+    identity = documentation_rule(p, base, reviews, "Organization")
     require(identity == rule.rule_id, "Branch rule changed")
     return dict(protection, manager_solo_rule=identity)
 

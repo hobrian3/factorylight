@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 
-from . import issue_delivery, manager, manager_control
+from . import issue_delivery, manager, manager_alerts, manager_control
 
 
 def location(key):
@@ -124,6 +124,7 @@ def reserve(db, now):
 
 
 def finish(db, row, result, now):
+    observed = manager_alerts.issues(row)
     with db:
         failures = 0 if result in ("complete", "polled") else row["failures"] + 1
         interval = db.execute("SELECT interval FROM settings").fetchone()[0]
@@ -133,8 +134,10 @@ def finish(db, row, result, now):
             WHERE key=? AND token=?""",
             (result, now, due, failures, result == "polled", row["key"], row["token"]),
         )
-    if not updated.rowcount:
-        return
+        if not updated.rowcount:
+            return
+        changes = manager_alerts.transitions(db, row["key"], result, observed)
+    manager_alerts.emit(row["key"], now, changes)
     event = dict(time=now, repository=row["key"], result=result, slots=row["slots"])
     line = json.dumps(event)
     print(line, flush=True)

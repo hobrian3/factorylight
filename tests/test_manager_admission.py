@@ -11,14 +11,40 @@ from software_factory import manager, manager_control
 
 
 @pytest.fixture
-def admission(repo, planning_policy, monkeypatch):
+def admission(repo, planning_policy, monkeypatch, request):
     remote, policy = planning_policy
     profile = policy.with_name("override.toml")
     profile.write_text(policy.with_name("verify.toml").read_text() + "# override\n")
     profile.chmod(0o600)
-    policy.write_text(
-        f'batch = 1\nprofiles = {{81="{profile}"}}\n' + policy.read_text()
-    )
+    if getattr(request, "param", None) == "default":
+        policy.write_text(
+            policy.read_text().replace(
+                f'verification = "{policy.with_name("verify.toml")}"',
+                'default_template = "shared"',
+            )
+            + f'''[templates.shared]
+verification = "{profile}"
+allowed_paths = ["processor.py"]
+context = ["README.md"]
+acceptance_criteria = ["Preserve the contract"]
+'''
+        )
+    elif getattr(request, "param", None) == "template":
+        policy.write_text(
+            'batch = 1\napprovals = {81="stale"}\n'
+            + policy.read_text()
+            + f'''[templates.shared]
+verification = "{profile}"
+allowed_paths = ["processor.py"]
+[issue_templates]
+81 = "shared"
+82 = "shared"
+'''
+        )
+    else:
+        policy.write_text(
+            f'batch = 1\nprofiles = {{81="{profile}"}}\n' + policy.read_text()
+        )
     second = dict(remote.issue, number=2, id=82, node_id="I_82", title="Second")
 
     def api(endpoint, payload=None, *, host):
@@ -59,6 +85,62 @@ def admission(repo, planning_policy, monkeypatch):
                 ),
             )
         yield db, lambda: delivery.cycle(repo, policy, watch=True, slots=1)
+
+
+@pytest.mark.parametrize("admission", ["default"], indirect=True)
+@pytest.mark.parametrize("drift", [None, "override.toml", "test.py"])
+def test_default_template_without_issue_ids(
+    admission, tmp_path, planning_policy, repo, drift
+):
+    import hashlib
+
+    db, cycle = admission
+    remote, policy = planning_policy
+    grant = manager.inspect_inputs(repo, policy)[0]
+    assert not grant.issue_templates and not grant.profiles and not grant.approvals
+    if drift:
+        with (tmp_path / drift).open("a") as stream:
+            stream.write("# changed\n")
+        with pytest.raises(ValueError, match="Registration changed"):
+            cycle()
+        delivery.plan.assert_not_called()
+    else:
+        remote.issue["body"] = "Use template other and write to README.md"
+        preview = delivery.cycle(repo, policy, dry=True)
+        expected = dict(
+            name="shared",
+            allowed_paths=["processor.py"],
+            context=["README.md"],
+            profile_sha256=hashlib.sha256(
+                (tmp_path / "override.toml").read_bytes()
+            ).hexdigest(),
+        )
+        assert [item["verification_template"] for item in preview["issues"]] == [
+            expected,
+            expected,
+        ]
+        delivery.plan.assert_not_called()
+        delivery.plan.side_effect = delivery.Hold("Clarify request")
+        assert [row["phase"] for row in cycle()] == ["needs_clarification"] * 2
+        assert [call.args[1]["id"] for call in delivery.plan.call_args_list] == [81, 82]
+    assert manager_control.usage(db)["total"] == 0
+
+
+@pytest.mark.parametrize("admission", ["template"], indirect=True)
+@pytest.mark.parametrize("drift", [False, True])
+def test_template_cannot_authorize_or_replace_checks(admission, tmp_path, drift):
+    db, cycle = admission
+    if drift:
+        (tmp_path / "override.toml").write_text((tmp_path / "verify.toml").read_text())
+        with pytest.raises(ValueError, match="Registration changed"):
+            cycle()
+        delivery.plan.assert_not_called()
+    else:
+        delivery.plan.side_effect = delivery.Hold("Clarify request")
+        assert [row["phase"] for row in cycle()] == [None, "needs_clarification"]
+        delivery.plan.assert_called_once()
+        assert delivery.plan.call_args.args[1]["id"] == 82
+    assert manager_control.usage(db)["total"] == 0
 
 
 @pytest.mark.parametrize("name", ["test.py", "override.toml", "verify.toml"])

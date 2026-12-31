@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 from rich.text import Text
-from typer.testing import CliRunner
+from typer import testing
+from typer.main import get_command
 
 from software_factory.cli import app
 from software_factory.workspace import git
@@ -53,10 +54,25 @@ def private_state(tmp_path, monkeypatch):
     monkeypatch.setenv("FACTORY_HOME", str(tmp_path / "state"))
 
 
+@pytest.fixture(scope="session")
+def _factory_command():
+    return get_command(app)
+
+
 @pytest.fixture
-def factory():
+def factory(_factory_command):
     def invoke(*args, code=0):
-        result = CliRunner().invoke(app, list(map(str, args)))
+        # Reuse only the fixed command tree. Each call still parses its own
+        # arguments and gets a fresh runner, context and output streams.
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(
+                testing,
+                "_get_command",
+                lambda target: (
+                    _factory_command if target is app else get_command(target)
+                ),
+            )
+            result = testing.CliRunner().invoke(app, list(map(str, args)))
         assert result.exit_code == code, (result.output, result.exception)
         # Typer highlights individual flag fragments on GitHub Actions.
         if code == 2 and "\x1b[" in result.output:

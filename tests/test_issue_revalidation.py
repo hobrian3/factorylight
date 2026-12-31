@@ -506,6 +506,42 @@ def real_policy(case, monkeypatch):
     return policy_path, policy, suite
 
 
+def test_issue_review_context(case, real_policy, monkeypatch):
+    from software_factory.agents.reviewer import guidance
+    from software_factory.execution import review
+
+    path, *_ = real_policy
+    before = delivery.load(case.root, path, case.out, 81)[1]
+    path.write_text(path.read_text() + '\n[issue_context]\n81 = ["other.txt"]\n')
+    _, digest, task, *_ = delivery.load(case.root, path, case.out, 81)
+    assert digest != before
+    assert task.allowed_paths == ["service.py"]
+    assert task.context == ["other.txt"]
+    assert not delivery.load(case.root, path, case.out, 82)[2].context
+    case.manifest.update(attempt=1, original={"status": "passed"}, harness={})
+    case.report.update(attempts=[{}], issue_grant=digest)
+    monkeypatch.setattr(replay, "recorded_manifest", lambda *a, **kw: case.manifest)
+    monkeypatch.setattr(delivery.Task, "load", lambda _: task)
+    run = SimpleNamespace(path=case.saved, report=case.report)
+    request = review.prepare(run, standalone=False)
+    assert request.original["other.txt"] == request.candidate["other.txt"] == "before\n"
+    assert request.verification["stage"] == "pre_publication"
+    assert "Do not require future PR checks" in guidance(request)
+    assert "stage" not in review.prepare(run, standalone=True).verification
+    del case.report["issue_grant"]
+    assert "stage" not in review.prepare(run, standalone=False).verification
+
+
+@pytest.mark.parametrize(
+    "name", ["service.py", "../outside", "/absolute", ".git/config"]
+)
+def test_invalid_issue_context(case, real_policy, name):
+    path, *_ = real_policy
+    path.write_text(path.read_text() + f'\n[issue_context]\n81 = ["{name}"]\n')
+    with pytest.raises(delivery.Hold, match="Invalid issue policy"):
+        delivery.load(case.root, path, case.out, 81)
+
+
 def test_second_base_advance_discards_pass(case, real_policy, monkeypatch):
     policy_path, policy, _ = real_policy
 

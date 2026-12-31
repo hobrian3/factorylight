@@ -138,7 +138,23 @@ def response(raw, model):
         raise ValueError("Malformed Pi response") from None
 
 
+def _terminate(signum, frame):
+    # Unwind the managed worker so it reaps the separate provider group.
+    raise SystemExit(128 + signum)
+
+
 def execute(argv, env, root, prompt, timeout):
+    previous = None
+    if manager_control.managed():
+        previous = signal.signal(signal.SIGTERM, _terminate)
+    try:
+        return _execute(argv, env, root, prompt, timeout)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def _execute(argv, env, root, prompt, timeout):
     deadline = time.monotonic() + timeout
     data = bytearray()
     with TemporaryFile() as stream, selectors.DefaultSelector() as selector:
@@ -174,7 +190,9 @@ def execute(argv, env, root, prompt, timeout):
                     pass
 
 
-class PiReviewer:
+class LoopbackSession:
+    """Run one tool-free turn against an approved local provider."""
+
     usage = None
     observed_model = None
 
@@ -183,10 +201,7 @@ class PiReviewer:
         self.out = out
         self.approved = approved
 
-    def review(self, request, timeout):
-        node, cli, port, current = runtime(self.out)
-        if current != self.approved or not valid_model(self.model):
-            raise ValueError("Pi approval changed")
+    def _run(self, node, cli, port, system, prompt, timeout):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             config = root / "config"
@@ -278,15 +293,9 @@ Object.defineProperty(globalThis,"fetch",{get:()=>guarded,set:()=>{}});""")
                 "--thinking",
                 "off",
                 "--system-prompt",
-                "Return one JSON review only.",
+                system,
             ]
-            prompt = (
-                GUIDANCE
-                + json.dumps(ReviewResult.model_json_schema())
-                + "\n"
-                + request.model_dump_json()
-            )
-            manager_control.reserve("reviewer")
+            manager_control.reserve(self.role)
             raw = execute(args, env, root, prompt.encode(), timeout)
             text, self.usage = response(raw, self.model)
             if (root / "observed").read_text() != self.model:
@@ -294,6 +303,24 @@ Object.defineProperty(globalThis,"fetch",{get:()=>guarded,set:()=>{}});""")
             json.loads(text, object_pairs_hook=unique_object)
             self.observed_model = self.model
             return text
+
+
+class PiReviewer(LoopbackSession):
+    role = "reviewer"
+
+    def review(self, request, timeout):
+        node, cli, port, current = runtime(self.out)
+        if current != self.approved or not valid_model(self.model):
+            raise ValueError("Pi approval changed")
+        prompt = (
+            GUIDANCE
+            + json.dumps(ReviewResult.model_json_schema())
+            + "\n"
+            + request.model_dump_json()
+        )
+        return self._run(
+            node, cli, port, "Return one JSON review only.", prompt, timeout
+        )
 
 
 def valid_model(model):

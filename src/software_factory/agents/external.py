@@ -5,7 +5,6 @@ import json
 import math
 import os
 import re
-import signal
 import stat
 import subprocess
 from pathlib import Path
@@ -129,11 +128,6 @@ def validate(model, role, repo=None):
     return _load(model, role, repo)
 
 
-def _terminate(signum, frame):
-    # Unwind execute() so its finally block kills the adapter's process group.
-    raise SystemExit(128 + signum)
-
-
 class ExternalSession:
     role = "planner"
     usage = None
@@ -157,18 +151,12 @@ class ExternalSession:
             _load(self.model, self.role, destination=adapter)
             env = dict(HOME=tmp, TMPDIR=tmp, PATH="/usr/bin:/bin")
             manager_control.reserve(self.role)
-            previous = None
-            if manager_control.managed():
-                previous = signal.signal(signal.SIGTERM, _terminate)
             try:
                 raw = execute([adapter], env, tmp, request, timeout)
             except subprocess.TimeoutExpired:
                 raise subprocess.TimeoutExpired("external adapter", timeout) from None
             except (RuntimeError, ValueError):
                 raise RuntimeError("External adapter failed") from None
-            finally:
-                if previous is not None:
-                    signal.signal(signal.SIGTERM, previous)
         try:
             _object(raw)
             contract.model_validate_json(raw)

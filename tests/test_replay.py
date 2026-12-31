@@ -401,6 +401,7 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.21.0", "0.21.2"),
         ("0.21.1", "0.21.2"),
         ("0.21.2", "0.22.0"),
+        ("0.22.0", "0.23.0"),
     ],
 )
 def test_stable_version_still_checks_environment(previous, target):
@@ -536,7 +537,7 @@ def test_mapping_transition_rejects_unqualified_sources(
 def test_mapping_transition_with_installed_metadata():
     installed = replay.version("software-factory")
     readers = {"0.20.0", "0.21.0", "0.21.1", "0.21.2", "0.22.0"}
-    assert installed in {"0.19.0", *readers}
+    assert installed in {"0.19.0", "0.23.0", *readers}
     assert replay.matching_harness(historical()) is (installed in readers)
 
 
@@ -605,7 +606,9 @@ def test_replay_pairs_are_explicit_and_directional():
     assert not replay.compatible(record("0.21.1"), record("0.22.0"))
     assert not replay.compatible(record("0.21.3"), record("0.22.0"))
     assert not replay.compatible(record("0.22.0"), record("0.22.1"))
-    assert not replay.compatible(record("0.22.0"), record("0.23.0"))
+    assert not replay.compatible(record("0.21.2"), record("0.23.0"))
+    assert not replay.compatible(record("0.22.1"), record("0.23.0"))
+    assert {s for s, t in replay._VERIFIED_FORWARD_PAIRS if t == "0.23.0"} == {"0.22.0"}
     for source, target in replay._VERIFIED_FORWARD_PAIRS:
         if target == "0.22.0":
             assert source == "0.21.2"
@@ -618,15 +621,20 @@ def test_replay_pairs_are_explicit_and_directional():
         ("python", "0.0.0"),
         ("git", "other"),
         ("verifier_sha256", "other"),
-        ("packages", {"software-factory": "0.22.0", "pytest": "other"}),
+        ("packages", {"pytest": "other"}),
     ],
 )
-def test_022_transition_rejects_environment_drift(monkeypatch, field, value):
+@pytest.mark.parametrize("source,target", [("0.21.2", "0.22.0"), ("0.22.0", "0.23.0")])
+def test_transition_rejects_environment_drift(
+    monkeypatch, field, value, source, target
+):
     current = replay.environment()
-    current["packages"]["software-factory"] = "0.22.0"
+    current["packages"]["software-factory"] = target
+    if field == "packages":
+        value = {**current["packages"], **value}
     previous = {
         **current,
-        "packages": {**current["packages"], "software-factory": "0.21.2"},
+        "packages": {**current["packages"], "software-factory": source},
     }
     monkeypatch.setattr(replay, "environment", lambda: current)
     replay.require_compatible(previous)

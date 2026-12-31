@@ -29,6 +29,10 @@ Compare the whole diff against task requirements, acceptance criteria, original 
 and applicable AGENTS.md and architecture constraints. Try a fresh counterexample.
 When task is null, review the change against prior behavior and supplied guidance.
 Unverified means checks did not run. Use original lines for deleted files.
+When verification.stage is pre_publication, review the local candidate before PR creation.
+Do not require future PR checks or approvals as local evidence. They remain mandatory
+at their delivery gates. Never infer they passed. Require evidence for all local
+acceptance criteria and factual claims, including any required local checks.
 Inspect the actual diff against approved decisions. Challenge architectural changes,
 alternatives, compatibility, rollback and performance evidence. Separate observations
 from inferences, proposals and unverified assumptions. Compare changed behavior with
