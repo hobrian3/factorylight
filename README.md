@@ -84,9 +84,8 @@ See [workstation checks](docs/reference.md#workstation-checks) for supported sco
 Docker is required for verification, not metadata discovery. FactoryLight does not pull missing verification images automatically.
 
 **Already installed?** Use the installed CLI and prepare images from matching, reviewed source.
-The operator-confirmed release is [v0.21.2](https://github.com/hobrian3/factorylight/releases/tag/v0.21.2), published on 2026-12-30.
-Its source revision is `79b132eadb2edc2fb546e93b0c243078a550422c`.
-This v0.22 documentation change is not a published release.
+Use the [v0.22.0 release](https://github.com/hobrian3/factorylight/releases/tag/v0.22.0), published on 2026-12-31.
+See [installation](docs/onboarding.md#installation) for verified downloads and checksums.
 A local CLI upgrade does not update a GitHub workflow pin.
 
 **Installing from source?** Clone and review that release before installation:
@@ -94,7 +93,7 @@ A local CLI upgrade does not update a GitHub workflow pin.
 ```sh
 git clone https://github.com/hobrian3/factorylight.git
 cd factorylight
-git checkout --detach 79b132eadb2edc2fb546e93b0c243078a550422c
+git checkout --detach fe9779866443b65efbbb77ec9b994dddcf48f7ab
 ```
 
 After review, install the CLI outside any candidate repository:

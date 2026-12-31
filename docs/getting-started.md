@@ -14,8 +14,8 @@ Image preparation needs approved network access or cached dependencies. Verifica
 
 **Installed CLI:** run `factory --help`. Keep that trusted installation outside the sample repository.
 Use a matching, reviewed source checkout for the image build scripts. An installed wheel does not include that checkout.
-The confirmed published release is [v0.21.2](https://github.com/hobrian3/software-factory/releases/tag/v0.21.2), from `79b132eadb2edc2fb546e93b0c243078a550422c`.
-The v0.22 guide does not establish a v0.22 release or execution result.
+For [v0.22.0](https://github.com/hobrian3/factorylight/releases/tag/v0.22.0), use source revision `fe9779866443b65efbbb77ec9b994dddcf48f7ab`.
+Follow the [checkout steps](../README.md#install) even if you already installed the [published wheel](onboarding.md#installation).
 
 **Source installation:** follow [Install](../README.md#install), then return here at the reviewed FactoryLight checkout root.
 For disconnected setup, use [offline installation](reference.md#offline-installation) and [image transfer](reference.md#offline-verification) first.

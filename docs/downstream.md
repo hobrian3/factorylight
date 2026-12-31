@@ -33,7 +33,7 @@ factory onboard --repo . --github-ci
 ```
 
 4. [Confirm the published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin).
-   The published v0.21.2 CLI includes onboarding. Installing it does not replace this reviewed workflow pin.
+   Installing the [v0.22.0 CLI](onboarding.md#installation) does not replace this reviewed workflow pin.
    Replace `main` below if necessary. Review the generated diff before adoption.
 
 ```sh
