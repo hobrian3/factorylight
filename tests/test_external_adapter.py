@@ -1,7 +1,9 @@
 import hashlib
 import json
+import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -57,8 +59,15 @@ def install(tmp_path, monkeypatch):
     return create, manifest, binary
 
 
+# The released verifier intentionally forbids executing the staged adapter.
+requires_dispatch = pytest.mark.skipif(
+    bool(os.statvfs("/tmp").f_flag & getattr(os, "ST_NOEXEC", 0)),
+    reason="Adapter subprocess requires executable /tmp (covered by CI unit tests)",
+)
+
+
+@requires_dispatch
 def test_manager_termination_reaps_adapter(install, tmp_path):
-    import os
     import signal
 
     create, _, _ = install
@@ -86,6 +95,7 @@ ExternalSession(sys.argv[1]).invoke("fixture", Proposal, 6)
         os.kill(int(pid.read_text()), 0)
 
 
+@requires_dispatch
 def test_all_roles(install, monkeypatch, tmp_path):
     create, manifest, binary = install
     model = create()
@@ -190,10 +200,29 @@ def test_unsafe_install(install, target, unsafe):
         validate(model, "planner")
 
 
-def test_budget_denial_prevents_dispatch(install, monkeypatch, tmp_path):
+def test_non_executable_adapter_rejected_before_charge(install, monkeypatch):
+    create, _, binary = install
+    model = create()
+    if os.access(binary, os.X_OK):
+        validate(model, "planner")
+        binary.chmod(0o600)
+    monkeypatch.setattr(manager_control, "reserve", lambda role: pytest.fail(role))
+    with pytest.raises(ValueError, match="Invalid or unapproved external adapter"):
+        ExternalSession(model).invoke("fixture", Proposal, 5)
+
+
+def test_budget_denial_prevents_dispatch(install, monkeypatch):
     create, _, _ = install
-    marker = tmp_path / "started"
-    model = create(f"open({str(marker)!r}, 'w').close()")
+    # Pin an existing executable so validation also succeeds on noexec mounts.
+    executable = Path("/usr/bin/true").resolve()
+    model = create(
+        executable=str(executable),
+        sha256=hashlib.sha256(executable.read_bytes()).hexdigest(),
+    )
+    monkeypatch.setattr(
+        "software_factory.agents.external.execute",
+        lambda *args: pytest.fail("dispatch"),
+    )
 
     def deny(role):
         raise manager_control.Exhausted(role)
@@ -201,9 +230,9 @@ def test_budget_denial_prevents_dispatch(install, monkeypatch, tmp_path):
     monkeypatch.setattr(manager_control, "reserve", deny)
     with pytest.raises(manager_control.Exhausted, match="planner"):
         ExternalSession(model).invoke("fixture", Proposal, 5)
-    assert not marker.exists()
 
 
+@requires_dispatch
 @pytest.mark.parametrize(
     "code,error",
     [
