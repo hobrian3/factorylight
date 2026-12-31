@@ -114,6 +114,8 @@ def prepare(run: Run, *, standalone: bool):
     if standalone and len(patch) > 256_000:
         raise workspace.ContextTooLarge("Diff exceeds 256 KB")
     summary = {}
+    if not standalone and r.get("issue_grant"):
+        summary["stage"] = "pre_publication"
     if cleanup := m.get("cleanup"):
         summary["cleanup"] = dict(
             operation=cleanup["operation"],
@@ -235,7 +237,7 @@ def review_once(
 ):
     r = run.report if run else {}
     reviewer: Reviewer
-    if provider == "external":
+    if provider in {"external", "piccolo"}:
         if (
             standalone
             or fixtures is not None
@@ -246,7 +248,9 @@ def review_once(
             or model != r.get("review_model")
             or mode != "enforced"
         ):
-            raise ValueError("External review requires a matching issue grant")
+            raise ValueError(
+                f"{provider.capitalize()} review requires a matching issue grant"
+            )
         from ..issue_delivery import recheck
 
         recheck(run)
@@ -254,7 +258,9 @@ def review_once(
         reviewer = ScriptedReviewer(fixtures, iteration)
     else:
         options = {}
-        if r.get("review_profile") and not standalone:
+        if provider == "piccolo":
+            options = dict(out=run.path.parent, approved=r["piccolo_runtime"])
+        elif r.get("review_profile") and not standalone:
             options = dict(out=run.path.parent, approved=r["review_runtime"])
         reviewer = REVIEWERS[provider](model, **options)
     record = dict(

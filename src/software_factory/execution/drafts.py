@@ -86,7 +86,14 @@ def candidate(run, folder, *, move=None):
             "Local cleanup only. Draft publication and automatic merge are unsupported."
         )
     r = run.report
-    if "external" in (r.get("planner_agent"), r.get("agent"), r.get("review_agent")):
+    roles = (r.get("planner_agent"), r.get("agent"), r.get("review_agent"))
+    if (
+        "piccolo" in roles
+        or "piccolo_runtime" in r
+        or any(v.get("provider") == "piccolo" for v in r.get("reviews", []))
+    ):
+        raise ValueError("Piccolo issue roles cannot authorize publication")
+    if "external" in roles:
         raise ValueError("External issue adapters cannot authorize publication")
     if (
         r.get("review_profile")

@@ -120,7 +120,7 @@ def inspect_inputs(repo, policy):
         signatures["maintenance_review"] = hashlib.sha256(
             review.read_bytes()
         ).hexdigest()
-    for issue, profile in [(None, p.verification), *p.profiles.items()]:
+    for issue, profile in [(None, p.default_profile()), *p.profile_paths().items()]:
         if issue is not None:
             if not issue.isdecimal() or str(int(issue)) != issue or int(issue) < 1:
                 raise ValueError("Invalid issue profile ID")

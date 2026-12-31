@@ -75,13 +75,16 @@ def execute(run: Run):
 
             execute_cleanup(run, spec, tests)
             return
-        if r["agent"] == "external":
+        if r["agent"] in {"external", "piccolo"}:
             if not (r.get("intake") and r.get("issue_grant") and r.get("agent_model")):
                 raise ValueError(
-                    "External implementation requires a pinned issue grant"
+                    f"{r['agent'].capitalize()} implementation requires a pinned issue grant"
                 )
             recheck_issue(run)
-            agent = IMPLEMENTERS["external"](r["agent_model"])
+            options = {}
+            if r["agent"] == "piccolo":
+                options = dict(out=run.path.parent, approved=r["piccolo_runtime"])
+            agent = IMPLEMENTERS[r["agent"]](r["agent_model"], **options)
         elif r["agent"] in LIVE_AGENTS:
             provider = LIVE_AGENTS[r["agent"]]
             agent = (

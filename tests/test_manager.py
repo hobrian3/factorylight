@@ -38,6 +38,168 @@ def setup(repo, root, name="one", identity=1, state=None):
     return ("manager", "onboard", "--repo", repo, "--policy", policy)
 
 
+def template_policy(repo, root):
+    policy = setup(repo, root)[-1]
+    profile = root / "shared.toml"
+    profile.write_text(
+        (root / "verify.toml").read_text().replace("test.py", "shared.py")
+    )
+    (root / "shared.py").write_text("def test_shared(): pass\n")
+    for path in (profile, root / "shared.py"):
+        path.chmod(0o600)
+    policy.write_text(
+        policy.read_text().replace('["processor.py"]', '["processor.py", "other.py"]')
+        + f'''[templates.processor]
+verification = "{profile}"
+allowed_paths = ["processor.py"]
+context = ["README.md"]
+acceptance_criteria = ["Keep the interface"]
+[issue_templates]
+"81" = "processor"
+"82" = "processor"
+'''
+    )
+    return policy
+
+
+def test_shared_template_pins_and_planning(tmp_path, repo, monkeypatch):
+    from software_factory import issue_delivery as delivery
+    from software_factory import manager_control
+
+    root = tmp_path / "first"
+    policy = template_policy(repo, root)
+    p, paths, _, pins = manager.inspect_inputs(repo, policy)
+    assert root / "shared.py" in paths
+    assert not p.approvals and not p.maintainers and not p.execute
+    pins = json.loads(pins)
+    assert pins["81"] == pins["82"] != pins["default"]
+    claims = []
+    monkeypatch.setattr(
+        manager_control, "check_claim", lambda *args: claims.append(args)
+    )
+    for issue in (81, 82):
+        _, _, task, _, files = delivery.load_inputs(
+            repo, policy, root / "state", issue, check_claim=True
+        )
+        assert task.allowed_paths == ["processor.py"]
+        assert task.context == ["README.md"]
+        assert task.acceptance_criteria == ["Contract", "Keep the interface"]
+        assert b"test_shared" in files["acceptance.py"]
+    assert claims == [(k, pins[k]) for k in ("81", "82")]
+    assert p.scope(83) == (["processor.py", "other.py"], [], ["Contract"])
+
+    def invoke(self, prompt, schema, timeout):
+        data = json.loads(prompt.splitlines()[-1])
+        assert data["writable_paths"] == task.allowed_paths
+        assert data["read_only_context"] == task.context
+        assert data["criteria"] == task.acceptance_criteria
+        return '{"decision":"implement","summary":"Update","paths":["processor.py"]}'
+
+    monkeypatch.setattr(delivery.CodexSession, "invoke", invoke)
+    delivery.plan(p, {"id": 81, "body": "use other.py"}, p.agents.planner)
+    (root / "shared.py").write_text("def test_changed(): pass\n")
+    updated = json.loads(manager.inspect_inputs(repo, policy)[3])
+    assert updated["default"] == pins["default"]
+    assert updated["81"] == updated["82"] != pins["81"]
+
+
+@pytest.mark.parametrize(
+    "change", ["unknown", "scope", "context", "profile", "override", "plan"]
+)
+def test_invalid_template(tmp_path, repo, change):
+    from software_factory import issue_delivery as delivery
+
+    root = tmp_path / "first"
+    policy = template_policy(repo, root)
+    text = policy.read_text()
+    if change == "unknown":
+        text = text.replace('"81" = "processor"', '"81" = "missing"')
+    if change == "scope":
+        text = text.replace(
+            'allowed_paths = ["processor.py"]', 'allowed_paths = ["outside.py"]'
+        )
+    if change == "context":
+        text = text.replace("README.md", "other.py")
+    if change == "profile":
+        text += '[profiles]\n"81" = "/private/alternate.toml"\n'
+    if change == "override":
+        text += '[issue_context]\n"81" = ["example.py"]\n'
+    if change == "plan":
+        text += f'''[approvals]
+"81" = "{"a" * 64}"
+[issue_plans."81"]
+revision = "{"a" * 64}"
+base = "{"b" * 40}"
+summary = "Change"
+paths = ["other.py"]
+'''
+    policy.write_text(text)
+    with pytest.raises(delivery.Hold, match="Invalid issue policy"):
+        manager.inspect_inputs(repo, policy)
+
+
+@pytest.mark.parametrize(
+    "case", ["missing", "both", "unknown", "profile", "context", "override"]
+)
+def test_repository_template_selection(tmp_path, repo, case):
+    from software_factory import issue_delivery as delivery
+
+    root = tmp_path / "first"
+    policy = template_policy(repo, root)
+    raw = policy.read_text()
+    if case != "both":
+        raw = raw.replace(f'verification="{root / "verify.toml"}"\n', "")
+    if case != "missing":
+        name = "missing" if case == "unknown" else "general"
+        raw = f'default_template="{name}"\n' + raw
+    raw += f'''[templates.general]
+verification = "{root / "verify.toml"}"
+allowed_paths = ["other.py"]
+'''
+    if case == "profile":
+        raw += '[profiles]\n83 = "/private/alternate.toml"\n'
+    if case == "context":
+        raw += '[issue_context]\n83 = ["README.md"]\n'
+    policy.write_text(raw)
+    if case != "override":
+        with pytest.raises(delivery.Hold, match="Invalid issue policy"):
+            manager.inspect_inputs(repo, policy)
+        return
+    p, paths, _, pins = manager.inspect_inputs(repo, policy)
+    assert p.scope(83) == (["other.py"], [], ["Contract"])
+    assert p.scope(81)[0] == ["processor.py"]
+    assert root / "test.py" in paths and root / "shared.py" in paths
+    assert json.loads(pins)["default"] != json.loads(pins)["81"]
+
+
+def test_template_cannot_hide_non_documentation_scope(tmp_path, repo, monkeypatch):
+    from software_factory import issue_delivery as delivery
+
+    root = tmp_path / "first"
+    policy = template_policy(repo, root)
+    policy.write_text(policy.read_text().replace("processor.py", "docs/guide.md"))
+    grants = root / "grants.json"
+    grants.touch(mode=0o600)
+    grants.write_text(
+        json.dumps(
+            dict(
+                documentation_only=True,
+                low_risk_paths=["docs/guide.md", "docs/other.md"],
+                max_files=1,
+                max_lines=30,
+                trusted_checks={"verify": 7},
+            )
+        )
+    )
+    monkeypatch.setenv("FACTORY_MANAGER_ID", "github.com:1")
+    monkeypatch.setenv("FACTORY_MANAGER_POLICY", str(grants))
+    with pytest.raises(delivery.Hold, match="Markdown"):
+        delivery.load(repo, policy, root / "state", 81)
+    policy.write_text(policy.read_text().replace("other.py", "docs/other.md"))
+    task = delivery.load(repo, policy, root / "state", 81)[2]
+    assert task.kind == "documentation" and task.allowed_paths == ["docs/guide.md"]
+
+
 def test_managed_documentation_grant(tmp_path, repo, monkeypatch):
     from software_factory import issue_delivery as delivery
 

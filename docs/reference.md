@@ -1165,6 +1165,7 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
+The v0.23.0 installer gate tests only direct replay from v0.22.0. It does not extend legacy mapping support.
 The v0.22.0 installer gate qualifies the explicit v0.21.2-to-v0.22.0 replay transition.
 It checks unchanged historical state, matching replay and rollback with the audited harness and verifier fingerprints.
 Other interpreter, dependency, profile, artifact and image requirements still apply. Other earlier versions gain no transitive transition to v0.22.0.
@@ -1301,6 +1302,17 @@ The timeout defaults to 600 seconds. Execution, stale PR revalidation and pausin
 
 See [Linux repository manager](github-delivery.md#linux-repository-manager) for registration, options, limits, JSON status, systemd installation and recovery. The manager is optional. It does not change unrelated single-repository workflows.
 
+### Manager failure notifications
+
+`factory manager serve` writes one JSON line to stderr for each new failure condition. With the supplied user service and default systemd logging, read the journal with `journalctl --user -u factorylight-manager.service`. Use `factory manager status --json` to inspect the affected worker.
+
+- `cycle_failure` includes `result`: `failed`, `launch_failed`, `timeout`, `interrupted` or `busy`.
+- `issue_attention` includes the issue number (`issue`) and `phase`: `failed`, `held` or `needs_clarification`.
+
+Both events include `time` (Unix seconds) and `repository` (`host:repository_id`). They omit issue text, reasons, paths, tokens and worker output. No external service receives notifications from the manager.
+
+The manager compares conditions at cycle completion, including the first observation of existing issues. It stores current conditions in the private registry across restarts. A changed condition or a recurrence after observed recovery generates another event. An unreadable ledger preserves prior issue observations. Transient states between cycles can go unnoticed. Delivery is best effort. The manager commits the observation before writing stderr and does not replay a lost line.
+
 ### Manager action grants
 
 A manager registration adds a separate operator gate. It does not replace the issue policy, independent acceptance, enforced review or GitHub protections. Unmanaged issue cycles retain their existing behavior. Never run an unmanaged watcher on a managed checkout.
@@ -1330,6 +1342,8 @@ Start with a JSON policy **without consent**. Use exact low-risk paths, not patt
 Only explicitly reviewed Markdown (`.md`) paths qualify for managed merging. Other file types require human merging. Reject sensitive content even in an allowed document. A pending GitHub review waits for approval without a refresh. Managed merging requires strict app-bound checks matching the full trusted map, enforced administrator protection, no review bypasses or force pushes, stale review dismissal and resolved conversations. By default it requires independent human approval of the last push. A current human approval cannot come from the PR author. Ambiguous checks, missing evidence, unsupported rulesets and stale revisions block merging. GitHub's merge request pins the head, not the base. Keep strict base protection enabled.
 
 #### Sole operator for Factory-created documentation PRs
+
+For a personal repository with `documentation_only` enabled, GitHub REST may omit the review bypass list. Only for that omission, the manager checks the exact GraphQL rule for the registered repository and current base commit. Both bypass lists must be complete and empty. The review settings must match REST. The merge grant binds the rule ID. A replacement rule invalidates the grant. This path still requires independent approval of the latest push.
 
 For a repository that already requires **zero** approving reviews, the local manager supports an opt-in `solo_rule` only with `documentation_only` set to true. This option does not change GitHub settings. It does not enable unattended writes. Keep independent Factory review, external verification and the separate exact operator approvals above. An operator grant is not a GitHub review.
 
@@ -1366,9 +1380,9 @@ A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and 
 
 | Issue role | Adapters |
 | --- | --- |
-| planner | codex, copilot, external |
-| implementer | codex, copilot, external |
-| reviewer | codex, copilot, pi, external |
+| planner | codex, copilot, external, piccolo |
+| implementer | codex, copilot, external, piccolo |
+| reviewer | codex, copilot, pi, external, piccolo |
 
 An [operator plan](github-delivery.md#supply-an-exact-issue-plan) replaces one planning session. It is not an adapter. An [external harness](github-delivery.md#connect-a-trusted-coding-harness) in any role restricts the run to local execution, verification and review. It cannot authorize publication.
 
@@ -1400,6 +1414,44 @@ FACTORY_OFFLINE=1 factory replay "$RUN_ID"
 ```
 
 Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. Pause intake and reconcile outstanding grants before restoring the previous reviewer for new work.
+
+### Local issue roles with Piccolo
+
+`piccolo` selects the headless engine from an approved Piccolo 0.28.0 generation. It does not start Piccolo Web, the interactive launcher or the user's extensions. It does not reuse Codex login credentials. **Any Piccolo role prohibits publication and merging**, even with other providers in the same run. Other providers retain their own data access. This adapter does not change repository requirements for Codex.
+
+Use a trusted, operator-owned, clean Piccolo generation with the bundled `@earendil-works/pi-coding-agent` 1.10.0 and a separate Node executable owned by the operator or root. Do not grant group or public write access to Node. Select resolved absolute paths outside all checkouts. Use trusted parent directories that other users cannot modify. Do not use a moving `current` link. Protect the generation directory with mode `0700`. Use a trusted loopback endpoint with the streaming contract above. A local port does not prove local inference. Check the endpoint's data handling independently.
+
+In the registered private state directory, create `piccolo/plain.toml` with mode `0600`. Replace the sample values. Verify the generation's `runtime.json` bundle digest against the approved installation and independently verify the Node SHA-256.
+
+```toml
+generation = "/private/generations/approved"
+node = "/private/node/bin/node"
+port = 8080
+bundle_sha256 = "<approved bundle digest>"
+node_sha256 = "<approved Node digest>"
+```
+
+Compute the policy pin from that reviewed file with Python 3.11 or later. Set `FACTORY_HOME` to the registered state directory. This command does not invoke a provider.
+
+```sh
+python3 - "$FACTORY_HOME/piccolo/plain.toml" <<'PY'
+import hashlib, json, sys, tomllib
+with open(sys.argv[1], 'rb') as profile:
+    print(hashlib.sha256(json.dumps(tomllib.load(profile), sort_keys=True).encode()).hexdigest())
+PY
+```
+
+Add `piccolo_sha256` at the top level of the private issue policy. Replace the model IDs with exact approved IDs. Select only the roles you need. Keep `publish` and `merge` false.
+
+```toml
+piccolo_sha256 = "<profile digest>"
+[agents]
+planner = { agent = "piccolo", model = "local-plan" }
+implementer = { agent = "piccolo", model = "local-code" }
+reviewer = { agent = "piccolo", model = "local-review" }
+```
+
+Use the issue preview above before authorizing execution. Each invocation uses fresh temporary state and requests structured output without tools. Each dispatch, including a repair, consumes one managed session. A changed runtime, missing approval or unexpected model stops delivery. Pause the registration before changing the runtime or restoring the previous configuration. Renew the registration pins and issue authorization before resuming. Never promote a local result to a PR.
 
 ### Public PR descriptions
 

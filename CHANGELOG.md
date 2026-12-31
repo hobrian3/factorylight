@@ -2,6 +2,14 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/factorylight/releases) for published assets.
 
+## v0.23.0 — Multi-repository worker management
+
+- Register isolated repositories with `factory manager` and monitor them from one Linux user service.
+- Check issue authorization before reservation. Limit concurrency and daily provider sessions globally and per repository.
+- Reuse private verification templates and pass approved read-only context to issue workers.
+- Report holds, failures and action requests without granting publication or merge authority.
+- See [draft release notes](.github/releases/v0.23.0.md) for verification limits and upgrade precautions.
+
 ## v0.22.0 — Developer experience and downstream adoption
 
 - Choose a disposable example, existing-repository verification or read-only pull request checks from the entry guides.
@@ -10,7 +18,7 @@ Minor versions mark engineering capabilities. Patch versions cover compatible fi
 - Strengthen deterministic documentation checks without adding model calls or changing verification and merge permissions.
 - Qualify the explicit v0.21.2-to-v0.22.0 replay transition with existing environment and integrity checks intact.
 - Normalize maintenance-refresh fixtures before hashing so tests preserve declared file modes under permissive umasks.
-- This local candidate is not a published release. See [draft release notes](.github/releases/v0.22.0.md) for verification limits.
+- See the [published v0.22.0 release](https://github.com/hobrian3/factorylight/releases/tag/v0.22.0) for assets and verification evidence.
 
 ## v0.21.2 — Branch protection evidence for personal repositories
 

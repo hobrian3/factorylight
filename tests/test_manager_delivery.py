@@ -254,29 +254,22 @@ def documentation(delivery_case):
 
 
 @pytest.fixture
-def solo(documentation, monkeypatch):
+def exact_documentation(documentation, monkeypatch):
     c = documentation
-    c.policy["solo_rule"] = dict(repository_id=9, base="main", rule_id="exact-rule")
-    c.path.write_text(json.dumps(c.policy))
     c.protection["allow_deletions"] = dict(enabled=False)
     c.settings = c.protection["required_pull_request_reviews"]
     del c.settings["bypass_pull_request_allowances"]
-    c.settings.update(
-        required_approving_review_count=0,
-        require_code_owner_reviews=False,
-        require_last_push_approval=False,
-    )
-    c.review["reviewDecision"] = None
+    c.settings["require_code_owner_reviews"] = False
     empty = dict(totalCount=0, nodes=[], pageInfo=dict(hasNextPage=False))
     c.rule = dict(
         id="exact-rule",
         pattern="main",
         isAdminEnforced=True,
         requiresApprovingReviews=True,
-        requiredApprovingReviewCount=0,
+        requiredApprovingReviewCount=1,
         dismissesStaleReviews=True,
         requiresCodeOwnerReviews=False,
-        requireLastPushApproval=False,
+        requireLastPushApproval=True,
         allowsForcePushes=False,
         allowsDeletions=False,
         bypassPullRequestAllowances=empty,
@@ -284,7 +277,7 @@ def solo(documentation, monkeypatch):
     )
     c.graph = dict(
         databaseId=9,
-        owner=dict(__typename="Organization"),
+        owner=dict(__typename="User"),
         ref=dict(
             prefix="refs/heads/",
             name="main",
@@ -292,7 +285,7 @@ def solo(documentation, monkeypatch):
             branchProtectionRule=c.rule,
         ),
     )
-    c.rows = []
+    c.rows = [c.approval]
 
     def response(endpoint, payload=None, **kwargs):
         if endpoint == "graphql" and "branchProtectionRule" in payload["query"]:
@@ -305,6 +298,25 @@ def solo(documentation, monkeypatch):
         return c.api(endpoint, payload, **kwargs)
 
     monkeypatch.setattr(delivery.github, "api", response)
+    return c
+
+
+@pytest.fixture
+def solo(exact_documentation):
+    c = exact_documentation
+    c.policy["solo_rule"] = dict(repository_id=9, base="main", rule_id="exact-rule")
+    c.path.write_text(json.dumps(c.policy))
+    c.settings.update(
+        required_approving_review_count=0, require_last_push_approval=False
+    )
+    c.review["reviewDecision"] = None
+    c.rule.update(requiredApprovingReviewCount=0, requireLastPushApproval=False)
+    c.graph["owner"]["__typename"] = "Organization"
+    c.rows = []
+    return approve_documentation(c)
+
+
+def approve_documentation(c):
     c.cycle()
     for action in ("prepare", "push", "create"):
         c.approve(action)
@@ -312,6 +324,49 @@ def solo(documentation, monkeypatch):
     assert not any(w.endswith("/merge") for w in c.writes)
     c.approve("merge")
     return c
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "owner",
+        "repo",
+        "base",
+        "rule",
+        "reviews",
+        "last",
+        "bypass",
+        "force",
+        "rest",
+        "self",
+    ],
+)
+def test_personal_documentation_requires_exact_review_rule(exact_documentation, change):
+    c = approve_documentation(exact_documentation)
+    if change == "owner":
+        c.graph["owner"]["__typename"] = "Organization"
+    if change == "repo":
+        c.graph["databaseId"] += 1
+    if change == "base":
+        c.graph["ref"]["target"]["oid"] = c.head
+    if change == "rule":
+        c.rule["id"] = "replacement"
+    if change == "reviews":
+        c.rows.clear()
+    if change == "last":
+        c.rule["requireLastPushApproval"] = False
+    if change == "bypass":
+        c.rule["bypassPullRequestAllowances"]["totalCount"] = 1
+    if change == "force":
+        del c.rule["bypassForcePushAllowances"]
+    if change == "rest":
+        c.settings["bypass_pull_request_allowances"] = {"users": [1]}
+    if change == "self":
+        c.approval["user"]["id"] = c.pr["user"]["id"]
+    result = c.cycle()
+    assert (result["phase"] == "merged") == (change is None)
+    assert c.writes.count("pulls/3/merge") == int(change is None)
 
 
 def test_solo_documentation_one_exact_merge(solo):

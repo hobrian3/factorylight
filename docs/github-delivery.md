@@ -279,6 +279,60 @@ records new local evidence without changing the PR. A separate [PR refresh](#sta
 can update an existing Factory PR. An unclear plan or missing
 acceptance requires operator clarification.
 
+## Reuse verification for similar issues
+
+Use `verification` for issues that share a verifier. To reuse a narrower write
+scope, read-only context and additional criteria too, select one named template
+for the repository. In the full private policy, **replace** the top-level
+`verification` line with `default_template = "processor"`. Keep the other
+repository fields, including `allowed_paths` and `acceptance_criteria`.
+Append this table to the policy, never to the repository or issue body:
+
+```toml
+[templates.processor]
+verification = "/private/processor/verification.toml"
+allowed_paths = ["processor.py"]
+context = ["README.md"]
+acceptance_criteria = ["Keep the interface"]
+```
+
+Use a trusted verifier that tests the behavior across the intended class of
+changes. A check for one exact patch cannot verify arbitrary new requests.
+Test an incorrect result before enabling the worker. Preview with
+`factory issues run --repo . --policy "$policy" --dry-run`. Check the
+`verification_template` name, writable files, context and profile digest.
+A preview does not prove authorization or that a change will pass.
+
+With an authorized maintainer's fresh `factory` label, this setup needs no
+per-issue policy edit. Use this route only where repository rules allow it.
+Keep explicit revision approvals where required. Issue text, other labels and
+planner output cannot select a different template. `factory-hold` still vetoes
+execution. A missing or invalid default stops delivery instead of falling back.
+
+For exceptions, assign a named template by immutable issue ID, not issue
+number. This takes precedence over the repository default. Alternatively keep
+the original `verification` field and use named templates only for selected IDs:
+
+```toml
+[issue_templates]
+"81" = "processor"
+"82" = "processor"
+```
+
+The template selects a verifier instead of the default. Its criteria **add to**
+the repository criteria. Its writable files must be within `allowed_paths`.
+Context stays outside the repository write scope. With `default_template`,
+remove `[profiles]` and `[issue_context]` overrides. With `verification`, avoid
+these overrides for IDs assigned a template. Unmapped issues keep their prior
+settings in that mode. An unknown template rejects the policy.
+
+A mapping never authorizes execution. Review the checks against each request.
+Use a separate profile if the shared checks cannot detect a wrong result.
+Keep the normal approval and hold rules. Register the reviewed policy and inputs
+again after changes. The manager pins each assigned profile and its inputs.
+Changing the private policy can invalidate existing deliveries, so finish or
+resolve those deliveries before replacing it.
+
 ## Preview prerequisites
 
 First complete [one-time setup](#one-time-setup). Integrate an independently reviewed
@@ -356,6 +410,8 @@ GitHub reads without executing providers. Inspect `planner_agent`, `planner_mode
 `agent`, `agent_model`, `review_agent` and `review_model` with `factory inspect`.
 A null model requests the default. The served model can differ from the request. Older runs may have no planner evidence.
 
+For [native Piccolo roles](reference.md#local-issue-roles-with-piccolo), approve a pristine dedicated generation, Node executable, loopback endpoint and exact models. Never use the interactive installation if generated caches have changed its digest. Keep publication and merging disabled. Piccolo can plan, implement or review, but any such role makes the result local only.
+
 [Local Pi review](reference.md#local-issue-review-with-pi) is deprecated for new policies. Keep publication and merging disabled for existing Pi policies.
 
 Provider planning, implementation and independent review use separate sessions.
@@ -364,6 +420,25 @@ ambiguous calls before explicitly retrying a pre-execution hold. Editing
 even one override changes the whole grant and can suspend other deliveries.
 To roll back, stop polling, reconcile outstanding work under its original
 policy, then restore the previous settings for new work. Keep all receipts.
+
+For a factual change, list the supporting files in the private worker policy before you authorize the run. Use the GitHub issue ID, not the display number. For example:
+
+```toml
+[issue_context]
+"123456789" = ["src/dialog.py", "src/messages.py"]
+```
+
+The planner receives the approved file names in `read_only_context`, separate from `writable_paths`. It does not receive the contents through this list. The implementer and reviewer receive these files as read-only task context. Use repository-relative paths outside `allowed_paths`. Select only files you approve for provider access. Issue text cannot add files. Omit the table for no extra context. A policy edit changes the grant digest and requires renewed manager registration. It cannot repair an existing run.
+
+If the worker reports `needs_clarification` before it queues a run, inspect the reason:
+
+- `planner_clarify`: clarify the request or its supporting evidence. The private `tasks.sqlite3` table `issue_plan_clarifications` records the issue ID, revision, grant, base and a fixed question when the planner selects one. Other questions become `NULL`. The worker does not include the question in status.
+- `empty_paths`: the implementation plan selected no files. Check that the policy covers the intended change.
+- `out_of_scope`: the plan selected at least one unapproved write target. Check the intended scope. Do not grant write access to supporting files just to clear this hold.
+
+The initial issue review assesses local evidence before PR creation. Missing evidence for a factual claim or local acceptance criterion can block review. Future PR checks and approvals are not local evidence. The delivery gates still require them before merge.
+
+For provider-generated plans, the private task includes the issue title and the first 12,000 characters of the body alongside the plan. The implementer and reviewer receive this text as untrusted context. It cannot authorize paths, checks or publication. Keep exact wording near the start of the issue. If the combined description exceeds 16,000 characters, the worker requests clarification instead of queuing an incomplete task.
 
 ### Supply an exact issue plan
 
@@ -444,6 +519,19 @@ A restart cannot repeat an attempt, including an interrupted reservation.
 The delivery stays held even when checks pass. Factory does not update the PR,
 publish a new commit or merge. Inspect the receipt and obtain fresh human review
 before any manual integration. Do not delete the receipt to request another attempt.
+
+For managed PRs, check `repositories[].worker.issues` in `factory manager status --json`.
+`next_action: manual_revalidation` means the base or baseline evidence needs
+human review. Do not merge on the original checks. A stale observation can
+appear before the delivery enters `held`.
+
+For `next_action: inspect_revalidation`, inspect `issue-revalidation.json` for
+`run_id`. Status reads the local receipt separately from the ledger. The
+`revalidation` field reports `reserved`, `passed`, `failed` or `blocked`.
+Only `passed` records a successful local recheck. It still requires fresh human
+review. For a missing result, an incomplete reservation or a failure, inspect
+the private evidence before planning new work. Never retry the reservation.
+The `ci` and `review` fields describe the last PR observation, not the local recheck.
 
 A conflict, rewritten base, changed issue approval, changed policy or acceptance
 inputs, a held or changed PR, unavailable environment, failed checks or another base advance blocks
