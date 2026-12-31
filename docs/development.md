@@ -10,8 +10,7 @@ A target project has separate dependencies and a verification profile.
 Keep candidate code inside isolated verification. Do not run it on the host.
 An installed CLI alone does not provide source files, build scripts or contributor dependencies.
 Install a trusted CLI separately before self-verification. Do not install the candidate as its own verifier.
-The confirmed published release is v0.21.2 at `79b132eadb2edc2fb546e93b0c243078a550422c`, published on 2026-12-30.
-These v0.22 documentation edits do not establish a new release.
+For the [published v0.22.0 CLI](onboarding.md#installation), use source revision `fe9779866443b65efbbb77ec9b994dddcf48f7ab`.
 
 | Goal | Command or guide | Docker |
 |---|---|---|

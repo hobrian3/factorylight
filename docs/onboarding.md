@@ -7,11 +7,9 @@ It does not authorize publication, merging or deployment.
 
 ## Installation
 
-The [v0.21.2 release](https://github.com/hobrian3/factorylight/releases/tag/v0.21.2)
-was published on 2026-12-30 from
-`79b132eadb2edc2fb546e93b0c243078a550422c`.
-It is the published installation baseline for this v0.22 documentation.
-Do not assume an unreleased checkout has published assets.
+The [v0.22.0 release](https://github.com/hobrian3/factorylight/releases/tag/v0.22.0)
+was published on 2026-12-31 from
+`fe9779866443b65efbbb77ec9b994dddcf48f7ab`.
 
 Use Python 3.12+, uv, Git and a POSIX host for a standard installation.
 Verification also needs a local Linux Docker daemon with resource controls.
@@ -22,29 +20,33 @@ Download the wheel and checksums from the same release into a fresh directory.
 This command downloads public files. It does not execute project code.
 
 ```sh
-mkdir factorylight-0.21.2
-cd factorylight-0.21.2
-curl -fL https://github.com/hobrian3/factorylight/releases/download/v0.21.2/SHA256SUMS -o SHA256SUMS
-curl -fL https://github.com/hobrian3/factorylight/releases/download/v0.21.2/software_factory-0.21.2-py3-none-any.whl -o software_factory-0.21.2-py3-none-any.whl
+mkdir factorylight-0.22.0
+cd factorylight-0.22.0
+curl -fL https://github.com/hobrian3/factorylight/releases/download/v0.22.0/SHA256SUMS -o SHA256SUMS
+curl -fL https://github.com/hobrian3/factorylight/releases/download/v0.22.0/software_factory-0.22.0-py3-none-any.whl -o software_factory-0.22.0-py3-none-any.whl
 ```
 
 Confirm the wheel entry below against the trusted release record.
 Stop on a missing entry or mismatch before installation.
 
 ```sh
-printf '%s\n' '4ed14d3a3f8ebe2575d820e12de83adc90b8b2aaed0ca3345159392d731e8b40  software_factory-0.21.2-py3-none-any.whl' > wheel.sha256
-if command -v sha256sum >/dev/null; then
-  sha256sum -c wheel.sha256
-else
-  shasum -a 256 -c wheel.sha256
-fi
+(
+  set -eu
+  entry='aa1455a4a3cdacb895cbcbb3fe71011bcd3e3572cd2dc2316c736090384d2960  software_factory-0.22.0-py3-none-any.whl'
+  grep -Fx "$entry" SHA256SUMS > wheel.sha256
+  if command -v sha256sum >/dev/null; then
+    sha256sum -c wheel.sha256
+  else
+    shasum -a 256 -c wheel.sha256
+  fi
+)
 ```
 
 Only after verification, install with your approved package index and trust settings.
 The wheel does not contain its dependencies.
 
 ```sh
-uv tool install ./software_factory-0.21.2-py3-none-any.whl
+uv tool install ./software_factory-0.22.0-py3-none-any.whl
 export PATH="$(uv tool dir --bin):$PATH"
 factory --help
 factory onboard --help
@@ -54,15 +56,15 @@ For an existing installation, use [upgrades and rollback](reference.md#upgrades-
 Keep the prior installation, private state and images when historical replay matters.
 Skills are optional. Install their links explicitly with `factory skills install`.
 
-| Published v0.21.2 asset | SHA-256 |
+| Published v0.22.0 asset | SHA-256 |
 | --- | --- |
-| `software_factory-0.21.2-py3-none-any.whl` | `4ed14d3a3f8ebe2575d820e12de83adc90b8b2aaed0ca3345159392d731e8b40` |
-| `software_factory-0.21.2.tar.gz` | `ed543fe6d7359289b621374700263beca6a8869a8c2747d86fa57203fbf6217f` |
-| `software-factory-0.21.2-offline-linux-amd64.tar.gz` | `bdb21889ec7555b3de85366cc04a3ebe33119c198d01853360148df0ecdded2c` |
-| `software-factory-0.21.2-offline-macos-arm64.tar.gz` | `81de0c54654e98049314895ecb5c309c6f3e1ff102e64dc1196db8c3bc6a3470` |
+| `software_factory-0.22.0-py3-none-any.whl` | `aa1455a4a3cdacb895cbcbb3fe71011bcd3e3572cd2dc2316c736090384d2960` |
+| `software_factory-0.22.0.tar.gz` | `b89fb604f97af3f5650fca5912b3341da6fef24546884afc8fee5bcde106d646` |
+| `software-factory-0.22.0-offline-linux-amd64.tar.gz` | `419a40aeb8e879b7c12eb5a8bf4bb8e80980c4349ae6f888be933fd617a4fff7` |
+| `software-factory-0.22.0-offline-macos-arm64.tar.gz` | `ac728d1b08099207a0838c5c0fabc8d104c59e003d246c1abb01a080be2d02e7` |
 
-For source installation, review the [release source](https://github.com/hobrian3/factorylight/tree/79b132eadb2edc2fb546e93b0c243078a550422c)
-and follow [development setup](development.md#set-up-a-laptop).
+For source installation, follow the [reviewed checkout and installation steps](../README.md#install).
+Use [development setup](development.md#set-up-a-laptop) to work on FactoryLight itself.
 For disconnected installation, use the matching archive and [offline procedure](reference.md#offline-installation).
 Offline archives exclude Docker, project images and Node.
 Provision [verification images separately](reference.md#offline-verification).

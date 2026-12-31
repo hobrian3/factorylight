@@ -1015,8 +1015,7 @@ before extracting. Stop on any mismatch.
 
 For an existing installation, follow [upgrades and rollback](#upgrades-and-rollback). The offline CLI archive excludes Docker and project images. Follow [offline verification](#offline-verification) for those.
 
-For a new installation use the matching assets above or the [verified published installation](onboarding.md#installation).
-The confirmed published baseline for this candidate is v0.21.2. v0.22.0 remains a local candidate.
+For a new installation, see the [verified downloads and checksums](onboarding.md#installation) for both native archives.
 
 <details>
 <summary>Historical v0.6 installer recovery, not a new installation path</summary>
