@@ -45,6 +45,21 @@ def approvals(p, d, pr, policy):
         f"repos/{p.target}/pulls/{d['pr']}/reviews?per_page=100", host=p.host
     )
     require(isinstance(rows, list) and len(rows) < 100, "Incomplete refresh reviews")
+    from .manager_control import managed
+
+    if managed():
+        require(
+            all(
+                type(i) is int and i > 0
+                for i in [pr["user"]["id"], *(r["user"]["id"] for r in rows)]
+            )
+            and all(
+                r["state"]
+                in ("APPROVED", "COMMENTED", "DISMISSED", "CHANGES_REQUESTED")
+                for r in rows
+            ),
+            "Incomplete human review identities or decisions",
+        )
     approved = approved_users(rows, d, pr)
     reviews = policy["required_pull_request_reviews"] or {}
     if len(approved) < max(1, reviews.get("required_approving_review_count", 0)):
@@ -383,6 +398,20 @@ def refresh(db, out, repo, path, p, claim, run):
                 path=path,
                 run=run,
                 refresh=evidence,
+            )
+            from . import manager_delivery
+
+            manager_delivery.authorize(
+                repo,
+                p,
+                claim,
+                run,
+                plan,
+                changes,
+                "update",
+                head=evidence["expected"],
+                refresh=evidence,
+                protection=evidence["protection"],
             )
             pending = json.dumps(evidence)
             del evidence["dispatch_pending"]

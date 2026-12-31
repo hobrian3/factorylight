@@ -26,6 +26,7 @@ from . import (
     improvements,
     issue_intake,
     maintenance,
+    manager,
     observations,
     updates,
 )
@@ -65,6 +66,7 @@ app.add_typer(decisions.app, name="decision")
 app.command("trace")(trace)
 app.add_typer(improvements.app, name="improvements")
 app.add_typer(issue_intake.app, name="issues")
+app.add_typer(manager.app, name="manager")
 app.add_typer(maintenance.commands(), name="maintenance")
 app.command()(updates.update)
 evaluations = typer.Typer(
@@ -100,6 +102,7 @@ def factory(ctx: typer.Context):
                 "improvements",
                 "onboard",
                 "issues",
+                "manager",
                 "maintenance",
                 "evidence",
                 "decision",

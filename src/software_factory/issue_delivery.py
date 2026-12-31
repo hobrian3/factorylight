@@ -42,6 +42,8 @@ class Binding(Model, frozen=True):
                 raise ValueError(
                     "Pi requires profile plain and an explicit local model ID"
                 )
+        elif self.agent == "external" and not self.model:
+            raise ValueError("External roles require a pinned adapter")
         elif self.profile:
             raise ValueError("Only Pi supports a profile")
         return self
@@ -52,9 +54,24 @@ class Roles(Model, frozen=True):
     implementer: Binding = Binding(agent="codex")
     reviewer: Binding = Binding(agent="codex")
 
+    @property
+    def local_reason(self):
+        if self.reviewer.agent == "pi":
+            return "Local Pi review only. Publication prohibited"
+        if any(binding.agent == "external" for _, binding in self):
+            return "Local external adapter only. Publication prohibited"
+        return None
+
 
 IssueID = Annotated[str, Field(pattern=r"^[1-9][0-9]*$")]
 MIGRATION = 'Remove top-level model and set each desired role under [agents], e.g. planner = { agent = "codex", model = "your-model" }'
+
+
+class OperatorPlan(Model, frozen=True):
+    revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    base: str = Field(pattern=r"^[0-9a-f]{40}$")
+    summary: Text
+    paths: list[Text] = Field(min_length=1, max_length=64)
 
 
 class Grant(Model):
@@ -90,6 +107,7 @@ class Grant(Model):
     issue_agents: dict[
         IssueID, dict[Literal["planner", "implementer", "reviewer"], Binding]
     ] = {}
+    issue_plans: dict[IssueID, OperatorPlan] = {}
     profiles: dict[str, Text] = {}
     after: dict[str, list[int]] = {}
     checks: list[Text] = []
@@ -103,6 +121,17 @@ class Grant(Model):
             raise ValueError("Pin the approved base policy and select actions")
         if self.model and {"agents", "issue_agents"} & self.model_fields_set:
             raise ValueError(MIGRATION)
+        for issue, supplied in self.issue_plans.items():
+            if (
+                self.model
+                or "planner" in self.issue_agents.get(issue, {})
+                or self.approvals.get(issue) != supplied.revision
+                or len(set(supplied.paths)) != len(supplied.paths)
+                or not set(supplied.paths) <= set(self.allowed_paths)
+            ):
+                raise ValueError(
+                    "Operator plan requires exact issue approval and scope"
+                )
         for choices in (dict(self.agents), *self.issue_agents.values()):
             for name, binding in choices.items():
                 if binding.agent not in ROLES[name]:
@@ -114,7 +143,10 @@ def resolve(p: Grant, issue: int) -> Roles:
     if p.model:
         legacy = Binding(agent="codex", model=p.model)
         return Roles(planner=legacy, implementer=legacy, reviewer=legacy)
-    return p.agents.model_copy(update=p.issue_agents.get(str(issue), {}))
+    overrides = dict(p.issue_agents.get(str(issue), {}))
+    if str(issue) in p.issue_plans:
+        overrides["planner"] = Binding(agent="operator")
+    return p.agents.model_copy(update=overrides)
 
 
 class Plan(Model):
@@ -163,7 +195,51 @@ def external(repo, path):
     )
 
 
+def verification_paths(spec):
+    if not isinstance(spec, Harness):
+        return [spec.tests]
+    return [
+        v
+        for v in (
+            spec.data.cases if spec.data else None,
+            spec.browser.scenario if spec.browser else None,
+            spec.browser.baseline if spec.browser else None,
+        )
+        if v
+    ]
+
+
 def load(repo, path, out, issue=None):
+    from . import manager_control, manager_delivery
+
+    p, signature, task, profile, files = load_inputs(
+        repo,
+        path,
+        out,
+        issue,
+        check_claim=issue is not None and "FACTORY_MANAGER_TOKEN" in os.environ,
+    )
+    if (
+        issue is not None
+        and manager_control.managed()
+        and os.getenv("FACTORY_MANAGER_POLICY")
+    ):
+        _, _, policy = manager_delivery.read_policy()
+        if policy.documentation_only:
+            manager_delivery.documentation_scope(task.allowed_paths, policy)
+            task = task.model_copy(update={"kind": "documentation"})
+            # Bind the standing scope, not the rotating per-action consent.
+            signature = observations.digest(
+                (
+                    signature,
+                    task.kind,
+                    manager_delivery.digest(policy.model_dump(exclude={"approval"})),
+                )
+            )
+    return p, signature, task, profile, files
+
+
+def load_inputs(repo, path, out, issue=None, *, check_claim=False):
     external(repo, path)
     external(repo, out)
     require(not path.is_symlink(), "Select an operator-owned policy file")
@@ -196,19 +272,7 @@ def load(repo, path, out, issue=None):
         not isinstance(spec, Harness) or spec.browser or spec.data,
         "Independent acceptance required",
     )
-    for name in (
-        [spec.tests]
-        if not isinstance(spec, Harness)
-        else [
-            v
-            for v in (
-                spec.data.cases if spec.data else None,
-                spec.browser.scenario if spec.browser else None,
-                spec.browser.baseline if spec.browser else None,
-            )
-            if v
-        ]
-    ):
+    for name in verification_paths(spec):
         source = profile.parent / name
         external(repo, source)
         require(
@@ -255,18 +319,36 @@ def load(repo, path, out, issue=None):
             sorted((k, hashlib.sha256(v).hexdigest()) for k, v in files.items()),
         )
     )
+    verification = signature
+    if issue is not None:
+        for role, binding in resolve(p, issue):
+            if binding.agent == "external":
+                from .agents.external import validate as validate_adapter
+
+                try:
+                    validate_adapter(binding.model, role, repo)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise Hold(f"Untrusted external adapter for {role}") from exc
     if issue is not None and resolve(p, issue).reviewer.agent == "pi":
         node, cli, _, identity = pi.runtime(out)
         external(repo, node)
         external(repo, cli)
         signature = observations.digest((signature, identity))
+    if check_claim:
+        from . import manager_control
+
+        # Only explicit profile pins include the issue-specific reviewer identity.
+        if str(issue) in p.profiles:
+            manager_control.check_claim(str(issue), signature)
+        else:
+            manager_control.check_claim("default", verification)
     return p, signature, task, text.encode(), files
 
 
 def prerequisites(roles):
     for name, binding in roles:
-        if binding.agent == "pi":
-            # load() validates the private runtime without invoking it.
+        if binding.agent in {"pi", "external", "operator"}:
+            # load() validates private runtimes and supplied plans without invocation.
             continue
         if not shutil.which(binding.agent):
             raise Unavailable(f"Install {binding.agent} for {name} before retrying")
@@ -347,6 +429,8 @@ def schema(db):
       host TEXT, repository INTEGER, issue INTEGER, number INTEGER, revision TEXT,
       grant_hash TEXT, base TEXT, phase TEXT, reason TEXT, run TEXT, candidate TEXT,
       pr INTEGER, head TEXT, merged TEXT, roles TEXT, PRIMARY KEY(host,repository,issue))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS issue_monitor(
+      run TEXT PRIMARY KEY, pr INTEGER, head TEXT, ci TEXT, review TEXT, observed INTEGER)""")
     db.execute("""CREATE TABLE IF NOT EXISTS issue_refreshes(
       run TEXT PRIMARY KEY, evidence TEXT NOT NULL)""")
     has_roles = "SELECT 1 FROM pragma_table_info('issue_deliveries') WHERE name='roles'"
@@ -397,6 +481,11 @@ def validate(repo, path, out, p, d, *, writing=False):
         "Policy or verification changed",
     )
     require(p.execute and (not writing or p.publish), "Permission withdrawn")
+    if supplied := p.issue_plans.get(str(d["issue"])):
+        require(
+            (d["base"], d["revision"]) == (supplied.base, supplied.revision),
+            "Renew the operator plan for this issue and base",
+        )
     require(
         issue_intake.metadata(p.host, p.target) == (p.repository_id, p.base),
         "Repository changed",
@@ -523,6 +612,11 @@ def recheck(run):
     r = run.report
     if not (guard := r.get("issue_grant")):
         require(r.get("review_agent") != "pi", "Missing local review grant")
+        require(
+            "external"
+            not in (r.get("agent"), r.get("review_agent"), r.get("planner_agent")),
+            "Missing external adapter grant",
+        )
         return
     d = status(run.db, r["intake"])
     require(
@@ -583,6 +677,10 @@ def enqueue(db, out, root, p, d, task, profile, files, proposal, *, guard=None):
                     f"Authorize mapped guide {item.guide} before retry",
                 )
                 if item.guide not in paths:
+                    require(
+                        str(d["issue"]) not in p.issue_plans,
+                        "Include the mapped guide in the operator plan",
+                    )
                     paths.append(item.guide)
                 description += f"\nUpdate {item.guide} for changes to {item.symbol}, including defaults and examples. For internal changes leave prose intact and explain why in the summary."
     definition = task.model_copy(
@@ -699,12 +797,48 @@ def checks(p, d, pr, *, refreshed=None):
     if not p.merge and getattr(p, "refresh_stale", False) and refreshed is None:
         raise Pending("Ready for human review. Merge disabled")
     require(p.merge, "Ready for human review")
-    protection = protection_policy(p)
+    from .manager_control import managed
+
+    solo = False
+    if managed():
+        from .issue_refresh import protection as strict_protection
+        from .manager_delivery import read_policy, solo_protection
+
+        require(
+            pr["auto_merge"] is None and pr["merged"] is False,
+            "Competing or completed merge",
+        )
+        policy = read_policy()[2]
+        solo = policy.solo_rule is not None
+        if solo:
+            protection = solo_protection(p, pr["base"], policy)
+        else:
+            protection = strict_protection(p)
+            require(
+                "bypass_pull_request_allowances"
+                in protection["required_pull_request_reviews"]
+                and protection["required_pull_request_reviews"][
+                    "require_last_push_approval"
+                ]
+                is True,
+                "Managed merge requires independent approval of the latest push",
+            )
+    else:
+        protection = protection_policy(p)
     if refreshed is not None:
         require(pr["auto_merge"] is None, "Auto-merge enabled after refresh")
         require(protection == refreshed, "Refresh protection changed")
+    check_ci(p, d, protection)
+    review = review_state(p, d)
+    return review_checks(p, d, pr, review, protection, solo, get)
+
+
+def check_ci(p, d, protection):
+    from .manager_control import managed
+
     required = protection["required_status_checks"]
-    runs = get("/commits/" + d["head"] + "/check-runs?per_page=100")
+    query = "/check-runs?per_page=100" + ("&filter=all" if managed() else "")
+    runs = github.api(f"repos/{p.target}/commits/{d['head']}{query}", host=p.host)
     require(runs["total_count"] == len(runs["check_runs"]) < 100, "Incomplete checks")
     for name in (
         set(required["contexts"])
@@ -735,6 +869,9 @@ def checks(p, d, pr, *, refreshed=None):
         if check["status"] != "completed":
             raise Pending("CI pending")
         require(check["conclusion"] == "success", "CI failed or inconclusive")
+
+
+def review_state(p, d):
     owner, name = p.target.split("/")
     result = github.api(
         "graphql",
@@ -752,6 +889,12 @@ def checks(p, d, pr, *, refreshed=None):
         review["headRefOid"] == d["head"] and review["baseRefOid"] == d["base"],
         "Review revision changed",
     )
+    return review
+
+
+def review_checks(p, d, pr, review, protection, solo, get):
+    from .manager_control import managed
+
     # GitHub can require a PR but explicitly require zero approving reviews.
     policy = protection.get("required_pull_request_reviews", "missing")
     no_approval = policy is None or (
@@ -761,8 +904,8 @@ def checks(p, d, pr, *, refreshed=None):
         and policy.get("require_code_owner_reviews") is False
         and policy.get("require_last_push_approval") is False
     )
-    if review["reviewDecision"] == "REVIEW_REQUIRED" and getattr(
-        p, "refresh_stale", False
+    if review["reviewDecision"] == "REVIEW_REQUIRED" and (
+        managed() or getattr(p, "refresh_stale", False)
     ):
         raise Pending("Waiting for required review")
     require(
@@ -782,16 +925,28 @@ def checks(p, d, pr, *, refreshed=None):
         pr["mergeable"] is True and pr["mergeable_state"] == "clean",
         "GitHub merge requirements pending",
     )
+    if solo:
+        rows = get(f"/pulls/{d['pr']}/reviews?per_page=100")
+        require(
+            review["reviewDecision"] is None
+            and no_approval
+            and isinstance(rows, list)
+            and len(rows) < 100
+            and all(row["state"] in ("COMMENTED", "DISMISSED") for row in rows),
+            "Solo documentation requires no outstanding or conflicting reviews",
+        )
+        return protection
     if review["reviewDecision"] == "APPROVED":
         return protection
 
 
 def merge_checks(p, d, pr, *, refreshed=None):
     protection = checks(p, d, pr, refreshed=refreshed)
-    if protection is not None:
+    if protection is not None and "manager_solo_rule" not in protection:
         from .issue_refresh import approvals
 
         approvals(p, d, pr, protection)
+    return protection
 
 
 def publication_plan(run, p):
@@ -833,7 +988,50 @@ def ordinary_paths(p, changes):
     )
 
 
+def monitor(db, p, d, pr):
+    """Observe both signals independently. Never use the snapshot as authorization."""
+    import time
+
+    ci = review = "unavailable"
+    if pr["state"] != "open":
+        ci = review = "closed"
+    elif pr["base"]["sha"] != d["base"]:
+        ci = review = "stale"
+    else:
+        try:
+            check_ci(p, d, protection_policy(p))
+            ci = "passed"
+        except Pending:
+            ci = "pending"
+        except Hold:
+            ci = "blocked"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            pass
+        try:
+            state = review_state(p, d)
+            threads = state["reviewThreads"]
+            if threads["pageInfo"]["hasNextPage"] is False:
+                review = {
+                    None: "none",
+                    "APPROVED": "approved",
+                    "CHANGES_REQUESTED": "changes_requested",
+                    "REVIEW_REQUIRED": "required",
+                }.get(state["reviewDecision"], "unavailable")
+                if any(t["isResolved"] is not True for t in threads["nodes"]):
+                    review = "unresolved"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+            review = "unavailable"
+    with db:
+        db.execute(
+            "INSERT OR REPLACE INTO issue_monitor VALUES(?,?,?,?,?,?)",
+            (d["run"], d["pr"], d["head"], ci, review, int(time.time())),
+        )
+
+
 def integrate(db, out, repo, path, p, key):
+    from . import manager_delivery
+    from .manager_control import managed
+
     d = status(db, key)
     if (
         not d
@@ -859,7 +1057,7 @@ def integrate(db, out, repo, path, p, key):
     prefix = f"repos/{p.target}/pulls/"
 
     def authorize():
-        validate(repo, path, out, p, d, writing=True)
+        issue = validate(repo, path, out, p, d, writing=True)
         if r["attempts"][-1].get("test_integrity"):
             drafts.verified(run)
         require(
@@ -868,6 +1066,7 @@ def integrate(db, out, repo, path, p, key):
         )
         if not d["pr"]:
             prerequisite(db, out, repo, p, d, "create", path=path, run=run)
+        return issue
 
     try:
         require(
@@ -875,7 +1074,7 @@ def integrate(db, out, repo, path, p, key):
             "Delivery binding mismatch",
         )
         roles = check_roles(p, d, r)
-        local = roles.reviewer.agent == "pi"
+        local = roles.local_reason
         refreshed = None
         if d["pr"] and getattr(p, "refresh_stale", False) and not local and p.publish:
             from .issue_refresh import refresh
@@ -901,9 +1100,7 @@ def integrate(db, out, repo, path, p, key):
                 db,
                 key,
                 "verified",
-                "Local Pi review only. Publication prohibited"
-                if local
-                else "Publication disabled",
+                local or "Publication disabled",
                 candidate=r["candidate_sha256"],
             )
             return
@@ -932,6 +1129,9 @@ def integrate(db, out, repo, path, p, key):
                     state,
                     authorize=authorize,
                     issue_body=body,
+                    manager_gate=lambda action, **kwargs: manager_delivery.authorize(
+                        repo, p, d, run, request, changes, action, **kwargs
+                    ),
                 )
             save(
                 db,
@@ -956,20 +1156,41 @@ def integrate(db, out, repo, path, p, key):
             require(re.fullmatch("[0-9a-f]{40}", sha), "Missing merge commit")
             save(db, key, "merged", merged=sha)
             return
+        if managed():
+            monitor(db, p, d, pr)
         if d["phase"] == "held":
             return
         require(
             d["phase"] != "merge_uncertain",
             "Uncertain merge. Inspect GitHub before reconciliation",
         )
-        authorize()
+        issue = authorize()
+        if managed() and (
+            not p.merge
+            or (
+                issue
+                and re.search(
+                    r"\b(?:manual\s+merg(?:e|ing)|merge\s+manually)\b",
+                    issue["title"] + "\n" + issue["body"],
+                    re.I,
+                )
+            )
+        ):
+            raise Pending("Manual merge required")
         ordinary_paths(p, changes)
-        merge_checks(p, d, pr, refreshed=refreshed["protection"] if refreshed else None)
+        protection = merge_checks(
+            p, d, pr, refreshed=refreshed["protection"] if refreshed else None
+        )
         authorize()
         latest = github.api(prefix + str(d["pr"]), host=p.host)
         require(latest == pr, "PR changed during preflight")
-        if refreshed:
-            merge_checks(p, d, latest, refreshed=refreshed["protection"])
+        if refreshed or managed():
+            merge_checks(
+                p,
+                d,
+                latest,
+                refreshed=refreshed["protection"] if refreshed else protection,
+            )
         require(head(p) == d["base"], "Base advanced. Human revalidation required")
         require(
             same_grant(repo, path, out, p, d),
@@ -978,6 +1199,26 @@ def integrate(db, out, repo, path, p, key):
         prerequisite(
             db, out, repo, p, d, "merge", path=path, run=run, refresh=refreshed
         )
+        if managed():
+            require(
+                commit["sha"] == d["head"]
+                and status(db, key)
+                == (dict(d, base=refreshed["original_base"]) if refreshed else d),
+                "Managed merge reservation changed",
+            )
+            manager_delivery.authorize(
+                repo,
+                p,
+                d,
+                run,
+                request,
+                changes,
+                "merge",
+                head=d["head"],
+                body=latest["body"],
+                refresh=refreshed,
+                protection=protection,
+            )
         save(db, key, "merge_uncertain", "Reconcile remote state before continuing")
         result = github.api(
             prefix + str(d["pr"]) + "/merge",
@@ -1004,13 +1245,16 @@ def integrate(db, out, repo, path, p, key):
             )
 
 
-def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
+def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=None):
+    from . import manager_control
     from .evidence import checked_database
 
     repo = repo.resolve()
     out = observations.home().resolve()
     path = path.absolute()
     p, initial_signature, *_ = load(repo, path, out)
+    if slots is not None:
+        manager_control.check_active()
     require(not updates.offline(), "Online eligibility required")
     prefix = (p.host, p.repository_id)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1024,6 +1268,10 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
         (out / (observations.digest(prefix) + ".issues.lock")).open("a") as lock,
     ):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if not dry:
+            from .manager_ownership import guard
+
+            guard(out, path, p, slots)
         issue_intake.inbox(db)
         schema(db)
         require(
@@ -1055,10 +1303,12 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                 ),
                 file=sys.stderr,
             )
+        if slots == 0:
+            return items
         if dry or not p.execute:
             for item in items:
                 roles = resolve(p, item["issue_id"])
-                local = roles.reviewer.agent == "pi"
+                local = roles.local_reason
                 item["publication"] = dict(
                     publish=p.publish and not local,
                     merge=p.publish and p.merge and not local,
@@ -1110,11 +1360,37 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
             key = (*prefix, item["issue_id"])
             if not item["eligible"] or count >= p.batch or status(db, key):
                 continue
-            current, signature, template, profile, files = load(repo, path, out, key[2])
+            try:
+                current, signature, template, profile, files = load(
+                    repo, path, out, key[2]
+                )
+            except Hold:
+                if slots is None:
+                    raise
+                continue
             require(current == p, "Policy changed")
             roles = resolve(p, key[2])
+            claim = dict(
+                issue=key[2],
+                number=item["number"],
+                revision=item["revision"],
+                grant_hash=signature,
+                base=base,
+            )
+            # Inbox eligibility is not authority. Keep the dispatch checks below
+            # because approval can change while the reservation commits.
+            try:
+                validate(repo, path, out, p, claim)
+                prerequisites(roles)
+                prerequisite(db, out, repo, p, claim, "execute", path=path)
+            except Hold:
+                continue
+            if slots is not None:
+                manager_control.check_active()
+                if not manager_control.available():
+                    continue
             with db:
-                if not db.execute(
+                reservation = db.execute(
                     """INSERT OR IGNORE INTO issue_deliveries
                     (host,repository,issue,number,revision,grant_hash,base,phase,reason,roles)
                     VALUES(?,?,?,?,?,?,?,'planning','',?)""",
@@ -1126,7 +1402,8 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                         base,
                         roles.model_dump_json(),
                     ),
-                ).rowcount:
+                )
+                if not reservation.rowcount:
                     continue
             count += 1
             d = status(db, key)
@@ -1134,9 +1411,38 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                 issue = validate(repo, path, out, p, d)
                 prerequisites(roles)
                 prerequisite(db, out, repo, p, d, "execute", path=path)
-                proposed = plan(
-                    p, issue, roles.planner, *([mapping] if mapping else [])
-                )
+                try:
+                    if supplied := p.issue_plans.get(str(key[2])):
+                        proposed = Plan(
+                            decision="implement",
+                            summary=supplied.summary,
+                            paths=supplied.paths,
+                        )
+                    else:
+                        proposed = plan(
+                            p, issue, roles.planner, *([mapping] if mapping else [])
+                        )
+                except manager_control.Exhausted:
+                    if slots is None:
+                        raise
+                    # Another dispatch spent the budget before provider startup.
+                    with db:
+                        released = db.execute(
+                            """DELETE FROM issue_deliveries
+                            WHERE rowid=? AND host=? AND repository=? AND issue=?
+                            AND revision=? AND grant_hash=? AND base=? AND roles=?
+                            AND phase='planning' AND run IS NULL AND reason=''""",
+                            (
+                                reservation.lastrowid,
+                                *key,
+                                item["revision"],
+                                signature,
+                                base,
+                                roles.model_dump_json(),
+                            ),
+                        )
+                    count -= released.rowcount
+                    continue
                 validate(repo, path, out, p, d)
                 enqueue(
                     db,
@@ -1195,11 +1501,12 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False):
                 save(db, key, "held", str(exc))
                 return False
 
+        jobs = p.jobs if slots is None else min(p.jobs, slots)
         worker.drain(
             out,
             db,
-            jobs=p.jobs,
-            per_repo=p.jobs,
+            jobs=jobs,
+            per_repo=jobs,
             intake=eligible,
             installation_lock=installation_lock,
         )

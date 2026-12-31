@@ -88,15 +88,21 @@ class StructuredReview:
 
 
 class CodexReviewer(CodexSession, StructuredReview):
-    pass
+    role = "reviewer"
 
 
 class CopilotReviewer(CopilotSession, StructuredReview):
-    pass
+    role = "reviewer"
 
 
 DEFAULT_REVIEWER = "codex"
 LIVE_REVIEWERS = {"codex": CodexReviewer, "copilot": CopilotReviewer}
+
+
+def external_reviewer(model: str) -> Reviewer:
+    from .external import ExternalReviewer
+
+    return ExternalReviewer(model)
 
 
 class ScriptedReviewer:

@@ -145,6 +145,52 @@ is available on public repositories with GitHub Free. Private repositories
 require Pro, Team or Enterprise. If protection cannot be enforced or inspected,
 keep automatic merging disabled.
 
+## Linux repository manager
+
+Use the optional manager for several repositories under **one Linux user and one XDG state root**. It does not require Piccolo Web. Use a trusted installation whose `factory manager --help` lists `serve`. Older installations do not enforce manager ownership. Stop old watchers, timers and publication controllers first. Do not share a checkout or target with another host, user or state root.
+
+Complete [one-time setup](#one-time-setup) separately for each repository. Use a dedicated clone, an existing private state directory (0700), and separate operator-owned policy, verification and acceptance files (0600) outside Git. Keep credentials in the operator's credential store. Leave `execute`, `publish` and `merge` false. The issue policy must load successfully. Registration adds its own pause independent of the policy.
+
+```sh
+factory manager onboard --repo "$CHECKOUT" --policy "$POLICY"
+factory manager list
+factory manager inspect sample/project
+factory manager status --json
+factory manager status --target sample/project --json
+```
+
+Registration is local. It checks the checkout and remote but does not authenticate GitHub or run verification. Check the numeric repository ID and base against GitHub before use. The registry pins the issue policy, profiles, acceptance inputs and optional maintenance review grant. Both the fresh registry and every new registration start paused. The first watcher cycle checks GitHub identity. An issue needs `factory` and a valid private approval or authorized maintainer action for that revision. `factory-hold` vetoes delivery.
+
+### Capacity and status
+
+`factory manager configure --jobs 1 --daily-calls 0 --interval 60` sets global limits. Jobs range from 1 to 32. The interval ranges from 1 to 86400 seconds. Each issue policy supplies `jobs`, `batch`, `timeout` and `retries`. Onboarding accepts `--timeout` for the whole cycle (30–86400 seconds, default 3600), `--daily-calls` for the repository and optional `--grants` for [managed writes](reference.md#manager-action-grants). Omit grants for no writes.
+
+Both daily limits default to zero. A provider session needs capacity in both counters. Planning, implementation, review and each retry consume separate sessions before launch. Optional scheduled model reviews also require their existing private grant and count against both limits. Failed and uncertain calls remain charged. Totals reset at UTC midnight. Removal does not refund calls. A CLI session can make several model requests. Use provider controls for monetary limits. Leave room for review and recovery before authorizing execution.
+
+The scheduler reserves up to the policy job count per cycle, subject to global capacity. It rotates targets and permits up to four extra polling processes. A poll without slots still syncs issues and assesses due maintenance. A waiting target can receive a full cycle when capacity returns. The normal interval starts after completion. Failures double the delay up to 32 intervals. A slow target never overlaps its own cycle.
+
+Status reports the supervisor lock, pauses, reserved slots, cycle outcomes, timestamps in Unix seconds, UTC session counts and worker snapshots. `active` means a reserved cycle, not necessarily a running implementation. Snapshots include job and issue counts, up to ten recent entries per list, available usage samples and maintenance checkpoints. `missing` or `unavailable` is not evidence of an empty queue. The registry and rotating per-target JSON lines logs are under `$XDG_STATE_HOME/factorylight-manager` (default `~/.local/state/factorylight-manager`). Logs use a hash of the host and numeric repository key as the filename. They exclude raw subprocess output and issue text.
+
+### User service and recovery
+
+Review [the user unit](../scripts/factorylight-manager.service) before installation. Confirm that `%h/.local/bin/factory` is the reviewed executable. Check the service PATH, GitHub and provider credential access, Docker permissions and the XDG state root. The unit uses `UMask=0022` so isolated verification can read staged files. Keep the enclosing state directories private (0700). Do not put credentials in the unit. Check `loginctl show-user "$USER" -p Linger`. Boot and logout coverage require `Linger=yes`.
+
+Only after separate activation approval, install the unit under `~/.config/systemd/user/`. Run `systemctl --user daemon-reload` and `systemctl --user enable --now factorylight-manager.service`. Check `systemctl --user status factorylight-manager.service`. The unit restarts on failure. `factory manager serve` is the foreground alternative. Do not run both.
+
+- Emergency stop for new work: `factory manager pause`. A submitted request cannot be recalled. Use `factory manager pause --target sample/project` to isolate one target.
+- After qualification and approval, `factory manager resume --target sample/project` clears only that registration's pause. `factory manager resume` clears only the global pause. Neither grants execution or write permission.
+- Stop the service before upgrading. SIGTERM stops admission and allows a bounded drain. Surviving leases retain capacity. Reconcile interrupted planning and uncertain writes using [pause and recovery](#pause-and-recovery). Never replay an uncertain write.
+- To change a pinned policy, pause the target and wait for `active=false`. Use `factory manager remove sample/project` and register again. Removal preserves the checkout, state, private files and logs. After managed operation the `.manager-only` marker keeps that state behind manager controls. Never remove it to bypass pending approvals. An `issues run --dry-run` preview can still refresh the local inbox. It cannot dispatch jobs.
+- For rollback, pause globally and use `systemctl --user disable --now factorylight-manager.service`. Inspect outstanding receipts before choosing any replacement. Do not point an older worker at managed evidence.
+
+### Monitor a published PR
+
+The manager checks CI and reviews after it records a Factory-created PR and on subsequent delivery cycles. Keep the original registration, execution and publication grants intact. A paused worker or a poll without a delivery slot does not refresh this evidence. The manager does not adopt unrelated PRs.
+
+Read `repositories[].worker.issues` in `factory manager status --json`. Check `pr`, `ci`, `review` and `observed` (Unix seconds). A passing CI snapshot or an approved review alone cannot authorize a merge. For `next_action: inspect_merge_request`, inspect the [private action request](reference.md#manager-action-grants) for `run_id`. This is a local request, not a GitHub review or notification.
+
+Keep `merge = false` for manual integration. The manager still monitors the PR. It also treats “manual merge”, “manual merging” and “merge manually” in the issue title or first 12,000 body characters as manual instructions. Do not rely on wording detection to enforce other restrictions. `manual_merge` describes who must merge, not whether the PR is ready.
+
 ## One-time setup
 
 Choose a private directory outside every checkout. Prepare a reviewed external
@@ -214,6 +260,15 @@ use the exact issue ID and revision under `[approvals]`. Optional `[profiles]`
 entries map immutable issue IDs to private profile paths. Optional `[after]`
 entries map issue IDs to arrays of prerequisite issue numbers. Ordering waits
 for a passing delivery, while integration requires a refreshed base.
+
+Inbox eligibility does not authorize planning. Before reserving an issue, Factory
+checks fresh approval, the private grant, role prerequisites and any configured
+execution decision. An unauthorized issue, missing provider prerequisite or
+enforced non-pass takes no `batch` slot and creates no delivery record.
+Factory can consider later issues in the same cycle. Correct the prerequisite
+before the next poll. No `issues retry` is necessary for an unreserved issue.
+Factory checks again after reservation. Existing holds still require
+[inspection and recovery](#pause-and-recovery).
 
 Set `batch` and `jobs` above one to admit and run independent issues together.
 The worker serializes overlapping writes and conflicting reads, including
@@ -303,12 +358,52 @@ A null model requests the default. The served model can differ from the request.
 
 [Local Pi review](reference.md#local-issue-review-with-pi) is deprecated for new policies. Keep publication and merging disabled for existing Pi policies.
 
-Planning, implementation and independent review use separate sessions.
+Provider planning, implementation and independent review use separate sessions.
 Repairs retain the implementer. There is no automatic fallback. Inspect
 ambiguous calls before explicitly retrying a pre-execution hold. Editing
 even one override changes the whole grant and can suspend other deliveries.
 To roll back, stop polling, reconcile outstanding work under its original
 policy, then restore the previous settings for new work. Keep all receipts.
+
+### Supply an exact issue plan
+
+For a fully specified issue, put the plan in the private issue policy. Use the immutable issue ID, not the issue number. Replace the synthetic revision and base with the approved issue digest and exact base commit. Add the revision to the existing `[approvals]` table only once.
+
+```toml
+[approvals]
+"200" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+[issue_plans."200"]
+revision = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+summary = "Return zero for empty input. Preserve all other results."
+paths = ["processor.py"]
+```
+
+The plan replaces the repository planner for this issue only. Remove any issue-level planner override and migrate a legacy top-level `model` first. Use distinct paths from `allowed_paths`. Include any required mapped guide explicitly. The manager records `operator` as planner and spends no planning session. It still requires issue approval, capacity, execution permission, independent verification and enforced review. A changed revision or base requires a new plan. Do not edit an existing claim to retry it.
+
+### Connect a trusted coding harness
+
+Use an operator-reviewed executable that implements the [issue adapter contract](decisions/006-repository-manager.md#proposed-architecture). A normal interactive CLI is not sufficient. Keep `publish` and `merge` false. An external adapter in any role restricts the run to local execution, verification and review. Install the adapter outside all checkouts and run state. **The adapter runs as the operator, without a sandbox.** Never use a repository script or let the harness execute candidate code. Disable tools, hooks and automatic project discovery. Review the interpreter, dependencies, provider access and data handling separately.
+
+Create `$XDG_CONFIG_HOME/software-factory/adapters/demo.json` (default `~/.config/software-factory/adapters/demo.json`). Use mode `0700` for the adapter directory and `0600` for the manifest. Use an absolute executable path. Avoid links and group- or world-writable parent directories. Replace the example digest with the SHA-256 of the executable bytes. List only approved roles.
+
+```json
+{"executable":"/opt/factory-adapters/demo","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","roles":["planner","implementer","reviewer"]}
+```
+
+Compute the SHA-256 of the final manifest bytes, including any newline. Use `ID@digest` in the role's `model` field. This identifies the adapter configuration, not the served model. Replace any subset of role bindings in the private policy. For example:
+
+```toml
+[agents]
+planner = {agent="external", model="demo@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+implementer = {agent="codex"}
+reviewer = {agent="external", model="demo@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+```
+
+Factory copies the verified executable into a private directory in `/tmp` and calls it without arguments. The environment contains only temporary `HOME`, `TMPDIR` and `PATH=/usr/bin:/bin`. The adapter must work without inherited credentials or adjacent files. It receives one JSON object on stdin: `role`, `prompt` and `schema` (the JSON Schema for that role). Treat prompt content as untrusted data. Return one matching JSON object on stdout, at most 4,000,000 bytes, then exit zero. Do not emit diagnostics on stdout. Each managed invocation costs one session. Factory cannot count provider requests inside a custom adapter.
+
+Preview the policy before execution. A missing role or changed pin blocks dispatch. Reapprove changed bytes and register the revised policy before new work. A successful preview does not qualify a harness. Test against independent fixtures before authorizing live use. Restore the previous bindings and matching files to revert.
 
 ## Daily operation
 

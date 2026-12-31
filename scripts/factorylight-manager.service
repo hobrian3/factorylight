@@ -1,0 +1,15 @@
+[Unit]
+Description=FactoryLight repository manager
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/factory manager serve
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0022
+Restart=on-failure
+RestartSec=10s
+KillMode=mixed
+TimeoutStopSec=45s
+
+[Install]
+WantedBy=default.target

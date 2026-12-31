@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
+from .. import manager_control
 from .base import ProviderUnavailable, StructuredImplementation
 
 
@@ -75,6 +76,7 @@ def response(output, token):
 
 
 class CopilotSession:
+    role = "planner"
     usage = None
 
     def __init__(self, model=None):
@@ -117,6 +119,7 @@ class CopilotSession:
                 + "\n"
                 + prompt
             )
+            manager_control.reserve(self.role)
             try:
                 subprocess.run(
                     command,
@@ -134,6 +137,8 @@ class CopilotSession:
 
 
 class CopilotAgent(CopilotSession, StructuredImplementation):
+    role = "implementer"
+
     @property
     def version(self):
         with TemporaryDirectory() as tmp:

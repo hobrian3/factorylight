@@ -1297,7 +1297,55 @@ The timeout defaults to 600 seconds. Execution, stale PR revalidation and pausin
 
 [Check the protections required for automatic merging](github-delivery.md#protected-merging). The default is off.
 
+### Repository manager
+
+See [Linux repository manager](github-delivery.md#linux-repository-manager) for registration, options, limits, JSON status, systemd installation and recovery. The manager is optional. It does not change unrelated single-repository workflows.
+
+### Manager action grants
+
+A manager registration adds a separate operator gate. It does not replace the issue policy, independent acceptance, enforced review or GitHub protections. Unmanaged issue cycles retain their existing behavior. Never run an unmanaged watcher on a managed checkout.
+
+The manager passes the registered grants path as `FACTORY_MANAGER_POLICY`. Use an absolute path outside the target and its linked worktrees. Keep it in a private operator directory, outside Git and separate from run evidence. Use an operator-owned regular file, not a symlink, with mode `0600` and at most 16,384 bytes. Missing grants authorize no writes.
+
+For Factory-created documentation PRs, add `"documentation_only": true` to the private JSON policy. The default is false. With this option, the manager creates `documentation` tasks only when the entire issue policy scope is on the Markdown allowlist. It binds the standing grant to the reservation. Changing the grant invalidates that reservation, but rotating `approval` does not. Standalone issue tasks remain functional. This option limits every action to edits of existing `README.md` files or Markdown under `docs/`. The exact allowlist and protected-path exclusions still apply. Managed merging also requires the matching PR submission, original creation consent, body, head, plan and issue revision. A matching branch name is insufficient. The live PR body must match the approved creation body. A nested README under a protected directory such as `example-actions/` remains manual. A stale documentation PR requires manual handling. Do not reuse a guide-specific acceptance profile for unrelated files.
+
+Start with a JSON policy **without consent**. Use exact low-risk paths, not patterns. The downstream protected-path exclusions always apply. An entry cannot authorize dependency manifests, security controls, credentials, worker code, tests or workflows. Both limits are positive integers. Count additions plus deletions in the verified patch. The check map pins each required context to its positive GitHub App ID.
+
+```json
+{
+  "low_risk_paths": ["docs/guide.md"],
+  "max_files": 1,
+  "max_lines": 30,
+  "trusted_checks": {"verify": 12345},
+  "approval": null
+}
+```
+
+1. Inspect `manager-request.json` in the private run directory. Compare the registration, repository ID, issue revision, base, branch, patch, candidate and verification evidence. Inspect the proposed body in `manager-pr-body.json` before PR creation. Reject a changed or incomplete request.
+2. To approve **one** action, replace `approval` with an object. Set `request` to the entire reviewed JSON object, unchanged. Use integer Unix timestamps in seconds. Set `issued_at` to the current time and `expires_at` no more than 900 seconds later. Replace the private policy atomically. Never automate approval or accept policy edits from a task or agent.
+3. Check `manager-<action>.json` and the delivery status. A receipt reserves an attempt, not success. Clear `approval` after use. Inspect GitHub before recovery. Never delete a reservation to repeat a write.
+
+`prepare` uploads a verified tree and creates an unreferenced commit. GitHub assigns the commit ID. `push` creates the branch at that exact commit. `create` opens the PR. `update` is the single leased fast-forward push to an existing PR. It pins both heads and requires refreshed acceptance and review. `merge` targets one exact PR head. Each step needs new approval. A grant does not enable auto-merge.
+
+Only explicitly reviewed Markdown (`.md`) paths qualify for managed merging. Other file types require human merging. Reject sensitive content even in an allowed document. A pending GitHub review waits for approval without a refresh. Managed merging requires strict app-bound checks matching the full trusted map, enforced administrator protection, no review bypasses or force pushes, stale review dismissal and resolved conversations. By default it requires independent human approval of the last push. A current human approval cannot come from the PR author. Ambiguous checks, missing evidence, unsupported rulesets and stale revisions block merging. GitHub's merge request pins the head, not the base. Keep strict base protection enabled.
+
+#### Sole operator for Factory-created documentation PRs
+
+For a repository that already requires **zero** approving reviews, the local manager supports an opt-in `solo_rule` only with `documentation_only` set to true. This option does not change GitHub settings. It does not enable unattended writes. Keep independent Factory review, external verification and the separate exact operator approvals above. An operator grant is not a GitHub review.
+
+Use `solo_rule` with the numeric `repository_id`, exact `base` branch name and `rule_id` from that branch's effective GraphQL protection rule. For example:
+
+```json
+{"solo_rule":{"repository_id":12345,"base":"main","rule_id":"EXAMPLE_RULE_ID"},"documentation_only":true}
+```
+
+Add these fields to the grants file before the first action. Pin every required check in both policies. Both REST and GraphQL must confirm the same organization repository, current base and compatible review settings. The rule must match the branch literally, disallow deletion and have no PR or force-push bypasses. Missing REST bypass lists alone require complete empty GraphQL evidence. A populated or malformed REST list always blocks. Required code-owner or last-push approval, a nonempty review decision, unresolved threads, conflicting reviews, stale evidence or an existing native auto-merge request blocks this path.
+
+The manager rechecks eligibility before submission. It consumes the exact merge consent once. A changed head, protection snapshot or policy invalidates consent. Keep ordinary PRs and other controllers outside this path. This option does not apply to the stable downstream controller.
+
 ### Pause and recovery
+
+A matching remote PR does not prove the manager created it. If the creation response is lost, inspect GitHub manually. Do not resubmit the request. Documentation-only merging requires a confirmed creation response in the private publication receipt. Older receipts without that evidence require human merging.
 
 [Pause a watcher and reconcile an uncertain delivery](github-delivery.md#pause-and-recovery).
 
@@ -1318,9 +1366,11 @@ A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and 
 
 | Issue role | Adapters |
 | --- | --- |
-| planner | codex, copilot |
-| implementer | codex, copilot |
-| reviewer | codex, copilot, pi |
+| planner | codex, copilot, external |
+| implementer | codex, copilot, external |
+| reviewer | codex, copilot, pi, external |
+
+An [operator plan](github-delivery.md#supply-an-exact-issue-plan) replaces one planning session. It is not an adapter. An [external harness](github-delivery.md#connect-a-trusted-coding-harness) in any role restricts the run to local execution, verification and review. It cannot authorize publication.
 
 Repairs reuse the implementation binding. Pi is optional and restricted to local review of GitHub issue deliveries. Keep publication and merge disabled. No Pi-reviewed run can be promoted later. Other roles still send data under their existing policies.
 
@@ -1398,6 +1448,7 @@ evidence evaluate readiness inspect replay
 decision check replay
 improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
 issues sync list draft watch run setup retry reconcile
+manager onboard remove pause resume configure list inspect status serve
 eval list run compare review
 bundle create inspect verify
 maintenance check assess status cleanup release compare

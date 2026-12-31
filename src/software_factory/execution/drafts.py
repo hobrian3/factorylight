@@ -12,6 +12,7 @@ from .. import github, pr_description, replay, updates, workspace
 from ..agents import LIVE_AGENTS
 from ..agents.reviewer import LIVE_REVIEWERS
 from ..artifacts import outcome_fields, write
+from ..manager_control import managed
 from ..models import Task
 from .review_policy import validate_review
 
@@ -85,6 +86,8 @@ def candidate(run, folder, *, move=None):
             "Local cleanup only. Draft publication and automatic merge are unsupported."
         )
     r = run.report
+    if "external" in (r.get("planner_agent"), r.get("agent"), r.get("review_agent")):
+        raise ValueError("External issue adapters cannot authorize publication")
     if (
         r.get("review_profile")
         or r.get("review_agent") == "pi"
@@ -143,7 +146,15 @@ def candidate(run, folder, *, move=None):
 
 
 def submit(
-    path, plan, changes, state, *, authorize=None, issue_body=None, draft_body=None
+    path,
+    plan,
+    changes,
+    state,
+    *,
+    authorize=None,
+    issue_body=None,
+    draft_body=None,
+    manager_gate=None,
 ):
     def api(endpoint, payload=None, *, intent=None):
         if payload is not None and authorize:
@@ -152,6 +163,21 @@ def submit(
             body = payload["body"]
             if isinstance(body, pr_description.ApprovedBody):
                 body.recheck(path.parent)
+        if payload is not None and managed():
+            if not manager_gate or issue_body is None:
+                raise ValueError("Managed publication requires an issue action grant")
+            action = {
+                "git/trees": "prepare",
+                "git/commits": "prepare",
+                "git/refs": "push",
+                "pulls": "create",
+            }[endpoint.removeprefix(prefix)]
+            manager_gate(
+                action,
+                head=state.get("commit"),
+                body=payload.get("body"),
+                continuation=intent == "commit_uncertain",
+            )
         if intent:
             save(intent)
         return github.api(endpoint, payload, host=plan["host"])
@@ -163,7 +189,9 @@ def submit(
         state.update(status=status, **values)
         write(path, state)
 
-    def confirm(pr):
+    def confirm(pr, *, created):
+        if managed() and not created:
+            raise ValueError("Uncertain managed PR creation. Reconcile manually")
         if (
             state["status"] != "pr_uncertain"
             or pr["draft"] is not (issue_body is None)
@@ -176,6 +204,8 @@ def submit(
             or pr["number"] < 1
         ):
             raise ValueError("Unexpected pull request identity")
+        if managed():
+            state["creation_confirmed"] = True
         save("submitted", number=pr["number"])
 
     def current():
@@ -198,7 +228,7 @@ def submit(
     if pulls:
         if len(pulls) != 1:
             raise ValueError("Conflicting remote pull requests")
-        confirm(pulls[0])
+        confirm(pulls[0], created=False)
         return
     if state["status"] == "pr_uncertain":
         raise ValueError("Uncertain PR creation. Inspect GitHub before reconciliation")
@@ -258,7 +288,7 @@ def submit(
         ),
         intent="pr_uncertain",
     )
-    confirm(pr)
+    confirm(pr, created=True)
 
 
 def draft(run, *, send=False, preview=None):

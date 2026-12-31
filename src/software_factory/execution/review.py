@@ -235,6 +235,21 @@ def review_once(
 ):
     r = run.report if run else {}
     reviewer: Reviewer
+    if provider == "external":
+        if (
+            standalone
+            or fixtures is not None
+            or not r.get("intake")
+            or not r.get("issue_grant")
+            or provider != r.get("review_agent")
+            or not model
+            or model != r.get("review_model")
+            or mode != "enforced"
+        ):
+            raise ValueError("External review requires a matching issue grant")
+        from ..issue_delivery import recheck
+
+        recheck(run)
     if fixtures is not None:
         reviewer = ScriptedReviewer(fixtures, iteration)
     else:

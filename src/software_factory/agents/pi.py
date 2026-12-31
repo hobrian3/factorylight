@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
+from .. import manager_control
 from ..github import read_private
 from ..harness.requirements import unique_object
 from ..review_result import ReviewResult
@@ -285,6 +286,7 @@ Object.defineProperty(globalThis,"fetch",{get:()=>guarded,set:()=>{}});""")
                 + "\n"
                 + request.model_dump_json()
             )
+            manager_control.reserve("reviewer")
             raw = execute(args, env, root, prompt.encode(), timeout)
             text, self.usage = response(raw, self.model)
             if (root / "observed").read_text() != self.model:

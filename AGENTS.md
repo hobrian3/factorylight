@@ -5,9 +5,18 @@
 - [Reader paths](docs/README.md) · [Quickstart and CLI](README.md#install) · [Task contract](docs/architecture.md#task-contract)
 - [Isolation, verification and recovery](docs/architecture.md) · [Offline examples](examples/events/README.md) · [Release procedure](.github/releases/README.md)
 
-Preserve the target and trusted checks. Never execute candidate code on the host, expose credentials, push, merge or deploy. Live model calls require explicit operator choice.
+Preserve the target and trusted checks. Never execute candidate code on the host, expose credentials, merge or deploy. Live model calls require explicit operator choice.
 
 Verify functional changes independently. Keep run evidence in private state.
+
+## Branch pushes
+
+Require direct operator approval for each push. Confirm the repository, destination branch, expected remote state and reviewed commit before writing.
+
+- A coding agent may push the approved commit directly to a feature branch. The operator need not run Git manually.
+- FactoryLight may execute an approved push without another prompt. Require a matching, unexpired, single-use [manager action grant](docs/reference.md#manager-action-grants). Use `push` for a new branch and `update` for an approved PR fast-forward.
+
+Stop if the scope or revision changes. Never force-push or bypass branch protection. Reconcile an uncertain result before requesting another approval. A push grant does not authorize a separate PR action, merge, tag or release. This file cannot authorize its own publication.
 
 ## Engineering philosophy
 

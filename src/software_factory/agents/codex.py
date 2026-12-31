@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory, TemporaryFile
 
+from .. import manager_control
 from .base import StructuredImplementation
 
 
@@ -38,6 +39,7 @@ def codex_usage(events):
 
 
 class CodexSession:
+    role = "planner"
     usage = None
 
     def __init__(self, model=None):
@@ -77,6 +79,7 @@ class CodexSession:
                 str(output),
                 "-",
             ]
+            manager_control.reserve(self.role)
             try:
                 subprocess.run(
                     command,
@@ -104,6 +107,8 @@ class CodexSession:
 
 
 class Codex(CodexSession, StructuredImplementation):
+    role = "implementer"
+
     @property
     def version(self):
         return subprocess.check_output(
