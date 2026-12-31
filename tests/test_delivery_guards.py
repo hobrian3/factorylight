@@ -65,9 +65,7 @@ def test_withdrawal_during_approval_stops_planning(case, real_policy, monkeypatc
     assert not decision.exists()
     with closing(delivery.connect(case.out)) as db:
         saved = delivery.status(db, case.key)
-        assert saved["phase"] == "held" and saved["reason"].startswith("execute:")
-        assert "integrity" in saved["reason"] and "operator:" in saved["reason"]
-        assert saved["run"] is None
+        assert saved is None  # Withdrawn authority cannot reserve a batch slot.
 
 
 @pytest.mark.parametrize("link", ["symlink", "hardlink", "dangling"])

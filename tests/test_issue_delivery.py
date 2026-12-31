@@ -1150,6 +1150,7 @@ def test_action_revalidates_current_authority(repo, monkeypatch, change):
         base="trunk",
         execute=True,
         publish=True,
+        issue_plans={},
         approvals={"81": digest},
     )
     monkeypatch.setattr(delivery, "load", lambda *_: (grant, "saved"))
@@ -1238,6 +1239,7 @@ def test_revision_continuity(repo, monkeypatch, explicit, change):
         execute=True,
         publish=True,
         maintainers=[] if explicit else ["maintainer"],
+        issue_plans={},
         approvals={},
     )
     monkeypatch.setattr(delivery, "load", lambda *_: (grant, "saved"))
@@ -1323,6 +1325,7 @@ def test_explicit_approval_does_not_fall_back_to_label(repo, monkeypatch):
         execute=True,
         publish=True,
         maintainers=["maintainer"],
+        issue_plans={},
         approvals={"81": "obsolete"},
     )
     monkeypatch.setattr(delivery, "load", lambda *_: (grant, "saved"))
@@ -1402,12 +1405,8 @@ def test_invalid_issue_agents(settings):
         grant(**settings)
 
 
-@pytest.mark.parametrize(
-    "failure",
-    ["missing", "timeout", "malformed", "scope", "changed", "unavailable", "override"],
-)
-@pytest.mark.usefixtures("installed_providers")
-def test_planning_hold_survives_restart(factory, repo, tmp_path, monkeypatch, failure):
+@pytest.fixture
+def planning_policy(factory, repo, tmp_path, monkeypatch, installed_providers):
     git(repo, "remote", "add", "origin", "https://github.com/sample/project")
     remote = Remote(repo)
     monkeypatch.setattr(delivery.github, "api", remote.api)
@@ -1435,6 +1434,108 @@ def test_planning_hold_survives_restart(factory, repo, tmp_path, monkeypatch, fa
         + '[agents]\nreviewer={agent="copilot"}\n'
     )
     policy.chmod(0o600)
+    return remote, policy
+
+
+@pytest.mark.parametrize("slots", [0, 1, 4])
+def test_managed_cycle_limits(repo, planning_policy, monkeypatch, slots):
+    from software_factory import manager_control
+    from software_factory.maintenance import schedule
+
+    _, policy = planning_policy
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "token-sentinel")
+    settings = "jobs = 2\n"
+    if not slots:
+        settings += f'maintenance_sha256 = "{"a" * 64}"\n'
+    policy.write_text(settings + policy.read_text())
+    events = []
+
+    def plan(*args):
+        events.append("plan")
+        raise delivery.Hold("Clarify request")
+
+    def drain(*args, jobs, per_repo, **kwargs):
+        events.append((jobs, per_repo))
+
+    monkeypatch.setattr(manager_control, "check_active", lambda: events.append("pin"))
+    monkeypatch.setattr(schedule, "poll", lambda *a, **kw: events.append("poll"))
+    monkeypatch.setattr(delivery, "plan", plan)
+    monkeypatch.setattr(delivery.worker, "drain", drain)
+    (item,) = delivery.cycle(repo, policy, watch=True, slots=slots)
+    if not slots:
+        assert events == ["pin", "poll"] and item["phase"] is None
+    else:
+        assert events == ["pin", "pin", "plan", (min(2, slots), min(2, slots))]
+
+
+@pytest.mark.parametrize(
+    "first", ["unauthorized", "stale", "hold", "edited", "pending", "valid"]
+)
+def test_batch_counts_only_fresh_authorized_claims(
+    factory, repo, planning_policy, monkeypatch, first
+):
+    remote, policy = planning_policy
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "token-sentinel")
+    settings = "batch = 1\n"
+    if first == "stale":
+        settings += 'approvals = {"81" = "stale"}\n'
+    policy.write_text(settings + policy.read_text())
+    second = dict(remote.issue, number=2, id=82, node_id="I_82", title="Second")
+    issues = {1: remote.issue, 2: second}
+    current = dict(remote.issue)
+    if first == "hold":
+        current["labels"] = [*current["labels"], dict(name="hold")]
+    if first == "edited":
+        current["title"] = "Edited"
+
+    def api(endpoint, payload=None, *, host):
+        if endpoint.startswith("repos/sample/project/issues?"):
+            return list(issues.values())
+        if endpoint.endswith("/issues/1"):
+            return current
+        if endpoint.endswith("/issues/2"):
+            return second
+        if endpoint == "graphql":
+            number = payload["variables"]["n"]
+            result = evidence(issues[number])
+            if number == 1 and first == "unauthorized":
+                live = result["data"]["repository"]["issue"]
+                live["timelineItems"]["nodes"][0]["actor"]["login"] = "outsider"
+            return result
+        return remote.api(endpoint, payload, host=host)
+
+    if first == "pending":
+
+        def decision(db, out, repo, p, claim, action, *, path):
+            assert action == "execute"
+            if claim["issue"] == 81:
+                raise delivery.Pending("Missing execution evidence")
+
+        monkeypatch.setattr(delivery, "prerequisite", decision)
+    planned = []
+
+    def plan(p, issue, planner):
+        planned.append(issue["title"])
+        raise delivery.Hold("Clarify request")
+
+    monkeypatch.setattr(delivery.github, "api", api)
+    monkeypatch.setattr(delivery, "plan", plan)
+    rows = json.loads(factory("issues", "run", "--repo", repo, "--policy", policy))
+    selected = 1 if first == "valid" else 2
+    assert planned == [issues[selected]["title"]]
+    assert all(row["eligible"] for row in rows)
+    assert rows[selected - 1]["phase"] == "needs_clarification"
+    assert rows[2 - selected]["phase"] is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["missing", "timeout", "malformed", "scope", "changed", "unavailable", "override"],
+)
+def test_planning_hold_survives_restart(
+    factory, repo, planning_policy, monkeypatch, failure
+):
+    remote, policy = planning_policy
     calls = []
 
     def invoke(self, prompt, contract, timeout):
@@ -1480,7 +1581,10 @@ def test_planning_hold_survives_restart(factory, repo, tmp_path, monkeypatch, fa
     factory(*args)
     factory(*args)
     (row,) = json.loads(factory("issues", "list", "--repo", repo))
-    assert calls == ([] if failure == "missing" else [delivery.Plan])
+    if failure == "missing":
+        assert not calls and row["phase"] is None and row["run"] is None
+        return
+    assert calls == [delivery.Plan]
     assert row["phase"] in ("held", "needs_clarification") and row["reason"]
     assert row["run"] is None and not remote.pulls and "PRIVATE" not in row["reason"]
     if failure == "changed":

@@ -12,13 +12,14 @@ from pathlib import Path
 
 from .. import verification, workspace
 from ..agents import LIVE_AGENTS, ScriptedAgent
+from ..agents.roles import IMPLEMENTERS
 from ..artifacts import Run, connect, now, publish, write
 from ..harness.config import error_message, parse, pin
 from ..models import Task
 from .drafts import automatic
 from .repair import authorize
 from .review_policy import link_evidence
-from .runner import checked, deliver
+from .runner import checked, deliver, recheck_issue
 
 
 def expired(*_):
@@ -74,7 +75,14 @@ def execute(run: Run):
 
             execute_cleanup(run, spec, tests)
             return
-        if r["agent"] in LIVE_AGENTS:
+        if r["agent"] == "external":
+            if not (r.get("intake") and r.get("issue_grant") and r.get("agent_model")):
+                raise ValueError(
+                    "External implementation requires a pinned issue grant"
+                )
+            recheck_issue(run)
+            agent = IMPLEMENTERS["external"](r["agent_model"])
+        elif r["agent"] in LIVE_AGENTS:
             provider = LIVE_AGENTS[r["agent"]]
             agent = (
                 provider(model=r["agent_model"]) if r.get("agent_model") else provider()
@@ -284,6 +292,9 @@ def child(out, key):
 
 
 def launch(out, key, locks):
+    # Managed children share the cycle process group and its two leases.
+    if installation := os.environ.get("FACTORY_MANAGER_INSTALLATION"):
+        locks += (int(installation),)
     # Inherit both flock descriptors so a killed coordinator cannot admit
     # another worker or an installer while children still run.
     return subprocess.Popen(
@@ -296,7 +307,7 @@ def launch(out, key, locks):
             key,
         ],
         pass_fds=locks,
-        start_new_session=True,
+        start_new_session="FACTORY_MANAGER_LEASE" not in os.environ,
     )
 
 

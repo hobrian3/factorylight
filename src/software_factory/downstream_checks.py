@@ -48,7 +48,23 @@ def _bindings(protection, policy):
     return bindings
 
 
-def _personal_rule(ref, base, settings):
+def branch_rule_request(target, branch):
+    owner, name = target.split("/")
+    return dict(
+        query="""query($owner:String!,$name:String!,$ref:String!){
+                  repository(owner:$owner,name:$name){databaseId owner{__typename}
+                    ref(qualifiedName:$ref){name prefix target{oid} branchProtectionRule{
+                      id pattern isAdminEnforced requiresApprovingReviews
+                      requiredApprovingReviewCount dismissesStaleReviews requiresCodeOwnerReviews
+                      requireLastPushApproval allowsForcePushes allowsDeletions
+                      bypassPullRequestAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
+                      bypassForcePushAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
+                    }}}}""",
+        variables=dict(owner=owner, name=name, ref="refs/heads/" + branch),
+    )
+
+
+def exact_rule(ref, base, settings):
     """Only a missing REST bypass field can use the effective rule on this exact ref."""
     if ref["prefix"] != "refs/heads/" or ref["name"] != base["ref"]:
         raise Hold("blocked", "Expected the protected branch ref")
@@ -233,7 +249,7 @@ def protected_checks(
         if "bypass_pull_request_allowances" not in settings:
             if branch_rule is None:
                 raise Hold("blocked", "Missing branch bypass evidence")
-            rule_id = _personal_rule(branch_rule(policy.base), pr["base"], settings)
+            rule_id = exact_rule(branch_rule(policy.base), pr["base"], settings)
         elif settings["bypass_pull_request_allowances"] != {
             "users": [],
             "teams": [],

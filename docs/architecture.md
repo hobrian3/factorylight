@@ -262,6 +262,8 @@ An explicit implementation reservation and the new queued task commit in one SQL
 
 ## GitHub issue intake
 
+The [Linux supervisor decision](decisions/006-repository-manager.md) separates global capacity and dispatch controls from each repository's private grants. See [operation and recovery](github-delivery.md#linux-repository-manager).
+
 The issue inbox stores remote repository identity and observed issue revisions in private SQLite. It is separate from outbound improvement publication and the execution queue. A poll reserves a generation before reading pages. A superseded poll cannot replace newer state. Delivery requires a private grant bound to the Git checkout family, state directory, immutable repository ID, default branch, request and verification inputs.
 
 Inbox and delivery use the same revision over the issue identity, complete request, normalized labels, last edit and filtered timeline event identities. Cross-references and comments are excluded. See [approval renewal and read limits](github-delivery.md#one-time-setup).

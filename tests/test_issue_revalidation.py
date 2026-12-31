@@ -361,7 +361,7 @@ def test_coordinator_dispatch_preserves_default(case, monkeypatch, enabled):
     monkeypatch.setattr(
         delivery,
         "check_roles",
-        lambda *a: SimpleNamespace(reviewer=SimpleNamespace(agent="codex")),
+        lambda *a: delivery.Roles(),
     )
     calls = []
     monkeypatch.setattr(revalidation, "revalidate", lambda *a: calls.append(a))

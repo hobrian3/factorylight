@@ -45,6 +45,7 @@ This compatibility section is the **guides** entry. Choose by the action you nee
 | Run several tasks | [Parallel execution](reference.md#parallel-execution) | Conflicting files and ordering |
 | Review a patch | [Review options](reference.md#review-options) | Advisory findings versus required checks and authorized repair |
 | Verify ordinary PRs | [Downstream setup](downstream.md) | Read-only results, not merge authorization |
+| Manage multiple repositories on Linux | [Repository manager](github-delivery.md#linux-repository-manager) | Paused registration, budgets, status and service recovery |
 | Connect issue delivery | [GitHub delivery](github-delivery.md) | Separate grants for execution, PR creation, refresh and merging |
 | Test browser behavior | [Browser checks](reference.md#browser-checks) | Interaction and screenshot expectations |
 | Test a built container | [Final image checks](final-image.md) | Startup behavior under the declared non-root user |

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import quote
 
 from . import github
-from .downstream_checks import protected_checks
+from .downstream_checks import branch_rule_request, protected_checks
 from .downstream_onboard import POLICY, RECONCILE, VERIFY, render
 from .downstream_policy import Hold, changes, parse_policy
 
@@ -125,21 +125,8 @@ class GitHub:
         raise Hold("blocked", "Too many results. Narrow the protected pilot")
 
     def branch_rule(self, branch):
-        owner, name = self.context.repo.split("/")
         response = self.request(
-            "graphql",
-            dict(
-                query="""query($owner:String!,$name:String!,$ref:String!){
-                  repository(owner:$owner,name:$name){databaseId owner{__typename}
-                    ref(qualifiedName:$ref){name prefix target{oid} branchProtectionRule{
-                      id pattern isAdminEnforced requiresApprovingReviews
-                      requiredApprovingReviewCount dismissesStaleReviews requiresCodeOwnerReviews
-                      requireLastPushApproval allowsForcePushes allowsDeletions
-                      bypassPullRequestAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
-                      bypassForcePushAllowances(first:1){totalCount nodes{id} pageInfo{hasNextPage}}
-                    }}}}""",
-                variables=dict(owner=owner, name=name, ref="refs/heads/" + branch),
-            ),
+            "graphql", branch_rule_request(self.context.repo, branch)
         )
         require("errors" not in response, "Branch rule evidence unavailable")
         repo = response["data"]["repository"]

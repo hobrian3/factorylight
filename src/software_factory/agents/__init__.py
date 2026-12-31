@@ -6,3 +6,9 @@ from .scripted import ScriptedAgent
 __all__ = ["Agent", "Codex", "CopilotAgent", "ScriptedAgent", "codex_usage"]
 
 LIVE_AGENTS: dict[str, type[Agent]] = {"codex": Codex, "copilot": CopilotAgent}
+
+
+def external_agent(model: str) -> Agent:
+    from .external import ExternalAgent
+
+    return ExternalAgent(model)
