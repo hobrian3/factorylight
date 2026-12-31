@@ -83,14 +83,24 @@ expired, stop and investigate. Never move the tag or combine files from differen
 
 ## Remote gates
 
-Run each block only with the relevant authorization. Keep the same shell and set `sha` to the reviewed main commit, `ci_run` to its successful main run ID and `release_run` to the subsequent tag run ID.
+Run each action only after direct operator approval for that action.
+Confirm `hobrian3/factorylight`, the target and exact reviewed revision before each approval.
+A tag creation approval does not authorize a tag push or release publication.
+Stop if the scope or revision changes. These instructions grant no approval.
+Keep the same shell and set `sha` to the reviewed main commit, `ci_run` to its successful main run ID and `release_run` to the subsequent tag run ID.
 
 ```sh
 git fetch origin main
 test "$(git rev-parse origin/main)" = "$sha" &&
 test "$(git rev-parse HEAD)" = "$sha" &&
 test "$(gh run view "$ci_run" --json headSha,conclusion,headBranch,workflowName --jq '[.headSha,.conclusion,.headBranch,.workflowName] | join(" ")')" = "$sha success main Factory CI" &&
-git tag "$tag" "$sha" &&
+git tag "$tag" "$sha"
+```
+
+After separate tag-push approval, confirm the existing tag still names the reviewed commit.
+
+```sh
+test "$(git rev-parse "$tag^{commit}")" = "$sha" &&
 git push origin "refs/tags/$tag"
 ```
 

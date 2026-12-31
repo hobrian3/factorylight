@@ -110,7 +110,8 @@ def matching_harness(manifest, *, allow_legacy=False):
     # Direct transitions to the audited mapping reader, never a transitive chain.
     if (
         current != "8c04946e2cb6387f11a0320cb92485ed5cacaa90be75e3f4011080fe470fc964"
-        or version("software-factory") not in {"0.20.0", "0.21.0", "0.21.1", "0.21.2"}
+        or version("software-factory")
+        not in {"0.20.0", "0.21.0", "0.21.1", "0.21.2", "0.22.0"}
     ):
         return False
     if "requirements" in manifest:
@@ -295,6 +296,8 @@ _VERIFIED_FORWARD_PAIRS = frozenset(
         ("0.8.1", "0.9.0"),
         ("0.9.0", "0.9.1"),
         ("0.9.1", "0.9.2"),
+        # The 0.22.0 release retains the 0.21.2 verifier and harness bytes.
+        ("0.21.2", "0.22.0"),
         *combinations(
             (
                 "0.9.2",

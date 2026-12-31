@@ -1,8 +1,17 @@
 # Develop locally and verify in Docker
 
-Use these commands at the root of a **trusted Software Factory development
-checkout**. A project you check with Factory has its own dependencies and
-verification profile. Keep unreviewed changes inside isolated verification.
+This is the contributor path, not the first-use installation guide.
+For a sample, use the [shipping tutorial](getting-started.md).
+For an existing project, use [repository onboarding](onboarding.md).
+For ordinary GitHub PR checks, use [downstream verification](downstream.md).
+
+Use these commands at the root of a **trusted FactoryLight development checkout**.
+A target project has separate dependencies and a verification profile.
+Keep candidate code inside isolated verification. Do not run it on the host.
+An installed CLI alone does not provide source files, build scripts or contributor dependencies.
+Install a trusted CLI separately before self-verification. Do not install the candidate as its own verifier.
+The confirmed published release is v0.21.2 at `79b132eadb2edc2fb546e93b0c243078a550422c`, published on 2026-12-30.
+These v0.22 documentation edits do not establish a new release.
 
 | Goal | Command or guide | Docker |
 |---|---|---|
@@ -20,7 +29,13 @@ your organization's package, proxy and certificate policies. Run the first
 sync beside `pyproject.toml` and `uv.lock` with approved package access or
 a populated cache. uv manages the local `.venv` without activation.
 
+Use a child shell to isolate temporary environment changes.
+Remove inherited Python, Git and pytest overrides before checking trusted source.
+
 ```sh
+sh
+unset FACTORY_HOME FACTORY_OFFLINE UV_OFFLINE PYTHONPATH PYTHONHOME PYTEST_ADDOPTS
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 git --version
 uv --version
 uv sync --locked --python 3.12
@@ -35,15 +50,46 @@ If a wheel is missing, complete the initial sync from the approved source.
 Preserve the lockfile. No model login is required. These commands execute
 code on the laptop. The uv offline flag limits package fetching. The pytest
 marker selects tests and does not provide isolation.
+When finished, use `exit` to restore the parent shell's environment.
+Keep any private run state needed for replay before removing disposable files.
+
+### Verify the full contributor environment
+
+The non-Docker subset is partial coverage, not a substitute for container checks.
+Follow [development checks](../AGENTS.md#development-checks) for the authoritative preparation requirements.
+Preload `python:3.12-slim` and `node:22-alpine` with approved image access.
+Have OpenSSL and Docker available. Build the browser image as described in [browser checks](reference.md#browser-checks).
+The managed dependency loopback trust probe requires BuildKit with host networking.
+
+From reviewed source, prepare the remaining images and run the suite:
+
+```sh
+sh scripts/build-python-image.sh
+sh scripts/build-examples-image.sh
+sh examples/invoices/build-image.sh
+uv run --locked --offline ruff check .
+uv run --locked --offline ruff format --check .
+DOCKER_BUILDKIT=1 uv run --locked --offline pytest
+```
+
+Missing Docker, images, cached wheels or other prerequisites leaves the affected checks unverified.
+Report the subset and revision you actually checked. Do not infer full coverage from a passing count.
+For a harness regression, also run `uv run --offline pytest -q tests/test_queue.py::test_scripted_delivery`.
+That scripted check does not prove autonomous self-development.
 
 ## Rehearse v0.20.0 delivery and rollback
 
+These historical procedures do not establish v0.22 upgrade compatibility.
+The separate installer gate qualifies the explicit v0.21.2-to-v0.22.0 replay transition with unchanged verification fingerprints.
+It checks historical state, matching replay and rollback. Earlier versions do not gain a transitive transition to v0.22.0.
+Keep original installations and images for other historical runs. Installation alone does not qualify replay.
+
 These increments ship together. None requires a new service or a live model.
 Use a disposable, isolated checkout with the dependencies above and no credentials.
-From its root, run this command with the activated Python environment:
+From its root, run this command with the locked source environment:
 
 ```sh
-python -m pytest -v -m 'not docker' \
+uv run --locked --offline pytest -v -m 'not docker' \
   tests/test_decisions.py tests/test_delivery_guards.py \
   tests/test_complete_trace.py tests/test_named_issue.py \
   tests/test_decision_stages.py tests/test_sandbox_example.py \

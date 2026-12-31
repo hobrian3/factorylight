@@ -1,8 +1,13 @@
 """Check local links and CLI references without executing Markdown as shell input."""
 
+import ast
+import json
+import posixpath
 import re
+import tomllib
 from pathlib import Path
 
+import pytest
 from typer.main import get_command
 
 from software_factory.cli import app
@@ -23,44 +28,98 @@ GUIDES = [
 ]
 
 
+def link_findings(files):
+    from software_factory.maintenance.rules import Policy, analyze
+
+    issues, *_ = analyze(files, set(), Policy(version=1))
+
+    def explicit_anchor_exists(item):
+        # Preserve the previous documentation test's HTML-anchor support.
+        # The shipped analyzer currently recognizes heading anchors only.
+        name, _, anchor = item["symbol"].partition("#")
+        target = (
+            posixpath.normpath(posixpath.join(posixpath.dirname(item["path"]), name))
+            if name
+            else item["path"]
+        )
+        text = files.get(target) or ""
+        return bool(anchor and anchor in re.findall(r'<a id="([^"]+)"', text))
+
+    return [
+        item
+        for item in issues.values()
+        if item["rule"] == "DOC_LINK" and not explicit_anchor_exists(item)
+    ]
+
+
 def test_local_links():
+    files = {guide.relative_to(ROOT).as_posix(): guide.read_text() for guide in GUIDES}
+    # Index only referenced non-Markdown files, not virtual environments or private state.
     for guide in GUIDES:
-        for link in re.findall(r"\]\(([^)\s]+)\)", guide.read_text()):
-            if "://" in link:
+        for link in re.findall(
+            r"\]\(([^)\s]+)\)", files[guide.relative_to(ROOT).as_posix()]
+        ):
+            if ":" in link or link.startswith("/"):
                 continue
-            name, _, anchor = link.partition("#")
-            target = guide.parent / name if name else guide
-            assert target.is_file(), (guide, link)
-            if anchor:
-                headings = re.findall(r"^#+ (.+)$", target.read_text(), re.M)
-                assert anchor in {
-                    re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-")
-                    for h in headings
-                }, (guide, link)
+            name = link.partition("#")[0]
+            target = (guide.parent / name).resolve() if name else guide
+            if target.is_file() and target.is_relative_to(ROOT):
+                files.setdefault(target.relative_to(ROOT).as_posix(), None)
+    assert not link_findings(files)
+
+
+def test_local_links_reject_broken_anchor():
+    files = {
+        "guide.md": "# Start\n[Details](other.md#details)\n",
+        "other.md": "# Details\n",
+    }
+    assert not link_findings(files)
+    files["other.md"] = "# Renamed\n"
+    assert [(item["path"], item["symbol"]) for item in link_findings(files)] == [
+        ("guide.md", "other.md#details")
+    ]
+
+
+def test_local_links_reject_removed_explicit_anchor():
+    files = {
+        "guide.md": "[Historical entry](other.md#old-name)\n",
+        "other.md": '# New name\n<a id="old-name"></a>\n',
+    }
+    assert not link_findings(files)
+    files["other.md"] = "# New name\n"
+    assert [(item["path"], item["symbol"]) for item in link_findings(files)] == [
+        ("guide.md", "other.md#old-name")
+    ]
+
+
+def check_factory_commands(text, guide="synthetic guide"):
+    cli = get_command(app)
+    text = text.replace("\\\n", " ")
+    for example in re.findall(r"(?:^|`|\$\()factory ([^\n`|]+)", text, re.M):
+        words = example.split()
+        command = cli
+        while hasattr(command, "commands") and words and not words[0].startswith("-"):
+            name = words.pop(0)
+            assert name in command.commands, (guide, example)
+            command = command.commands[name]
+        options = {"--help"} | {
+            opt for param in command.params for opt in param.opts + param.secondary_opts
+        }
+        assert set(re.findall(r"--[a-z][a-z0-9-]*", example)) <= options, (
+            guide,
+            example,
+        )
 
 
 def test_factory_command_examples():
-    cli = get_command(app)
     for guide in GUIDES:
-        text = guide.read_text().replace("\\\n", " ")
-        for example in re.findall(r"(?:^|`|\$\()factory ([^\n`|]+)", text, re.M):
-            words = example.split()
-            command = cli
-            while (
-                hasattr(command, "commands") and words and not words[0].startswith("-")
-            ):
-                name = words.pop(0)
-                assert name in command.commands, (guide, example)
-                command = command.commands[name]
-            options = {"--help"} | {
-                opt
-                for param in command.params
-                for opt in param.opts + param.secondary_opts
-            }
-            assert set(re.findall(r"--[a-z][a-z0-9-]*", example)) <= options, (
-                guide,
-                example,
-            )
+        check_factory_commands(guide.read_text(), guide)
+
+
+def test_factory_command_examples_reject_stale_option():
+    check_factory_commands("factory verify --repo . --json")
+    with pytest.raises(AssertionError, match="removed-option"):
+        check_factory_commands("factory verify --repo . --removed-option")
 
 
 def test_published_installation_and_profile_links():
@@ -221,7 +280,10 @@ def test_operator_guides():
             tomllib.loads(raw) for raw in re.findall(r"```toml\n(.*?)```", text, re.S)
         ]
 
-    _, policy, gates, overrides = examples("github-delivery.md")
+    delivery = examples("github-delivery.md")
+    policy = next(item for item in delivery if "checkout" in item)
+    gates = next(item for item in delivery if "decision_actions" in item)
+    overrides = next(item for item in delivery if "issue_agents" in item)
     grant = Grant.model_validate(policy | overrides)
     assert not grant.decision_actions
     configured = Grant.model_validate(policy | overrides | gates)
@@ -236,7 +298,10 @@ def test_operator_guides():
     from software_factory.harness.config import Harness
     from software_factory.maintenance.comparison import Experiment
 
-    mapping, verification, experiment = examples("maintenance.md")
+    maintenance = examples("maintenance.md")
+    mapping = next(item for item in maintenance if "interfaces" in item)
+    verification = next(item for item in maintenance if "harness" in item)
+    experiment = next(item for item in maintenance if "component" in item)
     plan = Experiment.model_validate(experiment)
     profile = Harness.model_validate(verification["harness"])
     assert (
@@ -250,5 +315,185 @@ def test_operator_guides():
         "test_preview",
     ]
     readme = (ROOT / "README.md").read_text()
-    assert "Automatic merging is off by default" in readme
+    assert re.search(r"automatic merg(?:e|ing).*off by default", readme, re.I)
     assert "never merges" not in readme.lower()
+
+
+@pytest.mark.parametrize("guide", GUIDES, ids=lambda path: str(path.relative_to(ROOT)))
+def test_structured_examples_parse(guide):
+    for block in re.finditer(
+        r"^```(toml|json)(?: [^\n]+)?\n(.*?)^```", guide.read_text(), re.M | re.S
+    ):
+        parser = tomllib.loads if block[1] == "toml" else json.loads
+        parser(block[2])
+
+
+def test_mapped_documentation_defaults_and_examples():
+    """Reuse the shipped static checker against current, not committed, sources."""
+    from software_factory.maintenance.rules import Policy, analyze
+
+    policy = Policy.model_validate(
+        tomllib.loads((ROOT / ".factory/maintenance.toml").read_text())
+    )
+    files = {
+        path: (ROOT / path).read_text()
+        for interface in policy.interfaces
+        for path in (interface.source, interface.guide)
+    }
+    issues, *_ = analyze(files, set(), Policy(version=1, interfaces=policy.interfaces))
+    rules = {"DOC_COMMAND", "DOC_OPTION", "DOC_CONFIG", "DOC_DEFAULT", "DOC_GUIDE"}
+    assert not [item for item in issues.values() if item["rule"] in rules]
+
+
+@pytest.mark.parametrize("default", ["2", '"1"'])
+def test_mapped_documentation_rejects_stale_or_wrong_type_defaults(default):
+    from software_factory.maintenance.rules import Policy, analyze
+
+    policy = Policy(
+        version=1,
+        interfaces=[
+            dict(
+                source="options.py",
+                symbol="Options",
+                settings=["jobs"],
+                guide="guide.md",
+            )
+        ],
+    )
+    files = {
+        "options.py": "class Options:\n    jobs: int = 1\n",
+        "guide.md": f"| `Options.jobs` | `{default}` |\n```toml Options\njobs = 1\n```\n",
+    }
+    issues, *_ = analyze(files, set(), policy)
+    assert {item["rule"] for item in issues.values()} == {"DOC_DEFAULT"}
+
+
+def test_mapped_documentation_rejects_wrong_type_toml():
+    from software_factory.maintenance.rules import Policy, analyze
+
+    policy = Policy(
+        version=1,
+        interfaces=[
+            dict(
+                source="options.py",
+                symbol="Options",
+                settings=["jobs"],
+                guide="guide.md",
+            )
+        ],
+    )
+    files = {
+        "options.py": "class Options:\n    jobs: int = 1\n",
+        "guide.md": '| `Options.jobs` | `1` |\n```toml Options\njobs = "1"\n```\n',
+    }
+    issues, *_ = analyze(files, set(), policy)
+    assert {item["rule"] for item in issues.values()} == {"DOC_CONFIG"}
+
+
+def test_current_self_profiles_match_package_version():
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    config = tomllib.loads((ROOT / ".factory/config.toml").read_text())
+    images = {item["image"] for item in config["harness"]["commands"]}
+    for name in ("discovery-check.toml", "metrics-check.toml"):
+        profile = tomllib.loads((ROOT / "benchmarks/self" / name).read_text())
+        images.add(profile["image"])
+    assert images == {f"software-factory-self:{version}"}
+
+
+def test_release_asset_mapping_matches_current_installation_section():
+    from software_factory.maintenance.rules import Policy, analyze
+
+    policy = Policy.model_validate(
+        tomllib.loads((ROOT / ".factory/maintenance.toml").read_text())
+    )
+    guide = policy.release.guide
+    files = {guide: (ROOT / guide).read_text()}
+    issues, *_ = analyze(files, set(), Policy(version=1, release=policy.release))
+    assert not [item for item in issues.values() if item["rule"] == "DOC_INSTALL"]
+    # A stale archive inside the authoritative current section must be detected.
+    files[guide] = files[guide].replace(
+        policy.release.heading,
+        policy.release.heading + "\nsoftware-factory-0.0.1-offline-linux-amd64.tar.gz",
+        1,
+    )
+    issues, *_ = analyze(files, set(), Policy(version=1, release=policy.release))
+    assert any(item["rule"] == "DOC_INSTALL" for item in issues.values())
+
+
+def test_maintenance_maps_onboarding_reader_actions():
+    policy = tomllib.loads((ROOT / ".factory/maintenance.toml").read_text())
+    interfaces = {item["symbol"]: item for item in policy["interfaces"]}
+    assert "docs/onboarding.md" in interfaces["onboard"]["related"]
+    assert "docs/onboarding.md" in interfaces["doctor"]["related"]
+    for guide in policy["review_paths"].values():
+        assert (ROOT / guide).is_file()
+    for example in policy["examples"]:
+        assert (ROOT / example["file"]).read_text().count(example["heading"]) == 1
+
+
+def test_onboarding_lists_repository_configuration_ownership():
+    guide = (ROOT / "docs/onboarding.md").read_text()
+    configuration_paths = {
+        node.value
+        for source in (ROOT / "src/software_factory").rglob("*.py")
+        for node in ast.walk(ast.parse(source.read_text()))
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.fullmatch(r"\.factory/[a-z_-]+\.toml", node.value)
+    }
+    assert configuration_paths
+    row_names = [row.split("|")[1] for row in guide.splitlines() if row.startswith("|")]
+    for path in configuration_paths:
+        assert any(f"`{path}`" in cell for cell in row_names), path
+
+
+def stale_publication_claim(text, version):
+    return bool(
+        re.search(rf"\bv?{re.escape(version)}\b[^.!?]*\bunpublished\b", text, re.I)
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "v0.21.2 remains unpublished",
+        "v0.21.2 is unpublished.",
+        "0.21.2 remains\nunpublished",
+    ],
+)
+def test_published_baseline_guard_rejects_stale_claim(text):
+    assert stale_publication_claim(text, "0.21.2")
+    assert not stale_publication_claim("v0.21.2 was published on 2026-12-30.", "0.21.2")
+    assert not stale_publication_claim("v0.22.0 is unpublished.", "0.21.2")
+
+
+@pytest.mark.parametrize(
+    "path, anchor",
+    [
+        ("AGENTS.md", "working-on-software-factory"),
+        ("docs/README.md", "software-factory-documentation"),
+        (
+            "scripts/offline/README.md",
+            "software-factory-offline-installation-and-upgrades",
+        ),
+    ],
+)
+def test_rebranded_guides_preserve_historical_anchors(path, anchor):
+    files = {
+        "compatibility.md": f"[Historical entry]({path}#{anchor})",
+        path: (ROOT / path).read_text(),
+    }
+    assert not [
+        item for item in link_findings(files) if item["path"] == "compatibility.md"
+    ]
+
+
+def test_published_baseline_is_not_labeled_unpublished():
+    for name in (
+        "README.md",
+        "docs/README.md",
+        "docs/downstream.md",
+        "docs/downstream-pilot.md",
+    ):
+        text = (ROOT / name).read_text()
+        assert not stale_publication_claim(text, "0.21.2"), name

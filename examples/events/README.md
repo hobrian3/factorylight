@@ -1,6 +1,6 @@
 # Try a scripted delivery
 
-Start at the root of an [installed Software Factory checkout](../../docs/getting-started.md#1-install-and-prepare-the-check-image)
+Start at the root of an [installed FactoryLight checkout](../../docs/getting-started.md#1-install-and-prepare-the-check-image)
 in a fresh shell with Docker running. Review the [trusted acceptance checks](acceptance/test_events.py)
 before running them. Setup creates a committed copy of `repo/` in `.demo`.
 The checks and scripted proposals stay outside it. Setup reuses an unchanged

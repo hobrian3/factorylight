@@ -1,6 +1,6 @@
 ---
 name: factory-run
-description: "Execute one already specified software-factory task against a named target with the local factory CLI. Use for an explicit request to run or dogfood a task, not for drafting, diagnosis or patch review."
+description: "Execute one already specified FactoryLight task against a named target with the local factory CLI. Use for an explicit request to run or dogfood a task, not for drafting, diagnosis or patch review."
 ---
 
 # Run one factory task

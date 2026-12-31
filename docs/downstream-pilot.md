@@ -1,7 +1,11 @@
 # Qualify downstream verification and merging on GitHub
 
-**Qualification blocked. No live cases or approvals recorded.** The lookup for
-`hobrian3/software-factory-pilot` returned HTTP 404. This does not distinguish a missing repository from restricted access.
+**Qualification blocked. No live cases or approvals recorded in this plan.**
+For ordinary read-only PR CI, use [the downstream guide](downstream.md).
+This separate pilot qualifies remote enforcement, controller permissions and recovery.
+Publication of v0.21.2 does not establish those results.
+A previously recorded lookup for `hobrian3/software-factory-pilot` returned HTTP 404.
+That historical response does not distinguish a missing repository from restricted access.
 Ask the owner to confirm its identity, access and disposable status. Do not create it or assume permission.
 Obtain separate approval before substituting any repository. Do not
 use FactoryLight itself, a production repository or a repository with deployments.
@@ -31,7 +35,11 @@ before investigation. Keep all existing checks and reviews.
 
 1. Confirm the selected `hobrian3/factorylight` tag against its release record and reviewed commit:
    - `v0.21.0`: `1f3f2636f5f88925c73e2a7e299c860ba6990323` (existing read-only example).
-   - `v0.21.1`: `265cee690d0b55196b8fbd52437c5941bb513234` (published, requires separate approval for use).
+   - `v0.21.1`: `265cee690d0b55196b8fbd52437c5941bb513234` (historical published controller).
+   - `v0.21.2`: `79b132eadb2edc2fb546e93b0c243078a550422c` (published 2026-12-30, requires separate approval for use).
+   Publication is confirmed by the [release record](https://github.com/hobrian3/factorylight/releases/tag/v0.21.2)
+   and [tag reference](https://api.github.com/repos/hobrian3/factorylight/git/ref/tags/v0.21.2).
+   Preserve installed reviewed pins until a coordinated migration is approved.
 2. Read `GET /repos/hobrian3/factorylight/git/ref/tags/TAG`. For each `tag`
    object, read `GET /repos/hobrian3/factorylight/git/tags/OBJECT_SHA` and
    follow its `object`. Require a final `commit` and an exact 40-hex match
@@ -105,10 +113,10 @@ rules for administrators too. Verify no App, user or team can bypass them.
 Block force pushes and deletion. Preserve other CI and review requirements.
 Do not use a merge queue with the synchronous merge endpoint.
 
-The published v0.21.1 controller blocks eligibility if REST omits
+The v0.21.1 controller blocks eligibility if REST omits
 `bypass_pull_request_allowances`, even on a personal repository.
-The proposed v0.21.2 GraphQL check for that omission on personal repositories
-is unpublished. Wait for a reviewed release that supports it.
+The published v0.21.2 controller adds the GraphQL check for that omission.
+This release does not qualify the pilot App's actual access.
 Never use this check for a null, partial or populated REST field.
 In report mode, confirm the dedicated App can read the exact base ref's
 `branchProtectionRule`. Compare `branch_rule_id` with the effective rule ID.
@@ -122,16 +130,21 @@ cannot read the evidence, keep merging disabled. Do not broaden its permissions.
 
 ## Add the controller in report mode
 
-Stop before provisioning until a released controller matches the reviewed caller.
+Stop before provisioning until the released controller matches the reviewed caller.
 The v0.21.0 pin above is for read-only verification. It does not match the
-v0.21.1 controller template. Use a newly approved matching pin for both callers
-and policy. A local CLI upgrade cannot change the running action.
+current controller template. The published v0.21.2 pin is available for separate review.
+Use an approved matching pin for both callers and policy.
+A local CLI upgrade cannot change the running action.
+Begin with read-only App grants and report mode only.
+Do not enable merge mode as an installation test.
 
 Preview the controller variant in a clean copy. If existing files conflict,
 compare the output in a separate disposable copy. Never overwrite local edits.
 
 ```sh
-factory onboard --github-ci --repo . --controller --factorylight-sha SHA --write
+factory onboard --github-ci --repo . --controller --base main --factorylight-sha SHA
+factory onboard --github-ci --repo . --controller --base main --factorylight-sha SHA --write
+factory onboard --github-ci --repo . --controller --base main --factorylight-sha SHA --check
 ```
 
 Compare `.github/workflows/factorylight-pr.yml` and

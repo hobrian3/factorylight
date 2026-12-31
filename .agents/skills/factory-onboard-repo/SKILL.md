@@ -1,6 +1,6 @@
 ---
 name: factory-onboard-repo
-description: "Assess a new target repository for the software factory. Use before its first run to discover build and test commands, verify compatibility with the installed harness and propose one small pilot."
+description: "Assess a new target repository for FactoryLight. Use before its first run to discover build and test commands, verify compatibility with the installed harness and propose one small pilot."
 ---
 
 # Assess a new factory target

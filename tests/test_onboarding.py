@@ -199,7 +199,6 @@ def test_first_project(tmp_path, factory):
     assert "development failed" in failure
     hint = "test_shipping.py::test_threshold at test_shipping.py:5 — assertion failed (values hidden) · 1 failed, 0 passed"
     assert hint in failure
-    assert hint in (Path(__file__).parents[1] / "docs/getting-started.md").read_text()
     shipping.write_text("def fee(total):\n    return 5 if total < 50 else 0\n")
     result = json.loads(factory("verify", *args, "--json"))
     assert result["status"] == "passed"
@@ -208,6 +207,67 @@ def test_first_project(tmp_path, factory):
     assert "+    return 5 if total < 50 else 0" in factory("diff", key)
     assert json.loads(factory("replay", key))["matches"]
     assert git(repo, "status", "--porcelain") == b" M shipping.py\n"
+
+
+@pytest.mark.docker
+def test_shipping_boundary_missed_by_project_tests(tmp_path, factory, monkeypatch):
+    """Freeze both contracts before checking the documented shipping regression."""
+    repo = tmp_path / "shipping"
+    repo.mkdir()
+    git(repo, "init")
+    shipping = repo / "shipping.py"
+    shipping.write_text("def fee(total):\n    return 0 if total >= 50 else 5\n")
+    tests = repo / "test_shipping.py"
+    tests.write_text(
+        "from shipping import fee\n\ndef test_threshold():\n"
+        "    assert fee(49) == 5\n    assert fee(50) == 0\n    assert fee(51) == 0\n"
+    )
+    checks = tmp_path / "checks"
+    checks.mkdir()
+    profile = checks / "verification.toml"
+    profile.write_text("""version = 1
+[harness]
+capabilities = ["data"]
+[harness.data]
+image = "python:3.12-slim"
+cases = "cases.json"
+command = ["python", "-B", "-c", "import json, sys; from shipping import fee; print(fee(json.load(sys.stdin)))"]
+""")
+    cases = checks / "cases.json"
+    cases.write_text(
+        '[{"input":49.99,"expected":5},{"input":50,"expected":0},{"input":50.01,"expected":0}]'
+    )
+    frozen = {path: path.read_bytes() for path in (tests, profile, cases)}
+    commit(repo, "Freeze shipping contract")
+    factory("onboard", "--repo", repo, "--write")
+    commit(repo, "Approve project checks")
+    project = ["verify", "--repo", repo, "--json"]
+    independent = [*project, "--verification", profile]
+    assert json.loads(factory(*project))["status"] == "passed"
+    assert json.loads(factory(*independent))["status"] == "passed"
+    shipping.write_text("def fee(total):\n    return 0 if total >= 49.50 else 5\n")
+    assert json.loads(factory(*project))["status"] == "passed"
+    failed = json.loads(factory(*independent, code=1))
+    assert failed["status"] == "failed" and failed["mode"] == "independent"
+    (data,) = failed["attempts"][0]["project_checks"]
+    assert data["name"] == "data" and data["exit_code"] == 1
+    assert data["checks"] == {"passed": 0, "total": 3}
+    assert "49.50" in factory("diff", failed["run_id"])
+    assert json.loads(factory("inspect", failed["run_id"]))["status"] == "failed"
+    shipping.write_text("def fee(total):\n    return 5 if total < 50 else 0\n")
+    assert json.loads(factory(*project))["status"] == "passed"
+    assert json.loads(factory(*independent))["status"] == "passed"
+    monkeypatch.setenv("FACTORY_OFFLINE", "1")
+    replay = json.loads(factory("replay", failed["run_id"], code=1))
+    assert replay["matches"] and replay["replayed"]["status"] == "failed"
+    assert all(path.read_bytes() == contents for path, contents in frozen.items())
+    guide = (Path(__file__).parents[1] / "docs/getting-started.md").read_text()
+    assert all(
+        line.strip() in guide
+        for line in tests.read_text().splitlines()
+        if "assert" in line
+    )
+    assert "49.99" in guide and "49.50" in guide
 
 
 def test_doctor_runtime_issues(factory, repo, example, monkeypatch):
@@ -248,6 +308,15 @@ command = ["python", "-B", "-c", "import json, sys; from shipping import fee; pr
     args = ["--repo", repo, "--verification", profile]
     assert json.loads(factory("doctor", *args))["configuration"] == "external"
     assert "independent passed" in factory("verify", *args)
+    frozen = (tmp_path / "cases.json").read_bytes()
+    # A candidate can make its own tests agree with an incorrect implementation.
+    # External expected values must still reject that candidate inside Docker.
+    (repo / "shipping.py").write_text("def fee(total):\n    return 5\n")
+    (repo / "test_shipping.py").write_text(
+        "from shipping import fee\n\ndef test_candidate():\n    assert fee(50) == 5\n"
+    )
+    assert "independent failed" in factory("verify", *args, code=1)
+    assert (tmp_path / "cases.json").read_bytes() == frozen
 
 
 @pytest.mark.docker

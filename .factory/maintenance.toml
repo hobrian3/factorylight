@@ -16,7 +16,7 @@ requirement = "Check that diagrams show the required components, directed relati
 [rubric.guides]
 domain = "documentation"
 risk = "normal"
-requirement = "Compare documented defaults and capabilities with implemented behavior. Identify unsupported claims."
+requirement = "Compare documented defaults and capabilities with implemented behavior. Identify unsupported claims, obsolete instructions and duplicated procedures. Identify each reader's next action and the authoritative page before proposing consolidation or removal."
 
 [rubric.examples]
 domain = "documentation"
@@ -28,18 +28,26 @@ requirement = "Check that example commands, arguments and expected output agree 
 ".github/workflows" = "docs/development.md"
 ".factory/config.toml" = "docs/reference.md"
 ".factory/maintenance.toml" = "docs/maintenance.md"
+".factory/ci.toml" = "docs/downstream.md"
+".factory/merge.toml" = "docs/downstream.md"
+"src/software_factory/discovery.py" = "docs/onboarding.md"
+"src/software_factory/downstream_onboard.py" = "docs/downstream.md"
+"tests/test_documentation.py" = "docs/maintenance.md"
+"tests/test_onboarding.py" = "docs/getting-started.md"
 "scripts/offline" = "docs/reference.md"
 "scripts/offline.py" = "docs/reference.md"
 "src/software_factory/distribution.py" = "docs/reference.md"
+"src/software_factory/replay" = "docs/reference.md"
 "src/software_factory/issue_delivery.py" = "docs/github-delivery.md"
 "src/software_factory/traceability.py" = "examples/spans/README.md"
 "src/software_factory/evidence_rules.py" = "docs/reference.md"
 "examples" = "examples/README.md"
 
+# Last verified published assets, not the pending candidate version.
 [release]
 guide = "docs/reference.md"
 heading = "## Offline installation"
-version = "0.18.0"
+version = "0.21.2"
 archives = ["software-factory-VERSION-offline-linux-amd64.tar.gz", "software-factory-VERSION-offline-macos-arm64.tar.gz"]
 
 [[interfaces]]
@@ -54,7 +62,21 @@ source = "src/software_factory/cli.py"
 symbol = "verify"
 command = "factory verify"
 guide = "docs/reference.md"
-related = ["README.md", "docs/getting-started.md", "docs/final-image.md", "examples/events/README.md"]
+related = ["README.md", "docs/getting-started.md", "docs/onboarding.md", "docs/final-image.md", "examples/events/README.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "onboard"
+command = "factory onboard"
+guide = "docs/reference.md"
+related = ["docs/onboarding.md", "docs/downstream.md"]
+
+[[interfaces]]
+source = "src/software_factory/cli.py"
+symbol = "doctor"
+command = "factory doctor"
+guide = "docs/reference.md"
+related = ["docs/onboarding.md", "docs/getting-started.md"]
 
 [[interfaces]]
 source = "src/software_factory/cli.py"

@@ -5,6 +5,29 @@ assessments. A manual assessment covers one revision. All three read Git
 objects without executing the target. Start in report mode. Scans need no
 model and never authorize [cleanup](cleanup.md).
 
+## FactoryLight checks its own documentation
+
+The repository uses its existing checks. No model call is required for deterministic checks.
+This table separates a configured check from a guarantee about every claim.
+
+| Check | Frequency | Existing mechanism and limit |
+| --- | --- | --- |
+| Internal links and anchors | Every PR | `tests/test_documentation.py` in Factory CI, plus maintenance `DOC_LINK`. |
+| CLI commands, options and mapped configuration | Every PR | Parser-backed documentation tests and maintenance interface mappings. Unmapped prose still needs review. |
+| Documentation impact assessment | Every PR | The read-only Maintenance workflow compares the pinned base and head. Review `interfaces` and `path_reviews`. |
+| Approved executable examples | Every relevant PR | Maintenance's isolated snippet step is advisory. Factory CI also runs the Docker shipping regression. `not_run` is not a pass. |
+| Architecture diagrams and boundaries | Every relevant PR | Maintenance compares mapped components and approved decisions. Semantic interpretation remains a review responsibility. |
+| Stale installation and release references | Every release | `factory maintenance release` and distribution audits use the declared release mapping. Historical versions remain explicitly labeled. |
+| Duplicate and obsolete documentation | Every 20 new merged PRs, with a seven-day cooldown | The existing foreground watcher schedules assessments. Deterministic duplication findings are partial evidence. Humans decide whether prose is obsolete. |
+
+The watcher records existing merges on its first complete poll. It counts later merges across authors and labels.
+It requires both 20 pending merges and an expired cooldown after a completed scan.
+It persists counters in private state. A short-lived GitHub runner does not provide this persistent watcher.
+Incomplete history blocks the assessment. Three failed scan attempts stop automatic retries for that checkpoint.
+No watcher is enabled by this documentation change. Use the [scan-only pilot](#connect-the-foreground-watcher) before requesting writes.
+Optional semantic review requires separately configured credentials and can incur provider costs.
+A static scan cannot prove that all documentation is current or authorize deletion.
+
 ## Installation and opt-in
 
 Use a trusted installation outside the checkout. Review the repository's

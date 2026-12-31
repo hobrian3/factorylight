@@ -1,4 +1,6 @@
-# Software Factory offline installation and upgrades
+<a id="software-factory-offline-installation-and-upgrades"></a>
+
+# FactoryLight offline installation and upgrades
 
 This archive installs the user-level `factory` command. It includes six optional
 skills and all Python runtime dependencies. Docker images, application

@@ -4,7 +4,7 @@
 
 ## Build and verify
 
-On Linux with uv, Python 3.12, Git, Docker and Factory installed, run from the **Software Factory root**. Build only reviewed inputs. The [build script](build-image.sh) stages hash-checked wheels from [requirements.lock](requirements.lock) into a temporary directory. The [Dockerfile](Dockerfile) inherits the Python check image and adds the staged dependencies without network access.
+On Linux with uv, Python 3.12, Git, Docker and Factory installed, run from the **FactoryLight root**. Build only reviewed inputs. The [build script](build-image.sh) stages hash-checked wheels from [requirements.lock](requirements.lock) into a temporary directory. The [Dockerfile](Dockerfile) inherits the Python check image and adds the staged dependencies without network access.
 
 ```sh
 docker pull python:3.12-slim

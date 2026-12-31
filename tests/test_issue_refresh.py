@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 from copy import deepcopy
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from test_issue_revalidation import real_policy as real_policy
 from software_factory import issue_delivery as delivery
 from software_factory import issue_refresh as refresh
 from software_factory import maintenance, replay
-from software_factory.workspace import git
+from software_factory.workspace import git, prepare_source
 
 
 def mapped_change(c, path, owner, mode, monkeypatch):
@@ -35,6 +36,7 @@ def mapped_change(c, path, owner, mode, monkeypatch):
     c.patch = git(c.root, "diff", "--cached", "--binary", "HEAD")
     (c.saved / "change.patch").write_bytes(c.patch)
     c.tree = git(c.root, "write-tree").decode().strip()
+    prepare_source(c.root)
     c.candidate = replay.tree_hash(c.root)
     selection = [owner, digest]
     original = maintenance.candidate(c.root, c.old, selection, dict(status="passed"))
@@ -569,6 +571,29 @@ def test_a09_real_git_conflict_consumes_only_refresh(case, remote, monkeypatch):
     assert not remote.writes and not case.checks and not remote.requests
     assert case.db.execute("SELECT count(*) FROM issue_refreshes").fetchone() == (1,)
     assert not (case.saved / "issue-revalidation.json").exists()
+
+
+def test_mapped_change_normalizes_permissive_umask(case, real_policy, monkeypatch):
+    path, initial, _ = real_policy
+    previous_umask = os.umask(0o002)
+    try:
+        mapped_change(case, path, initial.checkout, "pass", monkeypatch)
+        source = replay.reconstruct(case.saved, case.manifest)
+    finally:
+        os.umask(previous_umask)
+
+    assert replay.tree_hash(source) == case.candidate
+    assert git(source, "write-tree").decode().strip() == case.tree
+    assert (source / "Guide.md").read_text() == "[Details](Details.md)\n"
+    assert case.manifest["file_mode"] == 0o644
+    for name in (
+        "service.py",
+        "other.txt",
+        "Details.md",
+        "Guide.md",
+        maintenance.rules.CONFIG,
+    ):
+        assert (source / name).stat().st_mode & 0o777 == 0o644
 
 
 @pytest.mark.parametrize("remote", ["pass"], indirect=True)

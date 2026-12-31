@@ -1,6 +1,6 @@
 ---
 name: factory-review
-description: "Review a local Git change, software-factory candidate patch, verification report or completed run against the original task. Use for an independent acceptance decision before applying a change, including a run marked successful."
+description: "Review a local Git change, FactoryLight candidate patch, verification report or completed run against the original task. Use for an independent acceptance decision before applying a change, including a run marked successful."
 ---
 
 # Review a factory candidate

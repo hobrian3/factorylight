@@ -1,24 +1,47 @@
 # Verify your first Python change
 
-Allow 10–15 minutes with prerequisites and image access ready. You will check a shipping-fee rule, break the free-shipping boundary and fix it. The example uses no model credentials. Use one shell throughout. For your own existing project, skip the sample creation and start at its Git root.
+Check a shipping rule without a model account or GitHub access.
+You will inspect a failed check, correct the code and replay the saved failure offline.
+You will also see why passing project tests does not prove independent acceptance.
+Use [repository onboarding](onboarding.md) for an existing project instead.
 
 ## 1. Install and prepare the check image
 
-**Software Factory checkout.** Run the [workstation checks](reference.md#workstation-checks) first. Start at the root of this reviewed checkout on Linux with a Git commit identity for the sample. The commands below assume a fresh installation and approved network access. For an existing CLI, see [upgrades](reference.md#upgrades-and-rollback). For a disconnected machine, follow [offline installation](reference.md#offline-installation) and [transfer the images](reference.md#offline-verification), then continue at step 2.
+Use a POSIX shell, Git with a commit identity, Python 3.12+, uv and a local Linux Docker daemon.
+Complete the [workstation checks](reference.md#workstation-checks), including Docker resource limits.
+Use one shell throughout. The commands create disposable files, Git commits and private run state.
+Image preparation needs approved network access or cached dependencies. Verification uses cached images without a model.
+
+**Installed CLI:** run `factory --help`. Keep that trusted installation outside the sample repository.
+Use a matching, reviewed source checkout for the image build scripts. An installed wheel does not include that checkout.
+The confirmed published release is [v0.21.2](https://github.com/hobrian3/software-factory/releases/tag/v0.21.2), from `79b132eadb2edc2fb546e93b0c243078a550422c`.
+The v0.22 guide does not establish a v0.22 release or execution result.
+
+**Source installation:** follow [Install](../README.md#install), then return here at the reviewed FactoryLight checkout root.
+For disconnected setup, use [offline installation](reference.md#offline-installation) and [image transfer](reference.md#offline-verification) first.
+
+Start a child shell to contain environment changes. Exit it only after the final inspection.
 
 ```sh
-uv tool install .
-export PATH="$(uv tool dir --bin):$PATH"
+sh
+unset FACTORY_HOME FACTORY_OFFLINE UV_OFFLINE PYTHONPATH PYTHONHOME
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 factory --help
 docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
 sh scripts/build-python-image.sh
 ```
 
-The build uses Factory's lockfile to install pytest, Ruff and their dependencies in `software-factory-python:local`. The shipping example uses only the Python standard library. Your project's host virtual environment is invisible to the container. For extra libraries, follow the [src-layout invoice project](../examples/invoices/README.md) to build a locked image and select it in a versioned profile. Never mount credentials or run an untrusted setup script on the host.
+These commands start at the **FactoryLight source root**, not the sample target.
+The build prepares `software-factory-python:local` with locked pytest and Ruff dependencies.
+The independent check uses `python:3.12-slim`. Both images must remain available for replay.
+A host virtual environment does not supply container dependencies.
+For extra libraries, use a [locked dependency image](managed-dependencies.md) or the [invoice example](../examples/invoices/README.md).
+Never mount credentials or execute untrusted project setup on the host.
 
 ## 2. Start with a committed repository
 
-**New sample target.** Keep the target, private state and trusted checks in separate sibling directories. The following creates a scratch repository and leaves your normal history alone.
+**New sample target.** Keep the repository, trusted checks and private state in separate sibling directories.
+Create these exact project assertions. Do not change them during the exercise.
 
 ```sh
 lab="$(mktemp -d)"
@@ -41,106 +64,34 @@ git add shipping.py test_shipping.py
 git commit -m "Shipping baseline"
 ```
 
+The approved rule charges 5 below 50 and 0 from 50 inclusive.
+Negative totals, invalid input and currency rounding are outside this exercise's approved behavior.
+
 ## 3. Inspect and onboard
 
-**Target repository.** Check which commit and files will be used. Discovery reads metadata without executing project scripts.
+**Sample target root.** Discovery reads metadata without executing project scripts.
 
 ```sh
 git status --short
 git log -1 --oneline
 factory onboard --repo .
-```
-
-Expect `"language": "python"`, `"suggested_checks": ["pytest"]` and `"configured": false` in the JSON. The test filename supplies the hint. The preview leaves project files unchanged. Factory can record the result in `tasks.sqlite3` in private state.
-
-```sh
 factory onboard --repo . --write
 cat .factory/config.toml
 ```
 
-The generated configuration for this example is
-
-```toml
-checks = ["pytest"]
-```
-
-If you see `checks = []`, stop and select a supported check that actually runs your tests. Discovery cannot infer every test runner. For an existing configuration, review it in place. The write flag refuses to overwrite it.
+The preview should report Python, suggested check `pytest` and `configured: false`.
+The write should create `checks = ["pytest"]`. It refuses to overwrite an existing configuration.
+If checks are empty, stop. An empty list cannot verify a change.
+Review and commit the configuration before verification.
 
 ```sh
 git add .factory/config.toml
 git diff --cached -- .factory/config.toml
 git commit -m "Add reviewed verification settings"
-factory doctor --repo .
-factory verify --repo .
 ```
 
-Expect `"environment_ready": true`, `"configuration": "committed"` and `"verification_ready": true`. If [doctor](reference.md#readiness) reports a problem, resolve it before running verification. Only verification runs the project tests. Look for `pytest passed (exit 0)` and `development passed`. See [troubleshooting](reference.md#troubleshooting) for failed checks.
-
-## 4. Break the boundary and fix it
-
-**Sample target only.** Leave both changes uncommitted. Change the comparison so a total of exactly 50 is charged a fee.
-
-```sh
-cat > shipping.py <<'PY'
-def fee(total):
-    return 0 if total > 50 else 5
-PY
-factory verify --repo .
-```
-
-Factory exits 1. Here is the terminal output from a run of this example. Your ID and state directory will differ.
-
-```text
-pytest failed (exit 1)
-  test_shipping.py::test_threshold at test_shipping.py:5 — assertion failed (values hidden) · 1 failed, 0 passed
-factory inspect 84162d2538454be6a54cc63a635b5b72
-development failed · /tmp/tmp.uVCC1xhN3O/state/84162d2538454be6a54cc63a635b5b72 · factory replay 84162d2538454be6a54cc63a635b5b72
-```
-
-Use the ID from your own output in place of `FAILED_ID`. Inspect the recorded status, compare the candidate against HEAD and read the numbered local test while your files still match the run.
-
-```sh
-factory inspect FAILED_ID
-factory diff FAILED_ID
-nl -ba test_shipping.py
-factory replay FAILED_ID
-```
-
-Line 5 checks `assert fee(50) == 0`. The diff changed `>=` to `>`, so exactly 50 now costs five. The terminal hint hides assertion values. The saved report retains check status. If no location can be validated, use the named check, saved diff and project tests to narrow the failure.
-
-Replay reconstructs the saved candidate and reports `"matches": true` with exit 1 for this reproduced failure. Keep the original repository, state, Python **patch** version, matching Git, verifier, dependencies and cached image IDs. A real run with a different interpreter stopped with exit 2 and the following message.
-
-```text
-Replay unavailable: Environment mismatch: python. Python expected 3.12.15, detected 3.12.3. Use the original interpreter.
-```
-
-Use the original tool environment for replay. Run a fresh verification if it is unavailable. Never change the recorded manifest. [Replay details](architecture.md#replay)
-
-Restore the rule with a different implementation so there is a meaningful diff to inspect.
-
-```sh
-cat > shipping.py <<'PY'
-def fee(total):
-    return 5 if total < 50 else 0
-PY
-factory verify --repo .
-factory status
-```
-
-Expect `development passed`. Copy the ID from the final `factory replay` suggestion, then substitute it for `RUN_ID` in the next commands.
-
-```sh
-factory inspect RUN_ID
-factory diff RUN_ID
-factory replay RUN_ID
-git status --short
-```
-
-The report shows a passed local verification. The diff contains the corrected return statement. Replay reports `"matches": true` and checks the saved snapshot. Git still lists only `shipping.py` as modified. You decide whether to commit it.
-
-## 5. Add independent acceptance
-
-**Sample target.** A project test can change with the implementation. For independent evidence, keep the trusted profile and expected values outside the repository. The following example uses the cached Python image and JSON input over stdin.
+Freeze independent cases **before** introducing a defect. Keep these files outside the target and leave them unchanged.
+The profile calls the production function inside Docker. It does not replace the project tests.
 
 ```sh
 mkdir "$lab/checks"
@@ -154,86 +105,141 @@ cases = "cases.json"
 command = ["python", "-B", "-c", "import json, sys; from shipping import fee; print(fee(json.load(sys.stdin)))"]
 TOML
 printf '%s\n' '[{"input":49.99,"expected":5},{"input":50,"expected":0},{"input":50.01,"expected":0}]' > "$lab/checks/cases.json"
+factory doctor --repo .
 factory doctor --repo . --verification "$lab/checks/verification.toml"
+factory verify --repo .
 factory verify --repo . --verification "$lab/checks/verification.toml"
 ```
 
-Expect `independent passed`. Keep the checks, repository and state available for replay. Command-only profiles provide development feedback. External legacy pytest profiles execute trusted acceptance Python on the host, so review those files first.
+Doctor should report `verification_ready: true`. Project configuration should be `committed`, while the external profile reports `external`.
+Resolve missing Docker support, images or configuration before continuing.
+Expect `development passed` and `independent passed` from the two verifications.
+A local candidate rehearsal reproduced these observations with Docker.
+Installation, reading time and cold prerequisites are separate from that rehearsal.
+
+## 4. Break the boundary and fix it
+
+**Sample target only.** Change only the implementation to the deliberately wrong threshold **49.50**.
+Leave both frozen assertion sets unchanged.
+
+```sh
+cat > shipping.py <<'PY'
+def fee(total):
+    return 0 if total >= 49.50 else 5
+PY
+factory verify --repo .
+factory verify --repo . --verification "$lab/checks/verification.toml"
+```
+
+Expect `development passed` with exit 0, then `independent failed` with exit 1.
+The project tests at 49, 50 and 51 miss the lost fee at 49.99.
+For input **49.99**, the expected fee is **5**, but the wrong implementation returns **0**.
+The CLI reports an aggregate failure, not individual inputs or values.
+The frozen case and saved patch identify this counterexample. A separate protected Docker probe confirmed it during review.
+A report showing 0/3 does not mean all three cases failed. Verification can stop at the first mismatch.
+Save the **independent failure's** run ID from its output, not the preceding project pass ID.
+Replace `FAILED_ID` with that ID before running this block.
+
+```sh
+failed_id=FAILED_ID
+factory inspect "$failed_id"
+factory diff "$failed_id"
+```
+
+Inspection should identify the failed independent check. The saved diff changes threshold 50 to 49.50.
+Keep this ID for replay after correction. Do not change a test or expected value to obtain a pass.
+
+## 5. Add independent acceptance
+
+This compatibility section completes the independent acceptance exercise. The cases were frozen in step 3.
+Correct only the implementation, then run both checks again.
+
+```sh
+cat > shipping.py <<'PY'
+def fee(total):
+    return 5 if total < 50 else 0
+PY
+factory verify --repo .
+factory verify --repo . --verification "$lab/checks/verification.toml"
+git diff -- test_shipping.py
+git status --short
+```
+
+Expect both checks to pass, no test diff and only `shipping.py` modified.
+Copy a corrected run ID from your output and substitute it for `RUN_ID`.
+Inspect the correction, then replay the **saved failure**, even though your working tree is now correct.
+
+```sh
+factory inspect RUN_ID
+factory diff RUN_ID
+FACTORY_OFFLINE=1 factory replay "$failed_id"
+```
+
+Expect the corrected run's report to pass and its diff to show the corrected return statement.
+The failed run's offline replay should report `matches: true` **and exit 1**.
+Replay reconstructs threshold 49.50 from the saved candidate, not the corrected working tree.
+It should reproduce the 49.99 failure: expected fee 5, actual fee 0.
+It does not call an agent or turn a historical failure into a pass.
+
+| Implementation | Project checks | Independent cases |
+| --- | --- | --- |
+| Correct threshold 50 | Pass | Pass |
+| Wrong threshold 49.50 | Pass | Fail at 49.99 |
+| Corrected threshold 50 | Pass | Pass |
+
+Keep the original repository, private state, matching CLI, Python patch version, Git, dependencies and image identities.
+An environment mismatch returns 2. Do not edit the manifest to bypass it.
+Use the original environment or perform a fresh verification. See [replay prerequisites](architecture.md#replay).
+A separate installer rehearsal qualifies the explicit v0.21.2-to-v0.22.0 replay transition under matching runtime conditions.
+This same-version exercise does not establish that transition or compatibility with other historical versions.
+
+Project checks and external acceptance are separate runs. Inspect both results before deciding what to commit.
+No command here starts an agent, processes queued tasks, pushes code or publishes anything.
 
 ### What the three examples establish
 
-The business rule is free shipping from 50 inclusive, with a fee of 5 below
-that threshold. The project test uses 49, 50 and 51. The independent JSON cases check
-the same threshold to the cent, even if someone changes the project test. The table records the sample run with
-the corrected function. `SHIP-1` is a teaching label, not an automatically
-generated requirement record.
+`SHIP-1` is a teaching label, not an automatically generated requirement record.
+This table specifies the checks and the local candidate rehearsal.
+Docker execution covered the stated cases. It does not establish hosted or production qualification.
 
-| Requirement ID | Business requirement | Business risk | Acceptance criteria | Test scenario | Test category | Expected outcome | Actual test or verification reference | Coverage status | Remaining gaps |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SHIP-1 | Charge below 50 | Lost fee | Below threshold | 49 and 49.99 | Negative eligibility | Fee 5 | `test_threshold` and data case 1 | Passed | Negative totals |
-| SHIP-1 | Free from 50 | Overcharge | At threshold | 50 | Boundary, regression | Fee 0 | `test_threshold` and data case 2 | Passed after correction | Currency rounding |
-| SHIP-1 | Keep shipping free | Overcharge | Above threshold | 51 and 50.01 | Happy path | Fee 0 | `test_threshold` and data case 3 | Passed | Very large totals |
+| Requirement | Risk | Frozen scenario | Category | Expected outcome | Check | Execution status | Remaining gap |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SHIP-1: charge below 50 | Lost fee | 49 and 49.99 | Negative eligibility | Fee 5 | Project assertion and independent case 1 | Executed locally | Negative totals |
+| SHIP-1: free from 50 | Overcharge | 50 | Boundary and regression | Fee 0 | Project assertion and independent case 2 | Executed locally | Currency rounding |
+| SHIP-1: keep shipping free | Overcharge | 51 and 50.01 | Happy path | Fee 0 | Project assertion and independent case 3 | Executed locally | Very large totals |
+| SHIP-1: reject the wrong threshold | Lost fee despite project pass | Threshold 49.50 at 49.99 | Independent counterexample | Project pass, independent failure | Separate verification runs | Executed locally | Other untested thresholds |
 
-The deliberate `>` error fails the project assertion at 50. Assertions after
-that failure do not run in that test. Invalid input such as a missing total
-has no approved outcome here. Agree on a rule before adding that scenario.
-For a machine-readable link between cases and patches, use the
-[mapped example](../examples/spans/README.md#read-the-evidence).
+These cases do not define invalid-input behavior or prove every implementation correct.
+For machine-readable links from requirements to checks and patches, continue with the [mapped example](../examples/spans/README.md#read-the-evidence).
+Command-only profiles provide development feedback.
+Legacy external pytest acceptance executes trusted Python on the host. Review it before use. This tutorial uses Docker data checks instead.
 
 ## Optional: assess generalized evidence
 
-Use this separate opt-in workflow to assess observations for a candidate, artifact or deployment stage. It does not replace the shipping acceptance checks.
-
-**Reviewed Software Factory checkout.** Use a matching installed `factory`, Git and Python on PATH. Preload Docker image `python:3.12-slim` before starting. Keep the CLI outside candidate control. Run the synthetic example from the checkout root.
-
-```sh
-evidence_lab="$(mktemp -d)"
-python examples/evidence/demo.py --work "$evidence_lab/work"
-```
-
-The example retains private synthetic state under `$evidence_lab/work`. Without `--work`, it removes its temporary state. It uses no authenticated production producer or active deployment. Fixture decisions cannot approve real work. Scripted runs require this simulated namespace. Inspect the decision IDs from the example with the same state home and `--fixture`.
-
-```sh
-factory evidence inspect DECISION_ID --fixture --out "$evidence_lab/work/state" --json
-factory evidence replay DECISION_ID --fixture --out "$evidence_lab/work/state" --json
-```
-
-Expect exit 0 for valid historical inspection and replay, even when the retained assessment failed. A historical result gives no permission to act.
-
-For real use, select a private absolute `FACTORY_HOME` outside every checkout, owned by the trusted operator or CI with mode `0700`. Use an OS identity separate from candidates and agents. Independently authenticate the producer, current subject, artifact provenance and active deployment.
-
-Install the reviewed `policy.toml`, `RECEIPT_ID.json` and `current-TARGET=STAGE.sha256` under `$FACTORY_HOME/evidence`. Protect the directory with mode `0700` and files with mode `0600`. Do not use links. Atomically update the current pointer with the SHA-256 digest of the exact receipt bytes. Use an absolute path for the evidence input. It can reside outside the approval directory, subject to the [file and size limits](reference.md#protected-approval-and-ownership). Follow the [receipt preparation steps](reference.md#prepare-a-receipt) for report, manifest and exact-byte digest sources. An absent or mismatched current pointer blocks evaluation, even after a historical pass.
-
-```sh
-factory evidence evaluate RUN_ID --policy ABS_PATH --stage STAGE \
-  --receipt RECEIPT_ID --input ABS_PATH --json
-```
-
-Evaluation returns `PASS` with exit 0, `FAIL` with 1, `BLOCKED` with 2 or `INCONCLUSIVE` with 3. Restore invalid prerequisites before retrying. Collect fresh evidence when required measurements are incomplete. Investigate a required failure instead of weakening its threshold.
-
-Revoke approval when the approved subject, provenance or deployment changes. Recheck current state and evaluate fresh evidence at each designated stage. Preserve private history for replay. For cleanup, remove only disposable fixture state after inspection. Do not delete production history or treat replay as renewed approval.
-
-See the [record formats and approval procedure](reference.md#generalized-evidence-assessment) and [architecture decision](architecture.md#generalized-evidence-boundary).
+This historical entry remains available through the [authoritative evidence procedure](reference.md#generalized-evidence-assessment)
+and [architecture boundary](architecture.md#generalized-evidence-boundary).
+It covers fixture inspection, replay, protected ownership, policy, receipt preparation, current pointers and stage evaluation.
+It also covers exit codes, revocation, recovery and retention. None is a prerequisite for this tutorial.
+Follow that procedure for synthetic fixtures and real evidence. Synthetic decisions cannot approve real work.
+Historical replay grants no current permission. Your CI/CD system owns deployment and rollback.
 
 ## Everyday workflows
 
-| Goal | From the target Git root |
-| --- | --- |
-| Write manually or edit with Codex or Copilot | Review `git diff` and `git status --short`, then run `factory verify --repo .`. Use the same trusted profile before and after the change. |
-| Review uncommitted changes | After verification, optionally run `factory review --working-tree --json`. |
-| Review a branch | Run `factory review --base main --head HEAD --json` for the merge-base diff. Uncommitted edits are excluded. |
-| Refactor without changing behavior | Verify a clean baseline, refactor, verify again, inspect the diff and request review if useful. A passing baseline is expected here. |
-| Delegate a functional change | Prepare an [external task and independent tests](reference.md#task-inputs). Confirm that acceptance fails on committed HEAD for the intended reason. Then submit the task below. |
-| Investigate a block | Use `factory status` and `factory inspect RUN_ID`. Fix missing prerequisites, then `factory resume RUN_ID`. Check [recovery limits](reference.md#retries-and-blockers) before retrying. |
-| Authorize a P1 repair | Reproduce the finding independently on the saved candidate. Bind the finding to its failing verification run using the [authorization procedure](reference.md#authorize-a-review-repair). A review alone cannot authorize generation. |
+- [Existing repository](onboarding.md): configure checks and verify edits from any editor or coding agent.
+- [Standalone review](reference.md#standalone-review): distinguish working-tree review from a committed branch diff.
+- [Managed tasks](reference.md#task-inputs): keep acceptance external and require the intended functional failure on the base.
+- [Review repair authorization](reference.md#authorize-a-review-repair): reproduce the finding before authorizing generation.
+- [Blocked runs](reference.md#retries-and-blockers): inspect prerequisites before resuming.
 
-Review is advisory and live by default. Configure a [provider](reference.md#live-agents) and approve the cost and disclosure before using it. The optional delivery below also calls a live provider. It requires a real task and matching independent acceptance files for your repository, not the already passing shipping example.
+Live review and managed delivery require provider configuration, cost approval and approval to disclose context.
+A refactor should preserve a passing baseline. Never weaken assertions to manufacture a functional baseline failure.
+
+Keep `$lab` and the matching runtime if you want future replay. Record its path before leaving the child shell.
 
 ```sh
-factory run --repo . --task ../tasks/task.toml \
-  --verification ../checks/verification.toml --agent codex
+printf 'Replay files: %s\n' "$lab"
+exit
 ```
 
-Review the result with `factory inspect RUN_ID` and `factory diff RUN_ID`. A functional delivery must fail its baseline and pass on the candidate. Do not weaken assertions to manufacture a failing baseline for a refactor.
-
-When finished, run `unset FACTORY_HOME` to restore the default state location. Keep `$lab` for future replay.
+The child shell restores the parent shell's previous environment, including any original `FACTORY_HOME` value.
+Remove only the recorded disposable directory when you no longer need its checks or history.
