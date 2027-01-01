@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_actions_matrix import ActionsRemote
-from test_downstream import BASE, HEAD, PIN
+from test_downstream import BASE, HEAD, LANDED, PIN
 
 from software_factory import actions_controller as controller
 from software_factory import actions_rules, downstream, host_github
@@ -76,6 +76,8 @@ def test_growth_and_peer_invalidation(monkeypatch):
         "workflow_dispatch",
         "other_dispatcher",
         "dispatch_quota",
+        "dispatch_stale_empty",
+        "dispatch_stale_open",
         "spoof",
         "replay",
         "denied",
@@ -88,7 +90,7 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
     server = ActionsRemote()
     c = server.context
     event = case if case in ("schedule", "workflow_dispatch") else "workflow_run"
-    if case in ("other_dispatcher", "dispatch_quota"):
+    if case == "other_dispatcher" or case.startswith("dispatch_"):
         event = "workflow_dispatch"
     summary = tmp_path / "summary"
     payload = tmp_path / "event"
@@ -153,6 +155,10 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
     monkeypatch.setattr(controller.Client, "_send", staticmethod(send))
     monkeypatch.setattr(actions_rules, "protection", lambda *args: server.rule)
     server.routes["pulls?state=open&sort=created&direction=asc"] = [{"number": 1}]
+    if case.startswith("dispatch_stale"):
+        server.routes[server.branch]["commit"]["sha"] = LANDED
+        if case == "dispatch_stale_empty":
+            server.routes["pulls?state=open&sort=created&direction=asc"] = []
     code = downstream.main()
     raw = capsys.readouterr().out
     report = summary.read_text()
@@ -161,6 +167,8 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
     outcome = json.loads(raw)[0]["outcome"]
     if case in ("denied", "wrong_job", "missing_token", "other_dispatcher"):
         assert code == 1 and outcome == "blocked"
+    elif case.startswith("dispatch_stale"):
+        assert outcome == "stale" and code == 1
     elif case in ("spoof", "replay"):
         assert outcome == "stale"
     elif case in ("quota", "dispatch_quota"):

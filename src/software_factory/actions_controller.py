@@ -329,6 +329,9 @@ def main():
         )
         rows = sweep(api, priority)
         if resetting:
+            # PR-level stale decisions can precede any protected control reads.
+            # Require independent current authority even for an empty sweep.
+            actions_policy.authority(api, {})
             recovered = all(
                 row["outcome"] not in ("blocked", "uncertain")
                 and not row.get("transient")

@@ -18,6 +18,10 @@ not just the local decision logic.
 Use a disposable personal GitHub.com repository. Follow [scope and stop conditions](#agree-on-scope-and-stop-conditions) before any change.
 Do not grant an App key, a PAT or a local manager to compensate for missing job-token access.
 
+**Live limitation:** The [read-only probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53181664697/job/164686560940) used `pull_request` with the report permissions.
+It confirmed PR review visibility and an empty active ruleset response. It could not confirm even the classic rule ID, required check sources or empty bypass lists.
+The probe did not run the default-branch controller or attempt a write. Keep verification active. Do not enable merging without affirmative evidence from the trusted job.
+
 1. After publication, [generate and review both callers and the report policy](downstream.md#report-with-the-built-in-token).
    Leave `FACTORYLIGHT_MODE` unset. Protect the default branch, policy, verifier inputs and workflow files.
    Confirm a new default-branch dispatch selects only `report` and grants no writes. Compare the discovered IDs with repository and workflow metadata.
