@@ -15,7 +15,7 @@ ATTEMPT = "factorylight/attempt-1"
 
 
 class ActionsRemote(HostRemote):
-    def __init__(self):
+    def __init__(self, policy_mode="merge"):
         super().__init__()
         self.context = downstream.Context(
             self.context.repo,
@@ -34,7 +34,7 @@ class ActionsRemote(HostRemote):
         templates = render_actions(PIN, "main")
         templates[POLICY] = (
             templates[POLICY]
-            .replace(b'mode = "report"', b'mode = "merge"')
+            .replace(b'mode = "report"', f'mode = "{policy_mode}"'.encode())
             .replace(b"repository_id = 0", b"repository_id = 73")
             .replace(b"workflow_id = 0", b"workflow_id = 42")
             .replace(b"ownership_confirmed = false", b"ownership_confirmed = true")
@@ -90,8 +90,8 @@ class ActionsRemote(HostRemote):
 
 
 @pytest.fixture
-def remote(monkeypatch):
-    server = ActionsRemote()
+def remote(monkeypatch, request):
+    server = ActionsRemote(getattr(request, "param", "merge"))
     monkeypatch.setattr(actions_controller.Client, "_send", staticmethod(server.send))
     monkeypatch.setattr(
         actions_rules, "protection", lambda api, branch, base: deepcopy(server.rule)
@@ -112,8 +112,9 @@ def test_exact_landing(remote):
     )
 
 
-def test_report_has_no_writes(remote):
-    remote.context = replace(remote.context, mode="report")
+@pytest.mark.parametrize("remote", ["report"], indirect=True)
+def test_report_policy_prevents_merge_job_writes(remote):
+    assert remote.context.mode == "merge"
     result = remote.run()
     assert result["outcome"] == "eligible", result
     assert not remote.statuses and not remote.writes

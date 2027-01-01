@@ -211,8 +211,6 @@ def worker(tmp_path, monkeypatch, signing_key):
             )
         )
     )
-    body = handoff.export(out, RUN, key)
-    api.comments = [dict(body="discussion"), dict(body=body)]
     policy = SimpleNamespace(
         worker_public_key=public,
         worker_maintainers=["maintainer"],
@@ -232,6 +230,13 @@ def worker(tmp_path, monkeypatch, signing_key):
     )
 
 
+@pytest.fixture
+def signed_comment(worker):
+    body = handoff.export(worker.out, RUN, worker.key)
+    worker.api.comments = [dict(body="discussion"), dict(body=body)]
+
+
+@pytest.mark.usefixtures("signed_comment")
 def test_signed_private_handoff(worker):
     proof = {}
     handoff.verify(worker.api, worker.api.pr, worker.policy, proof)
@@ -272,6 +277,7 @@ def test_signed_private_handoff(worker):
         "app",
     ],
 )
+@pytest.mark.usefixtures("signed_comment")
 def test_stale_or_untrusted_handoff(worker, change):
     api = worker.api
     live = api.graph["data"]["repository"]["issue"]

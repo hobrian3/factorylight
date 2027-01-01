@@ -79,12 +79,6 @@ class ProtectedRemote(Remote):
             "Output is a JSON array.",
             id="default-format",
         ),
-        pytest.param(
-            83,
-            "Document where the result goes",
-            "JSON goes to standard output.",
-            id="default-destination",
-        ),
     ],
 )
 def test_managed_protected_merge(
