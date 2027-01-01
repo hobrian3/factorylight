@@ -10,7 +10,7 @@ A target project has separate dependencies and a verification profile.
 Keep candidate code inside isolated verification. Do not run it on the host.
 An installed CLI alone does not provide source files, build scripts or contributor dependencies.
 Install a trusted CLI separately before self-verification. Do not install the candidate as its own verifier.
-For the [published v0.22.0 CLI](onboarding.md#installation), use source revision `fe9779866443b65efbbb77ec9b994dddcf48f7ab`.
+For the [published v0.23.0 CLI](onboarding.md#installation), use source revision `99049acfbebff3d394c6aa995bbb2283d5034273`.
 
 | Goal | Command or guide | Docker |
 |---|---|---|

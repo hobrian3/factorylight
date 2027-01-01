@@ -6,12 +6,15 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 
 import pytest
 
-from software_factory.agents import pi
+from software_factory import manager_control
+from software_factory.agents import loopback, pi, process
 from software_factory.agents.reviewer import ReviewInput
 from software_factory.agents.roles import REVIEWERS
+from software_factory.execution import drafts
 from software_factory.issue_delivery import Grant, resolve
 from software_factory.review_result import ReviewResult
 
@@ -58,7 +61,7 @@ def encode(events):
 )
 def test_stream(bad):
     events = stream("physical-test", json.dumps(PASS))
-    assert pi.response(encode(events), "physical-test") == (
+    assert loopback.response(encode(events), "physical-test") == (
         json.dumps(PASS).encode(),
         None,
     )
@@ -79,7 +82,7 @@ def test_stream(bad):
     if bad == "oversized":
         events *= 500
     with pytest.raises(ValueError):
-        pi.response(encode(events), "physical-test")
+        loopback.response(encode(events), "physical-test")
 
 
 def grant(**kwargs):
@@ -119,13 +122,111 @@ def test_profile():
     assert resolve(g, 10).reviewer.model_dump() == BINDING
 
 
+def test_issue_override_is_local_even_with_publication_enabled():
+    policy = grant(
+        publish=True,
+        merge=True,
+        agents={"planner": {"agent": "copilot", "model": "plan"}},
+        issue_agents={"11": {"reviewer": BINDING}},
+    )
+    default = resolve(policy, 10)
+    local = resolve(policy, 11)
+    assert default.local_reason is None
+    assert local.planner == default.planner and local.implementer == default.implementer
+    assert local.reviewer.model_dump() == BINDING
+    assert local.local_reason == "Local Pi review only. Publication prohibited"
+    assert REVIEWERS[local.reviewer.agent] is pi.PiReviewer
+    assert all(
+        role.model == "legacy" and role.agent == "codex"
+        for _, role in resolve(grant(model="legacy"), 11)
+    )
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"planner": BINDING},
+        {"implementer": BINDING},
+        {"reviewer": {"agent": "pi", "model": "plain"}},
+        {"reviewer": BINDING | {"model": "a" * 129}},
+        {"reviewer": BINDING | {"agent": "codex"}},
+    ],
+)
+def test_invalid_issue_override(override):
+    with pytest.raises(ValueError):
+        grant(issue_agents={"11": override})
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"review_agent": "pi"},
+        {"review_profile": "plain"},
+        {"reviews": [{"provider": "pi"}]},
+    ],
+)
+def test_local_evidence_blocks_publication(report, tmp_path):
+    with pytest.raises(
+        ValueError, match="Local Pi reviews cannot authorize publication"
+    ):
+        drafts.candidate(SimpleNamespace(report=report), tmp_path)
+
+
+def test_registered_review_dispatch(tmp_path, monkeypatch):
+    model = "X" * 128
+    binding = resolve(
+        grant(agents={"reviewer": BINDING | {"model": model}}), 1
+    ).reviewer
+    approved = {"runtime_version": "1.10.0"}
+    node, cli = tmp_path / "node", tmp_path / "cli.js"
+    monkeypatch.setattr(pi, "runtime", lambda out: (node, cli, 65535, approved))
+    calls = []
+    monkeypatch.setattr(manager_control, "reserve", calls.append)
+
+    def execute(argv, env, root, prompt, timeout):
+        assert calls == ["reviewer"]
+        assert argv[0] == node and argv[3] == cli
+        assert argv[argv.index("--model") + 1] == model
+        assert {"--offline", "--no-tools", "--no-session", "--no-mcp"} <= set(argv)
+        assert env == dict(
+            HOME=str(root),
+            TMPDIR=str(root),
+            PATH=str(node.parent),
+            PI_OFFLINE="1",
+            FACTORY_MODEL=model,
+            FACTORY_COMPLETION="http://127.0.0.1:65535/v1/chat/completions",
+        )
+        assert timeout == 7 and prompt.endswith(b'\n{"test":true}')
+        calls.append(root)
+        (root / "observed").write_text(model)
+        events = stream(model, json.dumps(PASS))
+        events[-3]["message"]["usage"] = dict(input=5, output=2, cacheRead=3)
+        return encode(events)
+
+    monkeypatch.setattr(loopback, "execute", execute)
+    adapter = REVIEWERS[binding.agent]
+    request = SimpleNamespace(model_dump_json=lambda: '{"test":true}')
+    with pytest.raises(ValueError, match="Pi approval changed"):
+        adapter(model, out=tmp_path, approved={}).review(request, 7)
+    assert not calls
+    reviewer = adapter(binding.model, out=tmp_path, approved=approved)
+    assert reviewer.review(request, 7) == json.dumps(PASS).encode()
+    assert reviewer.observed_model == model
+    assert reviewer.usage == dict(
+        input_tokens=5, output_tokens=2, cached_input_tokens=3
+    )
+    assert not calls[1].exists()
+
+
 def test_cancellation(tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
-        pi.execute(
+        process.execute(
             [sys.executable, "-c", "import time;time.sleep(30)"], {}, tmp_path, b"", 0.1
         )
     with pytest.raises(RuntimeError):
-        pi.execute([sys.executable, "-c", "raise SystemExit(2)"], {}, tmp_path, b"", 3)
+        process.execute(
+            [sys.executable, "-c", "raise SystemExit(2)"], {}, tmp_path, b"", 3
+        )
 
 
 @pytest.fixture

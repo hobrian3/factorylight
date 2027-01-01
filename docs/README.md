@@ -2,22 +2,27 @@
 
 # FactoryLight documentation
 
-Use FactoryLight to check a patch against rules you control, inspect the saved diff and reproduce its checks.
-Choose one entry path. Add agents, GitHub delivery and release assessment only when you need them.
+Choose one path. None requires a model account, issue policy, worker or GitHub App.
 
 ## Start with one business rule
 
 | Your starting point | Read this guide | First result |
 | --- | --- | --- |
-| A disposable sample | [Shipping tutorial](getting-started.md) | Observe a project pass, independent failure and correction without a model account |
-| Your existing Git repository | [Repository onboarding](onboarding.md) | Review configuration, prepare images and verify your edits |
-| Ordinary GitHub pull requests | [Read-only PR verification](downstream.md#start-with-read-only-verification) | Check the proposed merge against protected base cases |
+| Disposable shipping example | [Create a sample](getting-started.md) | Catch a missing fee at `$49.99`, correct it and replay the failure offline |
+| Existing repository | [Check one local rule](onboarding.md) | Compare project tests and [independent acceptance](onboarding.md#keep-independent-acceptance-separate) for the same edits |
+| Ordinary pull requests | [Preview read-only GitHub Actions](downstream.md#start-with-read-only-verification) | With owner approval, test the proposed merge against protected base cases |
+
+Local checks need Docker but no GitHub token. Metadata previews need neither.
+The hosted job uses Docker on GitHub-hosted Linux with `contents: read`. Actions usage can incur costs.
+Keep existing CI and branch protections. A pass does not authorize a merge.
 
 ## Installation
 
-[Install the CLI](../README.md#install), then check your [workstation](reference.md#workstation-checks).
-An installed CLI and the reviewed source checkout serve different purposes. Image scripts require source.
-Prepare verification images separately from the CLI.
+- **CLI:** [Verify the published wheel](onboarding.md#installation) and check your [workstation](reference.md#workstation-checks). The latest published release is v0.23.0.
+- **Source:** [Use matching reviewed source](../README.md#install) for image scripts. The v0.24.0 candidate is unpublished. Source documentation can describe features absent from the installed CLI.
+- **Actions:** [Check the reviewed workflow pin](downstream-pilot.md#verify-the-published-pin) independently. A CLI upgrade does not change it.
+
+For other environments:
 
 - [Offline installation](reference.md#offline-installation): transfer the CLI and verify archive checksums.
 - [Offline verification](reference.md#offline-verification): transfer cached images and other check inputs.
@@ -35,16 +40,15 @@ Prepare verification images separately from the CLI.
 
 ## Choose a task
 
-This compatibility section is the **guides** entry. Choose by the action you need, not by internal component names.
+These advanced guides are optional. Review [credentials and permissions](github-delivery.md#choose-an-automation-level) before enabling automation.
+Issue delivery uses a private policy. The separate [ordinary PR controller](downstream-pilot.md) requires a dedicated App and live qualification.
 
 | I want to… | Authoritative guide | What to inspect |
 | --- | --- | --- |
-| Verify local edits | [Repository onboarding](onboarding.md) | The configuration, exact diff and separate acceptance result |
 | Check a business requirement | [Two-requirement example](../examples/spans/README.md) | The intended base failure and passing control |
 | Delegate a change | [Task inputs](reference.md#task-inputs) | Editable paths, independent checks and repair limits |
 | Run several tasks | [Parallel execution](reference.md#parallel-execution) | Conflicting files and ordering |
 | Review a patch | [Review options](reference.md#review-options) | Advisory findings versus required checks and authorized repair |
-| Verify ordinary PRs | [Downstream setup](downstream.md) | Read-only results, not merge authorization |
 | Manage multiple repositories on Linux | [Repository manager](github-delivery.md#linux-repository-manager) | Paused registration, budgets, status and service recovery |
 | Connect issue delivery | [GitHub delivery](github-delivery.md) | Separate grants for execution, PR creation, refresh and merging |
 | Test browser behavior | [Browser checks](reference.md#browser-checks) | Interaction and screenshot expectations |
@@ -56,10 +60,7 @@ This compatibility section is the **guides** entry. Choose by the action you nee
 
 ## Reference
 
-Use the [Operator reference](reference.md) for command syntax, options, defaults, outputs and exit behavior.
-Use [portable verification](reference.md#portable-verification) for profile formats.
-Use [pytest integrity](reference.md#pytest-integrity) for baseline comparison rules.
-Match the documentation and installed CLI to the reviewed [release](https://github.com/hobrian3/factorylight/releases).
+[Operator reference](reference.md) · [Profile formats](reference.md#portable-verification) · [Pytest integrity](reference.md#pytest-integrity) · [Releases](https://github.com/hobrian3/factorylight/releases)
 
 ## Operations
 
@@ -80,10 +81,8 @@ No onboarding path requires publication, a paid model call or changes to release
 
 ## Set up a verification environment
 
-This compatibility entry points to [installation](#installation), [repository onboarding](onboarding.md)
-and the [contributor environment](development.md#set-up-a-laptop).
-A host virtual environment does not populate a verification container.
-Missing Docker or images blocks configured verification. There is no native fallback.
+See [installation](#installation), [repository onboarding](onboarding.md) or [contributor setup](development.md#set-up-a-laptop).
+Host packages cannot replace missing Docker images. There is no native fallback.
 
 ## Read the evidence
 

@@ -47,7 +47,7 @@ requirement = "Check that example commands, arguments and expected output agree 
 [release]
 guide = "docs/reference.md"
 heading = "## Offline installation"
-version = "0.22.0"
+version = "0.23.0"
 archives = ["software-factory-VERSION-offline-linux-amd64.tar.gz", "software-factory-VERSION-offline-macos-arm64.tar.gz"]
 
 [[interfaces]]

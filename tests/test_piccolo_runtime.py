@@ -9,7 +9,7 @@ import test_pi
 from test_pi import pi_endpoint as pi_endpoint
 
 from software_factory import manager_control
-from software_factory.agents import pi, piccolo
+from software_factory.agents import loopback, piccolo
 from software_factory.agents.reviewer import ReviewInput
 from software_factory.models import Proposal, Request, Task
 from software_factory.review_result import ReviewResult
@@ -41,7 +41,7 @@ def node_profile(tmp_path):
     generation = tmp_path / "generation"
     generation.mkdir(mode=0o700)
     bundle = generation / "bundle"
-    package = bundle / "node_modules" / pi.PACKAGE
+    package = bundle / "node_modules" / loopback.PACKAGE
     cli = package / "dist/bundle/cli.js"
     cli.parent.mkdir(parents=True)
     cli.write_text("fixture")
@@ -51,8 +51,8 @@ def node_profile(tmp_path):
     (package / "package.json").write_text(
         json.dumps(
             dict(
-                name=pi.PACKAGE,
-                version=pi.VERSION,
+                name=loopback.PACKAGE,
+                version=loopback.VERSION,
                 piConfig=dict(name="piccolo", configDir=".piccolo"),
             )
         )
@@ -149,7 +149,7 @@ def test_roles(tmp_path, pinned, monkeypatch):
         (root / "observed").write_text(MODEL)
         return test_pi.encode(test_pi.stream(MODEL, json.dumps(replies.pop())))
 
-    monkeypatch.setattr(pi, "execute", execute)
+    monkeypatch.setattr(loopback, "execute", execute)
     exercise(tmp_path, monkeypatch, replies.append)
 
 
@@ -241,7 +241,7 @@ def test_rejects_invalid_inputs_and_output(tmp_path, pinned, monkeypatch):
         (root / "observed").write_text(MODEL)
         return test_pi.encode(test_pi.stream(MODEL, replies.pop()))
 
-    monkeypatch.setattr(pi, "execute", execute)
+    monkeypatch.setattr(loopback, "execute", execute)
     for _ in range(len(replies)):
         with pytest.raises(ValueError) as error:
             session.invoke("Plan", Task, 10)
@@ -251,7 +251,7 @@ def test_rejects_invalid_inputs_and_output(tmp_path, pinned, monkeypatch):
     def expire(*args):
         raise subprocess.TimeoutExpired("piccolo", 10)
 
-    monkeypatch.setattr(pi, "execute", expire)
+    monkeypatch.setattr(loopback, "execute", expire)
     with pytest.raises(subprocess.TimeoutExpired):
         session.invoke("Plan", Task, 10)
     assert charges == ["planner"] * 4

@@ -4,6 +4,7 @@ import ast
 import json
 import posixpath
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -167,6 +168,22 @@ def test_reusable_demo(tmp_path):
         assert subprocess.run(["sh", setup]).returncode == 1
 
 
+@pytest.mark.parametrize("name", ["README.md", "docs/README.md"])
+def test_first_paths_precede_installation(name):
+    guide = ROOT / name
+    text = guide.read_text()
+    start = text.split("## Install", 1)[0]
+    links = re.findall(r"\]\(([^):\s]+)\)", start)
+    prefix = "docs/" if guide.parent == ROOT else ""
+    for path in (
+        "getting-started.md",
+        "onboarding.md",
+        "downstream.md#start-with-read-only-verification",
+    ):
+        assert prefix + path in links
+    assert "#local-issue-review-with-pi" not in text
+
+
 def test_install_choices_and_offline_transfer():
     readme = (ROOT / "README.md").read_text()
     assert "docs/reference.md#offline-installation" in readme
@@ -208,6 +225,102 @@ def test_install_choices_and_offline_transfer():
     assert 'factory status --out "$state"' in reference
 
 
+def test_offline_checksum_failure_stops_before_extraction(tmp_path):
+    reference = (ROOT / "docs/reference.md").read_text()
+    archive = "software-factory-0.23.0-offline-linux-amd64.tar.gz"
+    (tmp_path / archive).touch()
+    (tmp_path / "SHA256SUMS").write_text(f"{'0' * 64}  {archive}\n")
+    stubs = r"""
+    tar() { echo extraction >> calls; return 1; }
+    docker() { echo load >> calls; return 1; }
+    uv() { echo uv >> calls; return 1; }
+    sha256sum() { echo "$FACTORY_OFFLINE/$UV_OFFLINE" >> calls; return 1; }
+    """
+    for section in ("## Offline installation", "### Disconnected image load"):
+        block = reference.split(section, 1)[1].split("```sh\n", 1)[1].split("```", 1)[0]
+        result = subprocess.run(
+            ["/bin/sh"],
+            input=stubs + block,
+            cwd=tmp_path,
+            text=True,
+            env={"PATH": "/usr/bin:/bin", "FACTORY_OFFLINE": "1", "UV_OFFLINE": "1"},
+        )
+        assert result.returncode != 0
+        assert (tmp_path / "calls").read_text() == "1/1\n"
+        (tmp_path / "calls").unlink()
+
+
+@pytest.mark.parametrize(
+    "scenario, diagnostic",
+    [
+        ("ready", ""),
+        ("missing", "transfer python:3.12-slim"),
+        ("import", "pytest"),
+        ("connected", ""),
+    ],
+)
+def test_shipping_preparation(tmp_path, scenario, diagnostic):
+    guide = (ROOT / "docs/getting-started.md").read_text().split("## 2.")[0]
+    offline, connected = guide.split("### Connected preparation")
+    connected, shared = connected.split("### Local checks")
+    blocks = re.findall(
+        r"```sh\n(.*?)```",
+        (connected if scenario == "connected" else offline) + shared,
+        re.S,
+    )
+    # No executable search path. Only the documented local operations may succeed.
+    stubs = r"""
+    record() { echo "$FACTORY_OFFLINE/$UV_OFFLINE $*" >> calls; }
+    factory() { record factory "$@"; [ "$*" = --help ]; }
+    docker() {
+        record docker "$@"
+        case "$*" in
+            'image inspect python:3.12-slim') [ "$scenario" != missing ] && [ "$prepared" = yes ] ;;
+            'image inspect software-factory-python:local') return 0 ;;
+            'pull python:3.12-slim') [ "$scenario" = connected ] ;;
+            'run --rm --pull=never --network=none '*) [ "$scenario" != import ] ;;
+            *) return 99 ;;
+        esac
+    }
+    sh() { record sh "$@"; [ "$scenario:$*" = connected:scripts/build-python-image.sh ]; }
+    """
+    online = scenario == "connected"
+    result = subprocess.run(
+        ["/bin/sh", "-eu"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": "",
+            "scenario": scenario,
+            "prepared": "no" if online else "yes",
+            "FACTORY_OFFLINE": "0" if online else "1",
+            "UV_OFFLINE": "0" if online else "1",
+        },
+        input=stubs + "\nprepared=yes\n".join(blocks),
+    )
+    assert result.returncode == int(bool(diagnostic)), result.stderr
+    assert diagnostic in result.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    if online:
+        assert calls[:3] == [
+            "0/0 docker image inspect python:3.12-slim",
+            "0/0 docker pull python:3.12-slim",
+            "0/0 sh scripts/build-python-image.sh",
+        ]
+        calls = calls[3:]
+    assert calls[:2] == [
+        "1/1 factory --help",
+        "1/1 docker image inspect python:3.12-slim",
+    ]
+    if scenario == "missing":
+        assert len(calls) == 2
+    else:
+        assert len(calls) == 4
+        assert calls[2] == "1/1 docker image inspect software-factory-python:local"
+        assert calls[3].startswith("1/1 docker run --rm --pull=never --network=none ")
+
+
 def public_paths(group, prefix=""):
     for name, command in getattr(group, "commands", {}).items():
         if not command.hidden:
@@ -244,14 +357,15 @@ def test_issue_role_guide():
     from software_factory.agents.roles import ROLES
     from software_factory.issue_delivery import Grant
 
-    guide = (
-        (ROOT / "docs/reference.md")
-        .read_text()
-        .split("### Local issue review with Pi")[1]
-    )
+    guide = (ROOT / "docs/reference.md").read_text()
+    catalog = guide.split("### Issue agents")[1].split("### ")[0]
     for name, roles in ROLES.items():
-        assert f"| {name} | {', '.join(roles)} |" in guide
-    fragment = tomllib.loads(guide.split("```toml")[1].split("```")[0])
+        assert f"| {name} | {', '.join(roles)} |" in catalog
+    compatibility = guide.split("### Local issue review with Pi")[1].split("### ")[0]
+    assert "Deprecated" in compatibility
+    assert "fresh authorization" in compatibility
+    assert "never substitutes providers" in compatibility
+    fragment = tomllib.loads(compatibility.split("```toml")[1].split("```")[0])
     parsed = Grant(
         host="github.com",
         target="a/b",
@@ -264,7 +378,9 @@ def test_issue_role_guide():
         acceptance_criteria=["correct"],
         **fragment,
     )
+    assert parsed.agents.reviewer.agent == "pi"
     assert parsed.agents.reviewer.profile == "plain"
+    assert not (parsed.publish or parsed.merge)
 
 
 def test_operator_guides():
@@ -489,6 +605,8 @@ def test_rebranded_guides_preserve_historical_anchors(path, anchor):
 
 
 def test_published_baseline_is_not_labeled_unpublished():
+    policy = tomllib.loads((ROOT / ".factory/maintenance.toml").read_text())
+    published = policy["release"]["version"]
     for name in (
         "README.md",
         "docs/README.md",
@@ -497,3 +615,6 @@ def test_published_baseline_is_not_labeled_unpublished():
     ):
         text = (ROOT / name).read_text()
         assert not stale_publication_claim(text, "0.21.2"), name
+        assert not stale_publication_claim(text, published), name
+        if name.endswith("README.md"):
+            assert f"v{published}" in text, name

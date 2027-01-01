@@ -10,30 +10,53 @@ Use [repository onboarding](onboarding.md) for an existing project instead.
 Use a POSIX shell, Git with a commit identity, Python 3.12+, uv and a local Linux Docker daemon.
 Complete the [workstation checks](reference.md#workstation-checks), including Docker resource limits.
 Use one shell throughout. The commands create disposable files, Git commits and private run state.
-Image preparation needs approved network access or cached dependencies. Verification uses cached images without a model.
+Choose **one** preparation path. Keep the trusted CLI outside the sample. Stop on any preparation error.
 
-**Installed CLI:** run `factory --help`. Keep that trusted installation outside the sample repository.
-Use a matching, reviewed source checkout for the image build scripts. An installed wheel does not include that checkout.
-For [v0.22.0](https://github.com/hobrian3/factorylight/releases/tag/v0.22.0), use source revision `fe9779866443b65efbbb77ec9b994dddcf48f7ab`.
-Follow the [checkout steps](../README.md#install) even if you already installed the [published wheel](onboarding.md#installation).
+### Disconnected preparation
 
-**Source installation:** follow [Install](../README.md#install), then return here at the reviewed FactoryLight checkout root.
-For disconnected setup, use [offline installation](reference.md#offline-installation) and [image transfer](reference.md#offline-verification) first.
+Before disconnection, arrange the [CLI bundle and prerequisites](reference.md#offline-installation) and [approved image and source transfer](reference.md#connected-preparation).
+On the isolated host, follow [offline installation](reference.md#offline-installation), then [load the verified images](reference.md#disconnected-image-load).
+Keep that shell open. Skip connected preparation and go directly to [local checks](#local-checks).
 
-Start a child shell to contain environment changes. Exit it only after the final inspection.
+### Connected preparation
+
+In a dedicated shell, [verify and install the published wheel](onboarding.md#installation) unless already installed.
+Use the [matching reviewed checkout](../README.md#install) for the build script or source installation.
+From the **FactoryLight source root**, with approved registry and package access, run:
 
 ```sh
-sh
-unset FACTORY_HOME FACTORY_OFFLINE UV_OFFLINE PYTHONPATH PYTHONHOME
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
-factory --help
-docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
-sh scripts/build-python-image.sh
+(
+  set -eu
+  docker image inspect python:3.12-slim >/dev/null || docker pull python:3.12-slim
+  sh scripts/build-python-image.sh
+)
 ```
 
-These commands start at the **FactoryLight source root**, not the sample target.
-The build prepares `software-factory-python:local` with locked pytest and Ruff dependencies.
-The independent check uses `python:3.12-slim`. Both images must remain available for replay.
+### Local checks
+
+Both paths resume here. These checks use local resources only. Keep both images for replay.
+
+```sh
+export FACTORY_OFFLINE=1 UV_OFFLINE=1
+unset FACTORY_HOME PYTHONPATH PYTHONHOME GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+(
+  set -eu
+  factory --help >/dev/null || { echo 'Restore the verified CLI and check PATH.' >&2; exit 1; }
+  for image in python:3.12-slim software-factory-python:local; do
+    docker image inspect "$image" >/dev/null || {
+      echo "Check the local daemon or transfer $image from the connected host." >&2
+      exit 1
+    }
+  done
+  docker run --rm --pull=never --network=none --read-only --user=65534 --cap-drop=ALL \
+    software-factory-python:local python -B -c 'import pytest' || {
+    echo 'Rebuild the preset with pytest on the connected host and transfer it again.' >&2
+    exit 1
+  }
+)
+```
+
+Continue to step 2 only after success. The preset runs project tests. `python:3.12-slim` runs independent acceptance.
 A host virtual environment does not supply container dependencies.
 For extra libraries, use a [locked dependency image](managed-dependencies.md) or the [invoice example](../examples/invoices/README.md).
 Never mount credentials or execute untrusted project setup on the host.

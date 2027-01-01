@@ -2,9 +2,9 @@
 
 A developer opens a normal PR. The team keeps its tools and existing CI.
 One read-only job tests a synthetic merge against the application's approved inputs.
-No issue, label, agent, local worker, model key or service is required.
-Start with [installation and local onboarding](onboarding.md) if the CLI is not ready.
-This page is the canonical ordinary PR CI guide.
+No issue, label, agent, local worker, model key or GitHub App is required.
+[Install the CLI](onboarding.md#installation) for local preview and generation. Skip local project onboarding.
+The preview needs no Docker or GitHub credentials. The hosted job needs Docker and `contents: read`.
 The [separate qualification pilot](downstream-pilot.md) covers GitHub enforcement and the optional controller.
 A green job alone never grants merge permission. No live downstream qualification is claimed here.
 
@@ -33,7 +33,7 @@ factory onboard --repo . --github-ci
 ```
 
 4. [Confirm the published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin).
-   Installing the [v0.22.0 CLI](onboarding.md#installation) does not replace this reviewed workflow pin.
+   Installing the [v0.23.0 CLI](onboarding.md#installation) does not replace this reviewed workflow pin.
    Replace `main` below if necessary. Review the generated diff before adoption.
 
 ```sh
