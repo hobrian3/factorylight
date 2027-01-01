@@ -52,11 +52,12 @@ Use Git, Python 3.12+, [uv](https://docs.astral.sh/uv/) and a POSIX shell.
 Check [workstation requirements](docs/reference.md#workstation-checks) before local verification.
 Metadata previews need no Docker. Verification requires a local Linux Docker daemon and prepared images. FactoryLight does not pull missing images automatically.
 
-- **Installed CLI:** [Verify and install the latest published wheel](docs/onboarding.md#installation), [v0.23.0](https://github.com/hobrian3/factorylight/releases/tag/v0.23.0). For an existing installation, check its version against the installation record. Use matching documentation.
+- **Disconnected:** Skip the connected commands below. Use [offline installation](docs/reference.md#offline-installation) and [verified image transfer](docs/reference.md#offline-verification). Resume at [local shipping checks](docs/getting-started.md#local-checks) or [repository inspection](docs/onboarding.md#inspect-a-committed-python-repository).
+- **Connected CLI:** [Verify and install the latest published wheel](docs/onboarding.md#installation), [v0.23.0](https://github.com/hobrian3/factorylight/releases/tag/v0.23.0). For an existing installation, check its version against the installation record. Use matching documentation.
 - **Source checkout:** Image scripts and examples need matching reviewed source. The v0.24.0 candidate is unpublished. Do not assume the published CLI includes newer source features.
 - **Actions pin:** Review the [workflow commit](docs/downstream-pilot.md#verify-the-published-pin) separately. Installing a CLI does not update the caller or its verifier.
 
-For v0.23.0 scripts or a source installation, review this checkout outside the candidate repository:
+**Connected only.** For v0.23.0 scripts or a source installation, review this checkout outside the candidate repository:
 
 ```sh
 git clone https://github.com/hobrian3/factorylight.git
@@ -72,7 +73,6 @@ export PATH="$(uv tool dir --bin):$PATH"
 factory --help
 ```
 
-For disconnected work, transfer the [offline installer](docs/reference.md#offline-installation) and [verification images](docs/reference.md#offline-verification) separately.
 See [upgrades and rollback](docs/reference.md#upgrades-and-rollback) before replacing an installation.
 
 <a id="built-for-controlled-autonomy"></a>

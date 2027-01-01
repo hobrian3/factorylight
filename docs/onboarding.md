@@ -17,7 +17,9 @@ Verification also needs a local Linux Docker daemon with resource controls.
 Check the [tested environments and workstation requirements](reference.md#workstation-checks).
 A successful installer does not prove Docker or application compatibility.
 
-Download the wheel and checksums from the same release into a fresh directory.
+**Disconnected:** Skip the wheel commands. Use the matching [offline installation bundle](reference.md#offline-installation) and [transfer the repository, trusted checks and images](reference.md#offline-verification). Keep both offline flags set. Resume at [repository inspection](#inspect-a-committed-python-repository). Use only a complete local checkout without lazy fetches or network hooks.
+
+**Connected:** Download the wheel and checksums from the same release into a fresh directory.
 This command downloads public files. It does not execute project code.
 
 ```sh
@@ -66,9 +68,6 @@ Skills are optional. Install their links explicitly with `factory skills install
 
 For source installation, follow the [reviewed checkout and installation steps](../README.md#install).
 Use [development setup](development.md#set-up-a-laptop) to work on FactoryLight itself.
-For disconnected installation, use the matching archive and [offline procedure](reference.md#offline-installation).
-Offline archives exclude Docker, project images and Node.
-Provision [verification images separately](reference.md#offline-verification).
 
 ## Inspect a committed Python repository
 
@@ -91,7 +90,7 @@ Review `suggested_checks`, `commands` and `limitations` against the real project
 Discovery cannot establish that a suggested command supplies adequate acceptance.
 
 For Python presets, provision `software-factory-python:local` through your trusted image process.
-The [reviewed source script](../scripts/build-python-image.sh) builds that image.
+Only on a connected preparation host, use the [reviewed source script](../scripts/build-python-image.sh) to build that image.
 Run it from the FactoryLight source checkout, not from the target repository.
 It needs the approved Python base image and package access during the build.
 A project with additional imports needs its own image or [managed preparation](managed-dependencies.md).

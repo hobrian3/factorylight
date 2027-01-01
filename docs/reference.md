@@ -942,7 +942,9 @@ For `factory eval review` with `--suite maintenance`, use a [private approval an
 
 The [offline CLI archive](#offline-installation) supplies Python wheels. Verification needs Docker and the check images. The following Linux smoke test needs no model or credentials. Live Codex or Copilot use separately requires provider access and authentication.
 
-**Connected preparation.** Use a trusted checkout and a machine matching the destination architecture. From the Factory root, prepare the demo, Python preset and [invoice](../examples/invoices/README.md) images. Use a new transfer directory.
+### Connected preparation
+
+On a connected Linux host matching the destination architecture, use the clean [reviewed checkout](../README.md#install) for your release. Prepare the shipping and [invoice](../examples/invoices/README.md) images with approved package access. Stop on any error.
 
 ```sh
 docker pull python:3.12-slim
@@ -950,22 +952,27 @@ sh scripts/build-python-image.sh
 sh examples/invoices/build-image.sh
 transfer="$(mktemp -d)"
 docker image save -o "$transfer/check-images.tar" python:3.12-slim software-factory-python:local invoices-check:local
-(cd "$transfer" && sha256sum check-images.tar >check-images.tar.sha256)
+git archive --prefix=factorylight/ -o "$transfer/source.tar" HEAD
+(cd "$transfer" && sha256sum check-images.tar >check-images.tar.sha256 && sha256sum source.tar >source.tar.sha256)
 echo "$transfer"
 ```
 
-Transfer both files and the reviewed checkout through approved channels. Authenticate the checksum separately. Include any additional images named by your profile. Browser checks also need the [browser image](#browser-checks).
+Transfer both archives and their manifests through approved channels. Authenticate the manifests separately. For downstream work, also transfer the complete committed repository (including Git objects), trusted inputs and every profile image with its dependencies. Verify their approved checksums before use. Browser checks need the [browser image](#browser-checks).
 
-**Disconnected machine.** Install the CLI separately. From the transfer directory run the following with the local Linux Docker daemon ready. Loading restores the saved tags, so check for conflicts first. Stop if verification fails.
+### Disconnected image load
+
+Complete [offline installation](#offline-installation) first. Keep both offline flags set. Use a fresh transfer directory and a local Linux Docker socket. Loading restores saved tags. Check for conflicts first. Stop on any error and request a new verified transfer from the connected host.
 
 ```sh
-sha256sum -c check-images.tar.sha256 && docker image load -i check-images.tar
+sha256sum -c source.tar.sha256 && tar -xf source.tar &&
+  sha256sum -c check-images.tar.sha256 && docker image load -i check-images.tar
 ```
 
-Then from the transferred Factory root run the smoke test below. It uses a new target and private state. Git needs a configured commit identity.
+For shipping, [resume at the local checks](getting-started.md#local-checks). For an existing project, [inspect the transferred repository](onboarding.md#inspect-a-committed-python-repository).
+
+**Optional invoice smoke test.** From the extracted `factorylight/` directory, use a new target and private state. Git needs a configured commit identity.
 
 ```sh
-export FACTORY_OFFLINE=1
 lab="$(mktemp -d)"
 export FACTORY_HOME="$lab/history"
 cp -R examples/invoices "$lab/target"
@@ -993,10 +1000,16 @@ An unreleased checkout may document features missing from the stable CLI.
 | Linux x86_64 | `software-factory-VERSION-offline-linux-amd64.tar.gz` |
 | Native Apple Silicon | `software-factory-VERSION-offline-macos-arm64.tar.gz` |
 
-In a new directory containing just those two downloads, verify the checksum
-before extracting. Stop on any mismatch.
+On the disconnected host, start a dedicated shell. Disable external access and use only local Git and Docker settings.
+Use a fully qualified local hostname (for example, `offline.example.invalid`) or a local-only resolver.
+Git can otherwise attempt DNS to infer an email domain during local snapshot creation, even with a configured commit identity.
+The flags suppress update checks and uv downloads, not arbitrary network traffic. Do not run update, provider or GitHub commands.
+
+In a new directory containing just the archive and authenticated manifest, verify before extracting.
+Stop on any error. Request missing prerequisites or replacement files from the connected host.
 
 ```sh
+export FACTORY_OFFLINE=1 UV_OFFLINE=1
 (
   set -eu
   set -- software-factory-*-offline-*.tar.gz
@@ -1006,11 +1019,11 @@ before extracting. Stop on any mismatch.
       sha256sum -c -
     else
       shasum -a 256 -c -
-    fi
-  tar -xzf "$1"
-  cd software-factory-offline
+    fi || exit 1
+  tar -xzf "$1" || exit 1
+  cd software-factory-offline || exit 1
   ./install.sh
-)
+) && bin=$(uv tool dir --bin) && export PATH="$bin:$PATH"
 ```
 
 For an existing installation, follow [upgrades and rollback](#upgrades-and-rollback). The offline CLI archive excludes Docker and project images. Follow [offline verification](#offline-verification) for those.
