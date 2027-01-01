@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from .. import manager_control
 from ..harness.requirements import unique_object
 from .base import StructuredImplementation
-from .pi import execute
+from .process import execute
 from .reviewer import StructuredReview
 
 _ROLES = ("planner", "implementer", "reviewer")

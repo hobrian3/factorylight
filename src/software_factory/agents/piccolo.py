@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ..github import read_private
 from ..harness.requirements import unique_object
-from . import pi
+from . import loopback
 from .base import StructuredImplementation
 from .reviewer import StructuredReview
 
@@ -77,7 +77,7 @@ def runtime(out: Path) -> dict:
         node = Path(settings["node"])
         port = settings["port"]
         bundle = generation / "bundle"
-        package = bundle / "node_modules" / pi.PACKAGE
+        package = bundle / "node_modules" / loopback.PACKAGE
         cli = package / "dist/bundle/cli.js"
         if (
             profile.parent.is_symlink()
@@ -108,8 +108,8 @@ def runtime(out: Path) -> dict:
             or manifest["source"]["dirty"] is not False
             or app["name"] != "piccolo"
             or app["version"] != VERSION
-            or engine["name"] != pi.PACKAGE
-            or engine["version"] != pi.VERSION
+            or engine["name"] != loopback.PACKAGE
+            or engine["version"] != loopback.VERSION
             or engine["piConfig"] != {"name": "piccolo", "configDir": ".piccolo"}
             or manifest["hashes"]["bundle"] != settings["bundle_sha256"]
             or _bundle_digest(bundle) != settings["bundle_sha256"]
@@ -140,10 +140,10 @@ def runtime(out: Path) -> dict:
 
 
 def valid_model(model):
-    return isinstance(model, str) and pi.valid_model(model)
+    return isinstance(model, str) and loopback.valid_model(model)
 
 
-class PiccoloSession(pi.LoopbackSession):
+class PiccoloSession(loopback.LoopbackSession):
     role = "planner"
 
     def invoke(self, prompt, contract, timeout):

@@ -1165,6 +1165,7 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
+The v0.24.0 candidate permits direct replay from v0.23.0 only with matching evidence and environment. It does not accept v0.22.0 runs or extend legacy mapping support.
 The v0.23.0 installer gate tests only direct replay from v0.22.0. It does not extend legacy mapping support.
 The v0.22.0 installer gate qualifies the explicit v0.21.2-to-v0.22.0 replay transition.
 It checks unchanged historical state, matching replay and rollback with the audited harness and verifier fingerprints.
@@ -1289,6 +1290,17 @@ The timeout defaults to 600 seconds. Execution, stale PR revalidation and pausin
 ### Issue agents
 
 [Select a planner, implementer and reviewer](github-delivery.md#issue-agents) for a repository or one issue.
+Registration lists capabilities, not permissions or recommendations.
+
+| Issue role | Adapters |
+| --- | --- |
+| planner | codex, copilot, external, piccolo |
+| implementer | codex, copilot, external, piccolo |
+| reviewer | codex, copilot, pi, external, piccolo |
+
+An [operator plan](github-delivery.md#supply-an-exact-issue-plan) replaces one planning session. It is not an adapter.
+Any [external harness](github-delivery.md#connect-a-trusted-coding-harness) or [Piccolo role](#local-issue-roles-with-piccolo) restricts the run to local execution, verification and review.
+The [plain Pi reviewer](#local-issue-review-with-pi) remains for deprecated compatibility only. None of these local-only runs permits publication or merging.
 
 ### Daily operation
 
@@ -1376,19 +1388,13 @@ A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and 
 
 ### Local issue review with Pi
 
-**Deprecated for new policies in v0.18.0.** Existing `pi` bindings still require the pinned runtime and local endpoint below. No other adapter has demonstrated equivalent loopback isolation and model confirmation. Keep that runtime for existing work. For new work, choose a reviewer only after approving its data access and credentials. Change the external policy and obtain fresh authorization. Factory never substitutes providers or promotes a previous local review. Historical verification replay needs no running reviewer.
+**Compatibility only. Deprecated for new policies in v0.18.0.** Plain `pi` can only review local GitHub issue deliveries. Keep publication and merge disabled. No Pi-reviewed run can be promoted later. Repairs reuse the implementation binding. Other roles retain their own data access.
 
-| Issue role | Adapters |
-| --- | --- |
-| planner | codex, copilot, external, piccolo |
-| implementer | codex, copilot, external, piccolo |
-| reviewer | codex, copilot, pi, external, piccolo |
+**To migrate:** Pause intake and reconcile outstanding grants. Review the replacement's runtime, model, credentials and data access. Explicitly change the reviewer binding in the private policy, including affected issue overrides. Preview the revised policy and obtain fresh authorization before new work. Factory never substitutes providers or transfers prior reviews or approvals. [Piccolo](#local-issue-roles-with-piccolo) and [external roles](github-delivery.md#connect-a-trusted-coding-harness) are distinct bindings, not automatic replacements.
 
-An [operator plan](github-delivery.md#supply-an-exact-issue-plan) replaces one planning session. It is not an adapter. An [external harness](github-delivery.md#connect-a-trusted-coding-harness) in any role restricts the run to local execution, verification and review. It cannot authorize publication.
+**To recover an existing binding:** Restore its approved runtime and endpoint. Historical verification replay needs no running reviewer.
 
-Repairs reuse the implementation binding. Pi is optional and restricted to local review of GitHub issue deliveries. Keep publication and merge disabled. No Pi-reviewed run can be promoted later. Other roles still send data under their existing policies.
-
-Use an operator-controlled Node installation on PATH (tested with Node 24.22.1) and a trusted loopback OpenAI-compatible server at `http://127.0.0.1:PORT/v1/chat/completions` that accepts an inert local key. Protect the port from other users. The following optional one-time setup assumes an absolute private FACTORY_HOME outside every checkout and an approved npm source. Use an unused directory, and set the port to your own endpoint.
+Use an operator-controlled Node installation on PATH (tested with Node 24.22.1) and a trusted loopback OpenAI-compatible server at `http://127.0.0.1:PORT/v1/chat/completions` that accepts an inert local key. Protect the port from other users. This recovery example assumes an absolute private FACTORY_HOME outside every checkout and an approved npm source. Use an unused directory and the previously approved port.
 
 ```sh
 umask 077
@@ -1397,7 +1403,7 @@ npm install --prefix "$FACTORY_HOME/pi" --ignore-scripts --save-exact @earendil-
 printf 'port = 8080\n' > "$FACTORY_HOME/pi/plain.toml"
 ```
 
-Replace the agents table in your external policy with this example. Replace the exact model ID with one approved locally. For an issue override set the same complete reviewer binding in the appropriate issue_agents table.
+Compare the existing policy with this historical example. Check the complete reviewer binding and exact approved model ID, including any `issue_agents` override.
 
 ```toml
 [agents]
@@ -1413,7 +1419,7 @@ factory inspect "$RUN_ID"
 FACTORY_OFFLINE=1 factory replay "$RUN_ID"
 ```
 
-Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. Pause intake and reconcile outstanding grants before restoring the previous reviewer for new work.
+Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. A rollback to a previous reviewer for new work also requires fresh authorization.
 
 ### Local issue roles with Piccolo
 

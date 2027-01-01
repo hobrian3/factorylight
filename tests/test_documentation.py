@@ -167,6 +167,22 @@ def test_reusable_demo(tmp_path):
         assert subprocess.run(["sh", setup]).returncode == 1
 
 
+@pytest.mark.parametrize("name", ["README.md", "docs/README.md"])
+def test_first_paths_precede_installation(name):
+    guide = ROOT / name
+    text = guide.read_text()
+    start = text.split("## Install", 1)[0]
+    links = re.findall(r"\]\(([^):\s]+)\)", start)
+    prefix = "docs/" if guide.parent == ROOT else ""
+    for path in (
+        "getting-started.md",
+        "onboarding.md",
+        "downstream.md#start-with-read-only-verification",
+    ):
+        assert prefix + path in links
+    assert "#local-issue-review-with-pi" not in text
+
+
 def test_install_choices_and_offline_transfer():
     readme = (ROOT / "README.md").read_text()
     assert "docs/reference.md#offline-installation" in readme
@@ -244,14 +260,15 @@ def test_issue_role_guide():
     from software_factory.agents.roles import ROLES
     from software_factory.issue_delivery import Grant
 
-    guide = (
-        (ROOT / "docs/reference.md")
-        .read_text()
-        .split("### Local issue review with Pi")[1]
-    )
+    guide = (ROOT / "docs/reference.md").read_text()
+    catalog = guide.split("### Issue agents")[1].split("### ")[0]
     for name, roles in ROLES.items():
-        assert f"| {name} | {', '.join(roles)} |" in guide
-    fragment = tomllib.loads(guide.split("```toml")[1].split("```")[0])
+        assert f"| {name} | {', '.join(roles)} |" in catalog
+    compatibility = guide.split("### Local issue review with Pi")[1].split("### ")[0]
+    assert "Deprecated" in compatibility
+    assert "fresh authorization" in compatibility
+    assert "never substitutes providers" in compatibility
+    fragment = tomllib.loads(compatibility.split("```toml")[1].split("```")[0])
     parsed = Grant(
         host="github.com",
         target="a/b",
@@ -264,7 +281,9 @@ def test_issue_role_guide():
         acceptance_criteria=["correct"],
         **fragment,
     )
+    assert parsed.agents.reviewer.agent == "pi"
     assert parsed.agents.reviewer.profile == "plain"
+    assert not (parsed.publish or parsed.merge)
 
 
 def test_operator_guides():
@@ -489,6 +508,8 @@ def test_rebranded_guides_preserve_historical_anchors(path, anchor):
 
 
 def test_published_baseline_is_not_labeled_unpublished():
+    policy = tomllib.loads((ROOT / ".factory/maintenance.toml").read_text())
+    published = policy["release"]["version"]
     for name in (
         "README.md",
         "docs/README.md",
@@ -497,3 +518,6 @@ def test_published_baseline_is_not_labeled_unpublished():
     ):
         text = (ROOT / name).read_text()
         assert not stale_publication_claim(text, "0.21.2"), name
+        assert not stale_publication_claim(text, published), name
+        if name.endswith("README.md"):
+            assert f"v{published}" in text, name

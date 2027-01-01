@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/factorylight/releases) for published assets.
 
+## v0.24.0 — Independent verification and simpler local adapters
+
+- Start with one business rule in a disposable example, an existing checkout or a read-only GitHub check.
+- Separate shared process and loopback handling from the deprecated Pi issue reviewer. Keep existing Pi policies and local-only delivery restrictions.
+- See the [draft release notes](.github/releases/v0.24.0.md) for migration and verification limits.
+
 ## v0.23.0 — Multi-repository worker management
 
 - Register isolated repositories with `factory manager` and monitor them from one Linux user service.

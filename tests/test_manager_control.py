@@ -10,7 +10,7 @@ from test_issue_delivery import planning_policy as planning_policy
 
 from software_factory import manager, observations
 from software_factory import manager_control as control
-from software_factory.agents import pi
+from software_factory.agents import loopback, pi
 from software_factory.agents.roles import ROLES
 from software_factory.models import Proposal
 
@@ -147,7 +147,7 @@ def test_adapter_timeout_and_retry(db, monkeypatch, tmp_path, role, provider):
         "run",
         lambda cmd, **kw: run(cmd, **kw) if cmd[0] == "git" else timeout(cmd, **kw),
     )
-    monkeypatch.setattr(pi, "execute", timeout)
+    monkeypatch.setattr(loopback, "execute", timeout)
     monkeypatch.setattr(pi, "runtime", lambda out: (tmp_path, tmp_path, 1234, {}))
     adapter = ROLES[role][provider]
     if provider == "external":

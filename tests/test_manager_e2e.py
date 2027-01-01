@@ -97,6 +97,8 @@ def test_managed_protected_merge(
     request_title,
     addition,
 ):
+    # Keep the four-session assertion on one UTC day, even across midnight.
+    monkeypatch.setattr(manager_control, "_today", lambda: "2026-01-01")
     _, policy = planning_policy
     remote = ProtectedRemote(shutil.copytree(repo, tmp_path / "remote"))
     remote.writes = []

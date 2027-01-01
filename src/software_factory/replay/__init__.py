@@ -299,6 +299,7 @@ _VERIFIED_FORWARD_PAIRS = frozenset(
         # The 0.22.0 release retains the 0.21.2 verifier and harness bytes.
         ("0.21.2", "0.22.0"),
         ("0.22.0", "0.23.0"),
+        ("0.23.0", "0.24.0"),
         *combinations(
             (
                 "0.9.2",
