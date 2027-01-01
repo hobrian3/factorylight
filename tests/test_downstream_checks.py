@@ -170,6 +170,25 @@ def test_schema_one_preserves_secondary_actions_context(case):
     assert case.run() == {"run_id": 501, "attempt": 2, "job_id": 802}
 
 
+def test_same_sha_rerun_requires_proof_of_superseded_check(case):
+    current = case.checks[0]
+    old = dict(current, id=661, conclusion="failure")
+    case.checks.insert(0, old)
+    held(case)
+    job = case.api["actions/runs/501/attempts/2/jobs"]["jobs"][0]
+    previous = dict(
+        job,
+        id=801,
+        run_attempt=1,
+        conclusion="failure",
+        check_run_url="https://api.github.com/repos/example/project/check-runs/661",
+    )
+    case.api["actions/runs/501/jobs?filter=all"] = {"jobs": [job, previous]}
+    assert case.run() == {"run_id": 501, "attempt": 2, "job_id": 802}
+    previous["run_attempt"] = 2
+    held(case)
+
+
 def test_zero_reviews_still_requires_proof(case):
     assert case.run() == {"run_id": 501, "attempt": 2, "job_id": 802}
     case.api["actions/runs/501"]["run_attempt"] = 3

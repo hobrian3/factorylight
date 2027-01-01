@@ -1,6 +1,6 @@
 # Adopt FactoryLight in an existing repository
 
-For pull requests, start with [GitHub Actions](downstream.md). The steps below cover local checks.
+For GitHub pull requests, use [Actions onboarding](downstream.md#start-with-read-only-verification). This guide covers local checks.
 
 Choose one rule that your project must enforce. Write down a boundary input and the expected result before you edit the code.
 For example, a shipping fee applies at `$49.99` but not at `$50`. Keep those cases outside the editable checkout.
@@ -68,7 +68,23 @@ Skills are optional. Install their links explicitly with `factory skills install
 | `software-factory-0.23.0-offline-linux-amd64.tar.gz` | `b79545163eee02ac9557c81b202bade48ddd5297c6607f7c598a0bb7fbe51011` |
 | `software-factory-0.23.0-offline-macos-arm64.tar.gz` | `11eb0be0d8e26c0f6eb40493b66ced8ccd3b4bc4efc21c34eca41bb0f9cf568b` |
 
-For source installation, follow the [reviewed checkout and installation steps](../README.md#install).
+### Matching source
+
+For v0.23.0 scripts or a source installation, review this checkout outside the candidate repository:
+
+```sh
+git clone https://github.com/hobrian3/factorylight.git
+cd factorylight
+git checkout --detach 99049acfbebff3d394c6aa995bbb2283d5034273
+```
+
+If you need a source installation instead of the wheel, install from that reviewed checkout:
+
+```sh
+uv tool install .
+export PATH="$(uv tool dir --bin):$PATH"
+factory --help
+```
 Use [development setup](development.md#set-up-a-laptop) to work on FactoryLight itself.
 
 ## Inspect a committed Python repository
@@ -152,13 +168,7 @@ Commands-only external profiles provide development feedback, not independent fu
 A reviewer must approve the specification, cases, boundaries and regression cases separately.
 For ordinary PR CI, commit a separate approved data-only `.factory/ci.toml` and JSON fixture.
 That restricted CI format is not a substitute for the full local profile.
-Preview [ordinary PR verification](downstream.md#start-with-read-only-verification) with `factory onboard --repo . --github-ci` at the Git root.
-Skip local project setup for Actions alone. Retain native CI and verify a pass and an intentional failure.
-
-For merge reports, the unpublished candidate adds [built-in Actions](downstream.md#report-with-the-built-in-token).
-Use `--github-ci --automerge --factorylight-sha "$PIN"` only with a matching CLI and reviewed upstream commit.
-The default report needs no App secret. The legacy `--controller` selects a different policy.
-Do not activate writes without the [separate pilot](downstream-pilot.md#built-in-token-pilot).
+Follow [ordinary PR verification](downstream.md), not the controller pilot, for that next step.
 
 ## Match the repository to supported checks
 

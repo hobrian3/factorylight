@@ -390,9 +390,7 @@ The [v0.20 prerequisite proposal](decisions/004-delivery-prerequisites.md) separ
 
 The [ordinary PR decision and before/after diagrams](decisions/005-downstream.md) separate read-only verification from protected GitHub reconciliation. Watcher deliveries remain reserved. See [downstream adoption](downstream.md) for the supported subset and [self-adoption](downstream.md#factorylight-self-adoption) for the disabled controller setup.
 
-The [built-in token proposal](decisions/008-actions-delivery.md) keeps verification independent and adds an optional report-first Actions controller. Its version 3 policy permits signed worker handoffs, not worker merges.
-
-The [host delivery proposal](decisions/007-host-delivery.md) remains an alternative with explicit version 2 ownership and private standing grants. It preserves the version 1 controller and existing single-use defaults.
+The [built-in token proposal](decisions/008-actions-delivery.md) keeps verification independent. It separates version 3 report policy from the repository write switch. The legacy App uses version 1.
 
 ### Local alternatives
 

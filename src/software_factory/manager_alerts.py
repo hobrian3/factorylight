@@ -8,50 +8,8 @@ from pathlib import Path
 
 from . import manager
 
-_PHASES = ("failed", "held", "needs_clarification", "pending", "merge_uncertain")
+_PHASES = ("failed", "held", "needs_clarification")
 _FAILURES = ("failed", "timeout", "busy", "launch_failed", "interrupted")
-
-
-def intervention(phase, reason, pr):
-    """Map private ledger text to fixed public identifiers only."""
-    if phase == "merge_uncertain":
-        return "operator", phase, "reconcile_merge"
-    if (
-        phase == "pending"
-        and type(pr) is int
-        and pr > 0
-        and reason == "Waiting for required review"
-    ):
-        return "reviewer", "review_required", "review_current_head"
-    if phase == "failed":
-        return "operator", phase, "inspect_run"
-    if phase == "needs_clarification":
-        code = reason.partition(":")[0] if isinstance(reason, str) else None
-        if code == "out_of_scope":
-            return "operator", "out_of_scope", "review_write_scope"
-        if code == "empty_paths":
-            return "author", "empty_paths", "clarify_write_scope"
-        return "author", phase, "clarify_issue"
-    if phase != "held" or reason in (
-        "CI pending",
-        "Waiting for required check",
-        "Waiting for GitHub mergeability",
-        "Wait for matching host merge evidence",
-    ):
-        return None
-    if reason == "PR merge conflict":
-        return "author", "conflict", "resolve_conflict"
-    if reason == "GitHub access denied":
-        return "operator", "access_denied", "inspect_app_permissions"
-    if reason == "CI failed or inconclusive":
-        return "author", "required_check", "inspect_failed_checks"
-    if reason == "Unresolved review threads":
-        return "reviewer", "unresolved_threads", "resolve_threads"
-    if reason in ("Human approval required", "Ready for human review"):
-        return "reviewer", "review_required", "review_current_head"
-    if reason in ("Issue on hold", "PR on hold"):
-        return "operator", "maintainer_hold", "respect_hold"
-    return "operator", phase, "inspect_delivery"
 
 
 def issues(row):
@@ -78,15 +36,13 @@ def issues(row):
             ).fetchone():
                 return None
             return {
-                number: phase if details[1] == phase else f"{phase}:{details[1]}"
-                for number, phase, reason, pr in db.execute(
-                    """SELECT number,phase,reason,pr FROM issue_deliveries
-                    WHERE host=? AND repository=? AND phase IN (?,?,?,?,?)""",
+                number: phase
+                for number, phase in db.execute(
+                    """SELECT number,phase FROM issue_deliveries
+                    WHERE host=? AND repository=? AND phase IN (?,?,?)""",
                     (host, repository, *_PHASES),
                 )
-                if type(number) is int
-                and number > 0
-                and (details := intervention(phase, reason, pr))
+                if type(number) is int and number > 0 and phase in _PHASES
             }
     except (OSError, sqlite3.Error, ValueError):
         # Keep the previous observations if the ledger is not readable.
@@ -127,9 +83,7 @@ def emit(key, now, changes):
     for number, condition in changes:
         event = dict(time=now, repository=key)
         if number:
-            event.update(
-                event="issue_attention", issue=number, phase=condition.partition(":")[0]
-            )
+            event.update(event="issue_attention", issue=number, phase=condition)
         else:
             event.update(event="cycle_failure", result=condition)
         try:

@@ -83,6 +83,7 @@ def test_growth_and_peer_invalidation(monkeypatch):
         "denied",
         "quota",
         "wrong_job",
+        "mixed_case",
         "missing_token",
     ],
 )
@@ -124,7 +125,7 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
         GITHUB_API_URL="https://api.github.com",
         GITHUB_EVENT_NAME=event,
         GITHUB_WORKFLOW_REF=f"{c.repo}/{RECONCILE}@{c.ref}",
-        GITHUB_JOB="merge" if case == "wrong_job" else "report",
+        GITHUB_JOB="merge" if case in ("wrong_job", "mixed_case") else "report",
         GITHUB_SHA=BASE,
         GITHUB_RUN_NUMBER="1",
         GITHUB_RUN_ID="900",
@@ -132,7 +133,7 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
         GITHUB_EVENT_PATH=str(payload),
         GITHUB_STEP_SUMMARY=str(summary),
         FACTORYLIGHT_PIN=PIN,
-        FACTORYLIGHT_MODE="report",
+        FACTORYLIGHT_MODE="MERGE" if case == "mixed_case" else "report",
         FACTORYLIGHT_ACTION_REF=PIN,
         FACTORYLIGHT_ACTION_REPOSITORY="hobrian3/factorylight",
         FACTORYLIGHT_WORKFLOW_SHA=BASE,
@@ -167,7 +168,13 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
     outcome = row["outcome"]
     if case == "dispatch_stale_empty":
         assert not server.peers and "pr" not in row
-    if case in ("denied", "wrong_job", "missing_token", "other_dispatcher"):
+    if case in (
+        "denied",
+        "wrong_job",
+        "mixed_case",
+        "missing_token",
+        "other_dispatcher",
+    ):
         assert code == 1 and outcome == "blocked"
     elif case.startswith("dispatch_stale"):
         assert outcome == "stale" and code == 1

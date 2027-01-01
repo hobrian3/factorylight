@@ -251,8 +251,6 @@ def review_once(
             raise ValueError(
                 f"{provider.capitalize()} review requires a matching issue grant"
             )
-    if not standalone and r.get("issue_grant"):
-        # Preparing review context can outlast the issue authorization.
         from ..issue_delivery import recheck
 
         recheck(run)

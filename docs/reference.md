@@ -73,24 +73,18 @@ factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRA
 | Option | Behavior |
 | --- | --- |
 | `--github-ci` | Preview the read-only **FactoryLight PR** caller at `.github/workflows/factorylight-pr.yml` as JSON. Do not combine this mode with a subproject, `--github`, `--github-remote` or approval changes. |
-| `--automerge` | Unpublished candidate. Add `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml` version 3. Use the built-in token. Require `--factorylight-sha` even for preview. Default to reports with unresolved IDs and no trusted authors. |
-| `--controller` | Legacy GitHub App option. Add the same two paths with the App caller and version 1 report policy. Cannot combine with `--automerge`. |
+| `--automerge` | v0.25.0 candidate. Add `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml` version 3. Start with built-in token reports. Generate local workflow hashes, not check approvals. |
+| `--controller` | Legacy App only. Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
 | `--base BRANCH` | Set the controller policy's base branch. The default is `main`. This option does not switch branches or discover the remote default. |
-| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. Omitting the pin gives a placeholder preview except with `--automerge`, which rejects omission. |
+| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. With `--automerge`, omission selects the installed release pin. Missing or invalid release metadata requires an explicit reviewed override. Other modes show a placeholder preview without a pin. |
 | `--write` | Create missing files only. Requires a confirmed pin. Preserves matching callers and valid custom policies with the same base and pin. Does not create acceptance checks. |
 | `--check` | Compare local callers with the pinned templates and validate the selected policy and local acceptance inputs without writing. A passing check requires the pin. |
 
-First inspect the proposed scope:
+For [ordinary PRs](downstream.md#start-with-read-only-verification), preview `factory onboard --repo . --github-ci --automerge` first.
+Review `preview`, `diff` and `native_workflows`. Caller bytes must match. Any missing, changed or extra native workflow requires review.
+Supply `native_checks` from observed required contexts. A local match does not prove that a workflow produced a GitHub check.
 
-```sh
-factory onboard --repo . --github-ci
-```
-
-For the [built-in token workflow](downstream.md#report-with-the-built-in-token), preview with `factory onboard --repo . --github-ci --automerge --factorylight-sha "$PIN"` after publication.
-Inspect `automerge`, `preview` and `diff`. The unified diff shows missing files only. Compare conflicting files directly.
-`--automerge` checks other workflow files against `native_workflows` SHA-256 values, not the legacy read-only exceptions.
-Missing, extra or changed workflows and detected check or status writers block installation and a passing check.
-With existing CI, prepare the reviewed report policy from `preview` before `--write`. Keep every required native check.
+**Historical verifier example:** the following explicit pin is not for `--automerge`.
 
 Resolve a published, approved `hobrian3/factorylight` revision to its full commit ID.
 Review `.github/workflows/verify-downstream.yml` at that commit.
@@ -123,9 +117,8 @@ Repeating the same command preserves matching files.
 
 The CLI inspects the working tree, not the approved remote commit. It does not run acceptance, authenticate, publish or change GitHub settings.
 `remote` leaves permissions, pin availability, workflow identity, required checks, protection, ambiguous evidence and rollout readiness unknown.
-If either controller file exists, restore a missing PR caller with a reviewed report policy and the matching option.
-Use `--automerge` for schema 3 or `--controller` for schema 1.
-For a [schema 2 host](downstream.md#prepare-a-host-only-controller), omit both options. Generate the verifier first. Use preview for restoration. This CLI does not generate or validate host policy. A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
+If either controller file exists, restore a missing caller with a reviewed report policy and its matching option.
+Use `--automerge` for version 3 or `--controller` for version 1. Neither option alone authorizes a merge.
 
 ### Changed Python tests
 
@@ -953,7 +946,7 @@ The [offline CLI archive](#offline-installation) supplies Python wheels. Verific
 
 ### Connected preparation
 
-On a connected Linux host matching the destination architecture, use the clean [reviewed checkout](../README.md#install) for your release. Prepare the shipping and [invoice](../examples/invoices/README.md) images with approved package access. Stop on any error.
+On a connected Linux host matching the destination architecture, use the clean [reviewed checkout](onboarding.md#matching-source) for your release. Prepare the shipping and [invoice](../examples/invoices/README.md) images with approved package access. Stop on any error.
 
 ```sh
 docker pull python:3.12-slim
@@ -1338,64 +1331,18 @@ The [plain Pi reviewer](#local-issue-review-with-pi) remains for deprecated comp
 
 See [Linux repository manager](github-delivery.md#linux-repository-manager) for registration, options, limits, JSON status, systemd installation and recovery. The manager is optional. It does not change unrelated single-repository workflows.
 
-### Host PR commands
-
-The [host guide](github-delivery.md#host-pr-manager) covers the unpublished v0.25.0 candidate. Use an exact GitHub.com `OWNER/REPO` for `TARGET`.
-Commands below follow `factory manager`. No controller starts by default.
-
-| Command | Result |
-| --- | --- |
-| `register-pr TARGET --repository-id N --base BRANCH --gh-login LOGIN --gh-user-id N --controller NAME --pin SHA` | [Documentation reports](github-delivery.md#documentation-reports-with-github-cli). Pin both stored account identifiers. Optional `--gh-merge` permits exact approvals only. No App flags, linked worker or standing grants. |
-| `approve-pr TARGET --pr N --head SHA --base SHA --controls DIGEST` | [One approved documentation revision](github-delivery.md#one-approved-documentation-revision). Requires explicit gh opt-in and both merge switches. The report and matching PR observation must each be at most 900 seconds old. Approval then lasts 900 seconds. No immediate network write. |
-| `register-pr TARGET --repository-id N --base BRANCH --app-id N --installation-id N --app-slug SLUG --controller NAME --pin SHA --key PATH [--managed]` | Local paused registration. Use positive numeric IDs, a full lowercase verifier commit and a private absolute key path. `--managed` links an existing paused idle issue worker. GitHub must already return a lowercase owner and repository for linked delivery. |
-| `schedule --issues N --open-pr N --pending-ci N --idle N` | [Set separate intervals](github-delivery.md#capacity-and-status) in seconds, 1–86400. Preserve deadlines and budgets. `configure` resets PR overrides. |
-| `poll-now TARGET [--issues]` | Mark a PR or issue cycle due. This uses normal permissions, not dry-run mode. The existing supervisor dispatches it. Pause, active work and recovery backoff block the request. |
-| `report-pr TARGET` | One GitHub read cycle and local JSON snapshot, even while paused. Exit 1 without commissioning evidence. `write_permission` remains `unverified`. A changed controls digest invalidates the grant. A variable-only switch to `report` does not. |
-| `authorize TARGET --controls DIGEST --source SOURCE --action ACTION --path PATH --files N --lines N --hours N` | Replace the entire standing grant and print its ID. Use `commissioning.controls` from a successful report no more than 3,600 seconds old. The grant consumes that proof. |
-| `review [--target TARGET] [--owner reviewer\|author\|operator\|all] [--json]` | Local decisions, default `reviewer`. `all` includes holds. Stale includes invalidated observations, failed polls and age over 300 seconds. |
-| `status [--target TARGET] --json` | Local `pull_requests[]` includes `paused`, `mode`, `grant`, `commissioning`, `pending`, `queue`, `result`, `failures`, `requests`, `finished` and `due`. Check `settings.paused` separately. |
-| `revoke TARGET` | Clear authorization and commissioning, not pending attempts. Recommission before authorizing again. |
-| `reconcile TARGET` | Read pending merge evidence. Print a confirmed SHA, `closed_unmerged`, `external_merge`, `idle` or `uncertain`. Exit 1 for `uncertain`. Never resubmit. App confirmation requires the merge at the branch tip. Only [exact CLI recovery](github-delivery.md#one-approved-documentation-revision) after a lost reply can accept a proven descendant. |
-
-Repeat `--source`, `--action` and `--path` for additional approved entries. All share one scope and expiry.
-Use exact paths from protected `auto_paths`. Limit files to 1–300, changed lines to 1–10,000 and hours to 1–720.
-The protected limits can be lower. A pending attempt blocks authorization. A changed controls digest requires fresh commissioning and authorization.
-`authorized` describes an unexpired local grant, not remote eligibility. Revoke expired grants to restore continuous report mode.
-
-| Source | Independent permissions |
-| --- | --- |
-| `ordinary` | `merge` only, conditional on the verified head and current evidence. |
-| `managed` | `prepare` uploads Git objects. `push` creates a branch. `create` opens the PR. `update` permits a guarded branch refresh. `merge` permits protected integration. |
-
-In the private issue TOML, `autonomous` (boolean, default `false`) opts a linked GitHub App into [maintainer authorization](github-delivery.md#link-issue-delivery). `authorization_label` defaults to `factory`. Alternatively, `actions` (boolean, default `false`) selects the [publish-only signed handoff](github-delivery.md#signed-worker-handoff). These modes are mutually exclusive.
-A custom label requires one of these modes. Neither grants host actions.
-
-Both remote switches must say `merge` for any standing write. No permission grants another action.
-[Linked publication preflight](github-delivery.md#preflight-and-registration) requires App Contents write even when the local action is `create`. This does not grant `push`.
-The repository variable `FACTORYLIGHT_MODE` is outside the controls digest. Restoring `merge` can restore eligibility under the same unexpired grant.
-For [emergency revocation](github-delivery.md#revoke-and-transfer-ownership), pause the target, run `revoke TARGET` and verify `grant: null` in `pull_requests[]`.
-GitHub does not atomically bind the base, labels, reviews or policy to the expected head. Revocation cannot cancel submitted requests.
-Use the [host pilot](downstream-pilot.md#host-pilot) for recovery and missing qualification evidence.
-
 ### Manager failure notifications
 
-The host supervisor schedules up to two PR polls independently of issue slots. Each process has a 480-second deadline.
-Allow for the configured interval, jitter, failure delays and GitHub rate limits. A queued PR may need several cycles.
-PR decisions can emit `pr_attention` to stderr with `target`, `pr`, `code` and `owner`. For unavailable reads the manager waits during backoff and the first two failures. A pending external write still needs reconciliation. `review` includes a reason and next step for actionable decisions. A proof refresh alone does not repeat an unchanged alert. Issue status can include `owner`, `reason` and `next_action` without sharing issue text. Pending CI waits without an alert. A linked PR waiting for required review alerts the reviewer while polling continues. It sets `reviewer_action` instead of an operator `next_action`. For `resolve_conflict`, inspect both revisions and require fresh verification. For `inspect_app_permissions`, check installation scope and credentials without widening access. For `reconcile_merge`, compare the recorded head and attempt with GitHub before any further write.
-Check `factory manager review --owner all --json` even when no alert arrives.
-
-For issue workers, `factory manager serve` writes one JSON line to stderr for each new failure condition. With the supplied user service and default systemd logging, read the journal with `journalctl --user -u factorylight-manager.service`. Use `factory manager status --json` to inspect the affected worker.
+`factory manager serve` writes one JSON line to stderr for each new failure condition. With the supplied user service and default systemd logging, read the journal with `journalctl --user -u factorylight-manager.service`. Use `factory manager status --json` to inspect the affected worker.
 
 - `cycle_failure` includes `result`: `failed`, `launch_failed`, `timeout`, `interrupted` or `busy`.
-- `issue_attention` includes the issue number (`issue`) and `phase`: `failed`, `held`, `needs_clarification`, `pending` (required PR review) or `merge_uncertain`.
+- `issue_attention` includes the issue number (`issue`) and `phase`: `failed`, `held` or `needs_clarification`.
 
 Both events include `time` (Unix seconds) and `repository` (`host:repository_id`). They omit issue text, reasons, paths, tokens and worker output. No external service receives notifications from the manager.
 
 The manager compares conditions at cycle completion, including the first observation of existing issues. It stores current conditions in the private registry across restarts. A changed condition or a recurrence after observed recovery generates another event. An unreadable ledger preserves prior issue observations. Transient states between cycles can go unnoticed. Delivery is best effort. The manager commits the observation before writing stderr and does not replay a lost line.
 
 ### Manager action grants
-
-This single-use procedure applies to issue workers **without** a managed host link. [Linked issue delivery](github-delivery.md#link-issue-delivery) retains the private scope but uses separate standing permissions.
 
 A manager registration adds a separate operator gate. It does not replace the issue policy, independent acceptance, enforced review or GitHub protections. Unmanaged issue cycles retain their existing behavior. Never run an unmanaged watcher on a managed checkout.
 
@@ -1421,7 +1368,7 @@ Start with a JSON policy **without consent**. Use exact low-risk paths, not patt
 
 `prepare` uploads a verified tree and creates an unreferenced commit. GitHub assigns the commit ID. `push` creates the branch at that exact commit. `create` opens the PR. `update` is the single leased fast-forward push to an existing PR. It pins both heads and requires refreshed acceptance and review. `merge` targets one exact PR head. Each step needs new approval. A grant does not enable auto-merge.
 
-For single-use manager action grants, only explicitly reviewed Markdown (`.md`) paths qualify for managed merging. [Linked App grants](github-delivery.md#link-issue-delivery) use the host path policy instead. Other file types require human merging. Reject sensitive content even in an allowed document. A pending GitHub review waits for approval without a refresh. Managed merging requires strict app-bound checks matching the full trusted map, enforced administrator protection, no review bypasses or force pushes, stale review dismissal and resolved conversations. By default it requires independent human approval of the last push. A current human approval cannot come from the PR author. Ambiguous checks, missing evidence, unsupported rulesets and stale revisions block merging. GitHub's merge request pins the head, not the base. Keep strict base protection enabled.
+Only explicitly reviewed Markdown (`.md`) paths qualify for managed merging. Other file types require human merging. Reject sensitive content even in an allowed document. A pending GitHub review waits for approval without a refresh. Managed merging requires strict app-bound checks matching the full trusted map, enforced administrator protection, no review bypasses or force pushes, stale review dismissal and resolved conversations. By default it requires independent human approval of the last push. A current human approval cannot come from the PR author. Ambiguous checks, missing evidence, unsupported rulesets and stale revisions block merging. GitHub's merge request pins the head, not the base. Keep strict base protection enabled.
 
 #### Sole operator for Factory-created documentation PRs
 
@@ -1576,7 +1523,7 @@ evidence evaluate readiness inspect replay
 decision check replay
 improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
 issues sync list draft watch run setup retry reconcile
-manager onboard remove pause resume configure schedule poll-now list inspect status serve register-pr report-pr approve-pr authorize revoke reconcile review
+manager onboard remove pause resume configure list inspect status serve
 eval list run compare review
 bundle create inspect verify
 maintenance check assess status cleanup release compare

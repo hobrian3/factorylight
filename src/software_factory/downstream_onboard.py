@@ -11,6 +11,7 @@ import tomllib
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from .release_pin import default_pin
 from .workspace import git, revision
 
 VERIFY = ".github/workflows/factorylight-pr.yml"
@@ -107,6 +108,8 @@ _CONTROLLER = (
 
 def _actions_job(mode: str) -> str:
     operator, access = ("==", "write") if mode == "merge" else ("!=", "read")
+    # Actions compares strings case-insensitively. Preserve the exact write switch.
+    action_mode = "${{ vars.FACTORYLIGHT_MODE }}" if mode == "merge" else "report"
     return f"""  {mode}:
     if: >-
       github.ref == format('refs/heads/{{0}}', github.event.repository.default_branch) &&
@@ -117,7 +120,6 @@ def _actions_job(mode: str) -> str:
       contents: {access}
       pull-requests: read
       statuses: {access}
-      issues: read
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -125,7 +127,7 @@ def _actions_job(mode: str) -> str:
         uses: hobrian3/factorylight/.github/actions/reconcile@PIN
         with:
           pin: 'PIN'
-          mode: {mode}
+          mode: {action_mode}
           builtin: 'true'
           token: ${{{{ github.token }}}}
 """
@@ -143,10 +145,10 @@ def render(pin: str, base: str) -> dict[str, bytes]:
 
 def render_actions(pin: str, base: str) -> dict[str, bytes]:
     _validate_pin(pin)
-    return _templates(pin, base, actions=True)
+    return _templates(pin, base, native={})
 
 
-def _templates(pin: str, base: str, *, actions=False) -> dict[str, bytes]:
+def _templates(pin: str, base: str, *, native=None) -> dict[str, bytes]:
     if (
         not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}", base)
         or ".." in base
@@ -157,35 +159,35 @@ def _templates(pin: str, base: str, *, actions=False) -> dict[str, bytes]:
         )
     ):
         raise ValueError("Expected a safe --base branch name")
-    workflow = _CONTROLLER
-    auto_path = "docs/guides/**/*.md"
-    if actions:
-        workflow = _TRIGGERS + _actions_job("report") + _actions_job("merge")
-        auto_path = "docs/guide.md"
-    policy = f'''version = {3 if actions else 1}
+    policy = f'''version = {3 if native is not None else 1}
 mode = "report"
 base = {json.dumps(base)}
 factorylight_sha = "{pin}"
-workflow_id = 0
+'''
+    if native is not None:
+        workflow = _TRIGGERS + _actions_job("report") + _actions_job("merge")
+        inventory = ", ".join(
+            f'{json.dumps(path)} = "{digest}"' for path, digest in native.items()
+        )
+        policy += f"""auto_paths = [] # Exact approved paths only
+trusted_authors = [] # "@owner" or numeric GitHub user IDs
+native_workflows = {{{inventory}}} # Local SHA-256 inventory, not check approval
+native_checks = {{}} # Map each reviewed check context to its workflow path
+"""
+    else:
+        workflow = _CONTROLLER
+        policy += """workflow_id = 0
 ownership_confirmed = false
 reserved_prs = []
-auto_paths = ["{auto_path}"]
+auto_paths = ["docs/guides/**/*.md"]
 manual_paths = [
     ".github/**", ".factory/**", "scripts/**", "tests/**", "auth/**",
     "security/**", "infra/**", "migrations/**", "docs/architecture/**",
 ]
-hold_labels = ["hold", "factory-hold"]
+"""
+    policy += """hold_labels = ["hold", "factory-hold"]
 max_files = 4
 max_changed_lines = 120
-'''
-    if actions:
-        policy += """repository_id = 0
-controller = "actions"
-sources = ["ordinary"]
-trusted_authors = [] # Numeric GitHub user IDs only
-followup_confirmed = false
-native_workflows = {}
-native_checks = {}
 """
     return {
         VERIFY: _PR.replace("PIN", pin).encode(),
@@ -212,7 +214,7 @@ def _directory(repo, parent, *, create=False):
         yield fd
 
 
-def _read(repo, path, *, acceptance=False):
+def _read(repo, path, *, acceptance=False, automerge=False):
     try:
         with _directory(repo, path.parent) as directory:
             entry = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
@@ -226,6 +228,14 @@ def _read(repo, path, *, acceptance=False):
                 path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
             )
             with os.fdopen(fd, "rb") as stream:
+                if automerge:
+                    # Match downstream.content and downstream_policy.check_controls.
+                    data = stream.read(65_537)
+                    if os.fstat(fd).st_mode & 0o111 or len(data) > 65_536:
+                        raise ValueError(
+                            f"Expected a non-executable file up to 65536 bytes: {path}"
+                        )
+                    return data
                 return stream.read(4_000_001 if acceptance else 1_048_577)
     except FileNotFoundError:
         return None
@@ -303,21 +313,23 @@ def _reviewed_workflow(path, data, native):
     digest = hashlib.sha256(data).hexdigest()
     if native is None:
         return digest in _READ_ONLY or not _COMPETING.search(data)
-    return (
-        native.get(path) == digest
-        and not _COMPETING.search(data)
-        and not re.search(rb"(?:statuses|checks)[\"']?\s*:\s*[\"']?write\b", data, re.I)
+    return native.get(path) == digest and not _competing_actions(data)
+
+
+def _competing_actions(data):
+    return _COMPETING.search(data) or re.search(
+        rb"(?:statuses|checks)[\"']?\s*:\s*[\"']?write\b", data, re.I
     )
 
 
-def _other_workflows(repo, native=None):
+def _other_workflows(repo, automerge):
     parent = Path(VERIFY).parent
     try:
         with _directory(repo, parent) as directory:
             names = os.listdir(directory)
     except FileNotFoundError:
-        return [], sorted(native or {})
-    workflows = []
+        return {}, []
+    workflows = {}
     possible = []
     for name in sorted(names):
         path = parent / name
@@ -326,14 +338,24 @@ def _other_workflows(repo, native=None):
             ".yaml",
         ):
             continue
-        workflows.append(str(path))
-        if not _reviewed_workflow(str(path), _read(repo, path), native):
+        data = _read(repo, path, automerge=automerge)
+        if data is None or len(data) > 1_048_576:
             possible.append(str(path))
-    return workflows, sorted(set(possible) | (set(native or {}) - set(workflows)))
+            continue
+        workflows[str(path)] = hashlib.sha256(data).hexdigest()
+        if (
+            _competing_actions(data)
+            if automerge
+            else not _reviewed_workflow(str(path), data, None)
+        ):
+            possible.append(str(path))
+    return workflows, possible
 
 
-def _profile(repo):
-    error = profile_error(lambda path: _read(repo, Path(path), acceptance=True))
+def _profile(repo, automerge):
+    error = profile_error(
+        lambda path: _read(repo, Path(path), acceptance=True, automerge=automerge)
+    )
     return error or "parsed locally, acceptance not executed"
 
 
@@ -405,22 +427,24 @@ def onboard_ci(
     if write and check:
         raise ValueError("Choose either --write or --check")
     if automerge and pin is None:
-        raise ValueError("--automerge requires a reviewed --factorylight-sha")
+        pin = default_pin()
     if write and pin is None:
         raise ValueError(
             "Confirm a reviewed FactoryLight commit with --factorylight-sha before writing"
         )
     head = revision(repo, offline=True)
-    renderer = render_actions if automerge else render
-    templates = (
-        renderer(pin, base)
-        if pin is not None
-        else _templates("<REVIEWED_FACTORYLIGHT_SHA>", base)
+    if pin is not None:
+        _validate_pin(pin)
+    workflows, ambiguous = _other_workflows(repo, automerge)
+    other_workflows = sorted(set(workflows) | set(ambiguous))
+    templates = _templates(
+        pin or "<REVIEWED_FACTORYLIGHT_SHA>",
+        base,
+        native=workflows if automerge else None,
     )
     if not (controller or automerge):
         templates = {VERIFY: templates[VERIFY]}
-    profile = _profile(repo)
-    native = {} if automerge else None
+    profile = _profile(repo, automerge)
     origin_head = (
         git(
             repo,
@@ -441,7 +465,7 @@ def onboard_ci(
     files = {}
     rollout = {}
     for name, data in templates.items():
-        existing = _read(repo, Path(name))
+        existing = _read(repo, Path(name), automerge=automerge)
         if existing is None:
             files[name] = "missing"
         elif name != POLICY:
@@ -468,17 +492,22 @@ def onboard_ci(
                         if (policy.factorylight_sha, policy.base) == (pin, base)
                         else "conflict"
                     )
-                rollout = {
-                    "mode": policy.mode,
-                    "workflow_id": policy.workflow_id,
-                    "ownership_confirmed": policy.ownership_confirmed,
-                    "check_name": policy.check_name,
-                    "reserved_prs": policy.reserved_prs,
-                }
                 if automerge:
-                    native = policy.native_workflows
-                    rollout["repository_id"] = policy.repository_id
-    workflows, ambiguous = _other_workflows(repo, native)
+                    rollout = {"mode": policy.mode}
+                    drift = {
+                        path
+                        for path in workflows.keys() | policy.native_workflows.keys()
+                        if workflows.get(path) != policy.native_workflows.get(path)
+                    }
+                    ambiguous = sorted(set(ambiguous) | drift)
+                else:
+                    rollout = {
+                        "mode": policy.mode,
+                        "workflow_id": policy.workflow_id,
+                        "ownership_confirmed": policy.ownership_confirmed,
+                        "check_name": policy.check_name,
+                        "reserved_prs": policy.reserved_prs,
+                    }
     if write:
         conflicts = [name for name, state in files.items() if state == "conflict"]
         if ambiguous or conflicts:
@@ -498,11 +527,15 @@ def onboard_ci(
             )
         if rollout.get("mode") == "merge" and "missing" in files.values():
             raise ValueError("Restore report mode before installing missing workflows")
+        if automerge and files[POLICY] == "missing":
+            from .actions_policy import parse_policy
+
+            parse_policy(templates[POLICY])
         _install(repo, files, templates)
     if files.get(POLICY) == "created":
-        rollout = {"mode": "report", "workflow_id": 0, "ownership_confirmed": False}
-        if automerge:
-            rollout["repository_id"] = 0
+        rollout = {"mode": "report"}
+        if not automerge:
+            rollout.update(workflow_id=0, ownership_confirmed=False)
     local_ok = (
         not ambiguous
         and profile.startswith("parsed")
@@ -512,7 +545,8 @@ def onboard_ci(
         "head": head,
         "base": base,
         "cached_origin_default": cached_base,
-        "other_workflows": workflows,
+        "other_workflows": other_workflows,
+        **({"native_workflows": workflows} if automerge else {}),
         "development_config_present": config_present,
         "factorylight_sha": pin,
         "controller": controller,
@@ -535,7 +569,7 @@ def onboard_ci(
                 if controller
                 else {
                     "controller_permissions": "github.token: read in report, contents and statuses write only in merge",
-                    "repository_variable": "FACTORYLIGHT_MODE defaults to report. Set merge only after review.",
+                    "repository_variable": "Only FACTORYLIGHT_MODE=merge enables the write job. Keep it unset for report mode.",
                 }
                 if automerge
                 else {}
@@ -555,7 +589,9 @@ def onboard_ci(
             "unknown (offline)",
         ),
         "next_step": (
-            'Provide an independent data-only .factory/ci.toml with a digest-pinned Docker Official Image and local JSON cases under .factory/ (for example [{"input":1,"expected":2}]). Review numeric repository, workflow and author IDs, ownership, branch protection and report evidence before enabling merge.'
+            'Provide an independent data-only .factory/ci.toml with a digest-pinned Docker Official Image and local JSON cases under .factory/ (for example [{"input":1,"expected":2}]). '
+            "Review local native_workflows hashes. Map approved check contexts to workflow paths in native_checks. Discovery alone grants no trust. "
+            'Set exact auto_paths and trusted_authors ("@owner" or numeric IDs). Review branch protection and report evidence before setting mode = "merge" and FACTORYLIGHT_MODE=merge in GitHub.'
             if automerge
             else "Review the pin and trusted .factory/ci.toml. Confirm GitHub permissions, unique workflow and required check, branch protection and report evidence before merge rollout."
         ),

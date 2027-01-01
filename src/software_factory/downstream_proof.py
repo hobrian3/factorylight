@@ -99,6 +99,56 @@ def _verify_pull_request(run: dict, pr: dict) -> None:
             )
 
 
+def current_check(pages, pr, checks):
+    """Only discard checks proven to belong to earlier attempts of this same run."""
+    suite = _number(checks[0]["check_suite"]["id"], "check suite ID")
+    name = checks[0]["name"]
+    repo = pr["base"]["repo"]["full_name"]
+    by_url = {}
+    for check in checks:
+        check_id = _number(check["id"], "check ID")
+        url = f"https://api.github.com/repos/{repo}/check-runs/{check_id}"
+        if url in by_url or _number(check["check_suite"]["id"], "suite ID") != suite:
+            raise Hold("blocked", "Resolve duplicate or competing required checks")
+        by_url[url] = check
+    run = _one(
+        pages(f"actions/runs?check_suite_id={suite}", "workflow_runs"),
+        "workflow run for the check suite",
+    )
+    run_id = _number(run["id"], "run ID")
+    current = _number(run["run_attempt"], "run attempt")
+    if _number(run["check_suite_id"], "suite ID") != suite:
+        raise Hold("blocked", "Unexpected workflow check suite")
+    attempts = {}
+    unmatched = set(by_url)
+    for job in pages(f"actions/runs/{run_id}/jobs?filter=all", "jobs"):
+        url = job["check_run_url"]
+        if job["name"] != name and url not in by_url:
+            continue
+        attempt = _number(job["run_attempt"], "job attempt")
+        if (
+            job["name"] != name
+            or url not in unmatched
+            or _number(job["run_id"], "job run ID") != run_id
+            or job["head_sha"] != pr["head"]["sha"]
+            or attempt in attempts
+            or attempt > current
+            or (
+                attempt < current
+                and (
+                    job["status"] != "completed" or by_url[url]["status"] != "completed"
+                )
+            )
+        ):
+            raise Hold("blocked", "Resolve conflicting workflow attempts")
+        unmatched.remove(url)
+        attempts[attempt] = by_url[url]
+    if unmatched or current not in attempts:
+        raise Hold("blocked", "Missing proof for required check attempts")
+    # The normal proof still verifies the current attempt's jobs and rereads the run.
+    return attempts[current]
+
+
 def verify_proof(
     get, pages, policy: Policy, pr: dict, check: dict, merge: str
 ) -> dict[str, int]:

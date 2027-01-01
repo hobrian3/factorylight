@@ -5,8 +5,8 @@ from copy import deepcopy
 from dataclasses import replace
 
 import pytest
-from test_downstream import BASE, HEAD, LANDED, PATH, PIN
-from test_host_policy import HostRemote
+from test_downstream import BASE, HEAD, LANDED, PATH, PIN, Remote
+from test_downstream_onboard import PROFILE
 
 from software_factory import actions_controller, actions_rules, downstream
 from software_factory.downstream_onboard import POLICY, RECONCILE, render_actions
@@ -14,7 +14,7 @@ from software_factory.downstream_onboard import POLICY, RECONCILE, render_action
 ATTEMPT = "factorylight/attempt-1"
 
 
-class ActionsRemote(HostRemote):
+class ActionsRemote(Remote):
     def __init__(self, policy_mode="merge"):
         super().__init__()
         self.context = downstream.Context(
@@ -31,17 +31,27 @@ class ActionsRemote(HostRemote):
         self.routes["actions/workflows/factorylight-reconcile.yml"] = dict(
             path=RECONCILE, state="active", id=43
         )
+        native_path = ".github/workflows/ci.yml"
+        native = b"name: test\n"
         templates = render_actions(PIN, "main")
         templates[POLICY] = (
             templates[POLICY]
             .replace(b'mode = "report"', f'mode = "{policy_mode}"'.encode())
-            .replace(b"repository_id = 0", b"repository_id = 73")
-            .replace(b"workflow_id = 0", b"workflow_id = 42")
-            .replace(b"ownership_confirmed = false", b"ownership_confirmed = true")
-            .replace(b"followup_confirmed = false", b"followup_confirmed = true")
             .replace(b"trusted_authors = []", b"trusted_authors = [13]")
-            .replace(b"docs/guide.md", PATH.encode())
+            .replace(b"auto_paths = []", f'auto_paths = ["{PATH}"]'.encode())
+            .replace(
+                b"native_workflows = {}",
+                f'native_workflows = {{ "{native_path}" = "{hashlib.sha256(native).hexdigest()}" }}'.encode(),
+            )
+            .replace(
+                b"native_checks = {}",
+                f'native_checks = {{ "Application CI" = "{native_path}" }}'.encode(),
+            )
         )
+        templates[native_path] = native
+        templates[".factory/ci.toml"] = PROFILE.encode()
+        templates[".factory/cases.json"] = b'[{"input":49.99,"expected":5}]'
+        self.pr["user"].update(login="developer", type="User")
         self.protected.update(templates)
         self.bind(BASE)
         for endpoint, value in self.routes.items():
@@ -55,12 +65,8 @@ class ActionsRemote(HostRemote):
                     entries.append(dict(path=path, type="blob", mode="100644", sha=oid))
         self.rule = self.routes["branches/main/protection"]
         self.rule["branch_rule_id"] = "rule-1"
-        required = self.rule["required_status_checks"]
-        required["checks"].pop()
-        required["contexts"].pop()
+        native_routes(self)
         self.checks = self.routes[f"commits/{HEAD}/check-runs?filter=all"]
-        self.checks["check_runs"].pop()
-        self.checks["total_count"] = 1
         self.statuses = self.routes[f"commits/{HEAD}/statuses"]
         self.reply = {}
         self.competing_attempt = False
@@ -180,7 +186,9 @@ def test_new_base_before_reservation(remote):
     assert not remote.statuses and not remote.writes
 
 
-@pytest.mark.parametrize("change", ["base", "hold", "disable"])
+@pytest.mark.parametrize(
+    "change", ["base", "hold", "disable", "native", "verifier", "attempt", "review"]
+)
 def test_final_revocation_after_reservation(remote, monkeypatch, change):
     reserve = actions_controller.Client.reserve
 
@@ -190,6 +198,15 @@ def test_final_revocation_after_reservation(remote, monkeypatch, change):
             remote.routes[remote.branch]["commit"].update(sha=LANDED)
         elif change == "hold":
             remote.pr["labels"].append({"name": "hold"})
+        elif change in ("native", "verifier"):
+            path = "ci.yml" if change == "native" else "factorylight-pr.yml"
+            remote.routes["actions/workflows/" + path]["state"] = "disabled_manually"
+        elif change == "attempt":
+            remote.routes["actions/runs/501"]["run_attempt"] += 1
+        elif change == "review":
+            remote.rule["required_pull_request_reviews"][
+                "required_approving_review_count"
+            ] = 1
         else:
             remote.routes["actions/workflows/factorylight-reconcile.yml"]["state"] = (
                 "disabled_manually"
@@ -197,7 +214,7 @@ def test_final_revocation_after_reservation(remote, monkeypatch, change):
         return receipt
 
     monkeypatch.setattr(actions_controller.Client, "reserve", alter)
-    assert remote.run()["outcome"] in ("blocked", "stale", "human_review")
+    assert remote.run()["outcome"] in ("blocked", "stale", "human_review", "waiting")
     assert len(remote.statuses) == 1 and not remote.writes
 
 
@@ -224,3 +241,70 @@ def test_unknown_is_not_success(remote, case):
         assert not remote.merges
         assert remote.run(run_id=901)["outcome"] == "uncertain"
         assert len(remote.writes) == len(remote.statuses) == 1
+
+
+def native_routes(remote):
+    routes = remote.routes
+    required = routes["branches/main/protection"]["required_status_checks"]
+    required["checks"][1]["app_id"] = 15368
+    check = routes[f"commits/{HEAD}/check-runs?filter=all"]["check_runs"][1]
+    check["app"]["id"] = 15368
+    path = ".github/workflows/ci.yml"
+    routes["actions/workflows/ci.yml"] = dict(path=path, state="active", id=44)
+    run = dict(
+        routes["actions/runs/501"],
+        id=502,
+        check_suite_id=311,
+        workflow_id=44,
+        path=path,
+        referenced_workflows=[],
+    )
+    routes["actions/runs/502"] = run
+    routes["actions/runs?check_suite_id=311"] = dict(
+        total_count=1, workflow_runs=[deepcopy(run)]
+    )
+    job = dict(
+        routes["actions/runs/501/attempts/2/jobs"]["jobs"][0],
+        id=803,
+        name="Application CI",
+        run_id=502,
+        check_run_url=f"https://api.github.com/repos/{remote.context.repo}/check-runs/663",
+    )
+    jobs = [job, dict(job, id=804, name="other", check_run_url="other")]
+    routes["actions/runs/502/attempts/2/jobs"] = dict(total_count=2, jobs=jobs)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"workflow_id": 42},
+        {"path": ".github/workflows/other.yml"},
+        {"event": "push"},
+        {"check_suite_id": 310},
+        {"head_sha": BASE},
+        {"pull_requests": []},
+        {"run_attempt": 3},
+        {"conclusion": "failure"},
+    ],
+)
+def test_native_run_drift(remote, change):
+    remote.routes["actions/runs/502"].update(change)
+    assert remote.run()["outcome"] != "merged"
+    assert not remote.writes
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"name": "other"},
+        {"run_id": 501},
+        {"run_attempt": 1},
+        {"check_run_url": "wrong"},
+        {"head_sha": BASE},
+        {"conclusion": "skipped"},
+    ],
+)
+def test_native_job_drift(remote, change):
+    remote.routes["actions/runs/502/attempts/2/jobs"]["jobs"][0].update(change)
+    assert remote.run()["outcome"] != "merged"
+    assert not remote.writes

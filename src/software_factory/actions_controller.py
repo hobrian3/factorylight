@@ -1,13 +1,12 @@
 """Built-in job adapter. Decisions and independent proof use downstream.assess_pr."""
 
-import hashlib
 import json
 import os
 import re
 from pathlib import Path
 from urllib.parse import quote
 
-from . import actions_policy, host_github, host_policy
+from . import actions_policy, host_github
 from . import downstream as d
 from .downstream import Hold, require, result
 from .downstream_checks import digest
@@ -20,7 +19,6 @@ class Client(host_github.Client):
         require(re.fullmatch(r"ghs_[A-Za-z0-9_.-]+", token), "Require the job token")
         self._token = token
         self.run_id = d.number(run_id)
-        self._gh = False
         self.rule = None
         self.write = None
 
@@ -77,24 +75,9 @@ class Client(host_github.Client):
 
 def assess(api, n, record):
     base, policy = actions_policy.authority(api, record)
-    pr = api.get(f"pulls/{n}")
-    managed = pr["head"]["ref"].startswith("factory/")
-    decision = d.assess_pr(
-        api,
-        n,
-        record,
-        base,
-        policy,
-        api.context.mode,
-        {},
-        managed=managed,
-        scope=host_policy.scope,
+    return d.assess_pr(
+        api, n, record, base, policy, api.context.mode, {}, scope=actions_policy.scope
     )
-    if managed:
-        from .actions_handoff import verify
-
-        verify(api, api.get(f"pulls/{n}"), policy, record)
-    return decision
 
 
 _INVALID = (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError)
@@ -108,36 +91,23 @@ def reconcile(api, n):
         policy, tree, branch = decision
         if policy.mode != "merge" or api.context.mode != "merge":
             return result(record, "eligible", "Report only. No write")
-        fresh = dict(pr=n, controller_run=api.run_id)
-        require(
-            assess(api, n, fresh) == decision and fresh == record,
-            "Decision changed during reassessment",
-            "stale",
-        )
+
+        def revalidate():
+            fresh = dict(pr=n, controller_run=api.run_id)
+            require(
+                assess(api, n, fresh) == decision and fresh == record,
+                "Decision changed during reassessment",
+                "stale",
+            )
+
+        revalidate()
         phase = "reserve"
         receipt = api.reserve(record)
-        record["receipt"] = receipt
         phase = "read"
-        latest = d.open_pr(
-            api, n, policy, record["base"], {}, managed=branch.startswith("factory/")
-        )
-        if "worker" in record:
-            from .actions_handoff import verify
-
-            final = {}
-            verify(api, latest, policy, final)
-            require(
-                final["worker"] == record["worker"],
-                "Worker authorization changed",
-                "stale",
-            )
-            latest = d.open_pr(api, n, policy, record["base"], {}, managed=True)
-            require(
-                hashlib.sha256(latest["body"].encode()).hexdigest()
-                == record["worker"]["body_sha256"],
-                "Worker PR body changed",
-                "stale",
-            )
+        # A status receipt fences retries. It never freezes CI or review authority.
+        revalidate()
+        record["receipt"] = receipt
+        latest = d.open_pr(api, n, policy, record["base"], {})
         require(
             latest["head"]["sha"] == record["head"]
             and latest["head"]["ref"] == branch

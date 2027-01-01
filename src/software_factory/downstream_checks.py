@@ -6,7 +6,13 @@ import re
 from urllib.parse import quote
 
 from .downstream_policy import Hold, Policy
-from .downstream_proof import _number, _success, _verify_pull_request, verify_proof
+from .downstream_proof import (
+    _number,
+    _success,
+    _verify_pull_request,
+    current_check,
+    verify_proof,
+)
 from .issue_refresh import approved_users
 
 
@@ -189,7 +195,8 @@ def _reviews(pr, result, rows, count, get):
     raise Hold("blocked", "Missing human review permission evidence")
 
 
-def _required_checks(pages, head, merge, bindings, evidence=None):
+def _required_checks(pages, pr, policy, bindings, evidence=None):
+    head, merge = pr["head"]["sha"], pr["merge_commit_sha"]
     names = {name.casefold() for name in bindings}
     # This proof format binds check runs to H and the final marker to B/H/M.
     # A same-name result on M can change what GitHub enforces.
@@ -202,19 +209,29 @@ def _required_checks(pages, head, merge, bindings, evidence=None):
     for check in pages(f"commits/{merge}/check-runs?filter=all", "check_runs"):
         if check["name"].casefold() in names:
             raise Hold("blocked", "Resolve competing required checks on the test merge")
-    selected = {}
+    candidates = {}
     for check in pages(f"commits/{head}/check-runs?filter=all", "check_runs"):
         name = check["name"]
         if name.casefold() not in names:
             continue
-        if name not in bindings or name in selected:
+        if name not in bindings:
             raise Hold("blocked", "Resolve duplicate or ambiguous required checks")
         if check["head_sha"] != head:
             raise Hold("stale", "Refresh required checks for the current head")
         app = check["app"]["id"]
         if not _positive(app) or app != bindings[name]:
             raise Hold("blocked", "Unexpected GitHub App for a required check")
-        selected[name] = check
+        candidates.setdefault(name, []).append(check)
+    selected = {}
+    for name, checks in candidates.items():
+        if len(checks) == 1:
+            selected[name] = checks[0]
+        elif name == policy.check_name or (
+            policy.version == 3 and name in policy.native_checks
+        ):
+            selected[name] = current_check(pages, pr, checks)
+        else:
+            raise Hold("blocked", "Resolve duplicate required checks")
     for check in selected.values():
         if check["status"] not in {
             "queued",
@@ -356,9 +373,7 @@ def protected_checks(
         decision = review(number)
         rows = pages(f"pulls/{number}/reviews")
         _reviews(pr, decision, rows, count, get)
-        checks = _required_checks(
-            pages, head, pr["merge_commit_sha"], bindings, evidence
-        )
+        checks = _required_checks(pages, pr, policy, bindings, evidence)
         if evidence is not None:
             # Bind both protection evidence paths, including secondary CI and reviews.
             evidence.update(
@@ -370,9 +385,11 @@ def protected_checks(
             )
             if not all(_positive(value) for value in evidence["check_ids"].values()):
                 raise Hold("blocked", "Missing required check identity")
-        if getattr(policy, "version", 1) in (2, 3):
+        if policy.version == 3:
             if evidence is None:
-                raise Hold("blocked", "Missing host workflow identities", "native_ci")
+                raise Hold(
+                    "blocked", "Missing Actions workflow identities", "native_ci"
+                )
             evidence["native_runs"] = {
                 name: _native_run(
                     get,

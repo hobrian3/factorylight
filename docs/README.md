@@ -8,8 +8,7 @@ Choose one path. None requires a model account, issue policy, worker or GitHub A
 
 | Your starting point | Read this guide | First result |
 | --- | --- | --- |
-| Ordinary pull requests | [Preview read-only GitHub Actions](downstream.md#start-with-read-only-verification) | With owner approval, test the proposed merge against protected base cases |
-| Automatic merge assessment (unpublished candidate) | [Report with the built-in token](downstream.md#report-with-the-built-in-token) | Inspect the generated controls and discover repository and workflow IDs before [qualification](downstream-pilot.md#built-in-token-pilot) |
+| Ordinary pull requests (v0.25.0 incomplete) | [Preview GitHub Actions](downstream.md#start-with-read-only-verification) | Review the proposed callers and local CI hashes before [report qualification](downstream-pilot.md#built-in-token-pilot) |
 | Disposable shipping example | [Create a sample](getting-started.md) | Catch a missing fee at `$49.99`, correct it and replay the failure offline |
 | Existing repository | [Check one local rule](onboarding.md) | Compare project tests and [independent acceptance](onboarding.md#keep-independent-acceptance-separate) for the same edits |
 
@@ -20,8 +19,8 @@ Keep existing CI and branch protections. A pass does not authorize a merge.
 ## Installation
 
 - **CLI:** [Verify the published wheel](onboarding.md#installation) and check your [workstation](reference.md#workstation-checks). The latest confirmed published release is v0.23.0.
-- **Source:** [Use matching reviewed source](../README.md#install) for image scripts. The v0.24.0 tag does not confirm publication. The v0.25.0 candidate is unpublished. Source documentation can describe features absent from the installed CLI.
-- **Actions:** [Check the reviewed workflow pin](downstream-pilot.md#verify-the-published-pin) independently. A CLI upgrade does not change it.
+- **Source:** [Use matching reviewed source](onboarding.md#matching-source) for image scripts. The v0.24.0 tag does not confirm publication. The v0.25.0 candidate is unpublished. Source documentation can describe features absent from the installed CLI.
+- **Actions:** [Check the reviewed workflow pin](downstream.md#start-with-read-only-verification) independently. A CLI upgrade does not change it.
 
 For other environments:
 
@@ -43,7 +42,7 @@ For other environments:
 
 These advanced guides are optional. Review [credentials and permissions](github-delivery.md#choose-an-automation-level) before enabling automation.
 Issue delivery uses a private policy. Choose at most one merge owner per repository.
-Choose [built-in Actions](downstream-pilot.md#built-in-token-pilot), the [legacy App controller](downstream-pilot.md#add-the-controller-in-report-mode) or a [Linux host](downstream-pilot.md#host-pilot). Qualify each separately. None enables merging by default.
+[Built-in Actions](downstream-pilot.md#built-in-token-pilot) starts in report mode. The [legacy App controller](downstream-pilot.md#add-the-controller-in-report-mode) has a separate procedure.
 
 | I want to… | Authoritative guide | What to inspect |
 | --- | --- | --- |
@@ -52,7 +51,6 @@ Choose [built-in Actions](downstream-pilot.md#built-in-token-pilot), the [legacy
 | Run several tasks | [Parallel execution](reference.md#parallel-execution) | Conflicting files and ordering |
 | Review a patch | [Review options](reference.md#review-options) | Advisory findings versus required checks and authorized repair |
 | Manage multiple repositories on Linux | [Repository manager](github-delivery.md#linux-repository-manager) | Paused registration, budgets, status and service recovery |
-| Monitor PRs on one Linux host (v0.25.0 candidate) | [Verifier and host policy](downstream.md#prepare-a-host-only-controller) → [Host PR manager](github-delivery.md#host-pr-manager) | Dedicated App per repository, paused reports, [scoped grants](reference.md#host-pr-commands) and recovery |
 | Connect issue delivery | [GitHub delivery](github-delivery.md) | Separate grants for execution, PR creation, refresh and merging |
 | Test browser behavior | [Browser checks](reference.md#browser-checks) | Interaction and screenshot expectations |
 | Test a built container | [Final image checks](final-image.md) | Startup behavior under the declared non-root user |

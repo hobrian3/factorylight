@@ -1,4 +1,4 @@
-"""Reserve exact managed issue actions. Never grant from a task."""
+"""One-shot operator consent for managed issue delivery. Never grant from a task."""
 
 import hashlib
 import json
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from pydantic import Field, PositiveInt
 
-from . import downstream_policy, github, managed_grants, replay, workspace
+from . import downstream_policy, github, replay, workspace
 from .artifacts import write
 from .execution import drafts
 from .harness.requirements import unique_object
@@ -147,7 +147,7 @@ def documentation_scope(paths, policy):
     )
 
 
-def scope(policy, run, changes, *, standing=False):
+def scope(policy, run, changes):
     from .issue_delivery import Hold, require
 
     paths = {c["path"] for c in changes}
@@ -177,16 +177,14 @@ def scope(policy, run, changes, *, standing=False):
     if policy.documentation_only:
         documentation_scope(paths, policy)
     patch = replay.read_checked(run.path / "change.patch", run.report["patch_sha256"])
-    if policy.documentation_only or standing:
+    if policy.documentation_only:
         require(
             not re.search(
-                rb"^(new file mode|deleted file mode|old mode|new mode|rename |copy |GIT binary patch|--- /dev/null|\+\+\+ /dev/null)",
+                rb"^(new file mode|deleted file mode|old mode|new mode|rename |copy |GIT binary patch)",
                 patch,
                 re.M,
             ),
-            "Documentation policy permits edits to existing files only"
-            if policy.documentation_only
-            else "Standing permission permits edits to existing files only",
+            "Documentation policy permits edits to existing files only",
         )
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -206,7 +204,7 @@ def scope(policy, run, changes, *, standing=False):
     return dict(paths=sorted(paths), lines=lines)
 
 
-def created_here(run, plan, request, *, standing=False, refresh=None):
+def created_here(run, plan, request):
     """A matching branch name alone does not prove Factory opened this PR."""
     from .issue_delivery import require
 
@@ -214,8 +212,7 @@ def created_here(run, plan, request, *, standing=False, refresh=None):
         (run.path / "issue-publication.json").read_text(),
         object_pairs_hook=unique_object,
     )
-    receipt = managed_grants.Reservation if standing else Consent
-    consent = receipt.model_validate(
+    consent = Consent.model_validate(
         json.loads(
             (run.path / "manager-create.json").read_text(),
             object_pairs_hook=unique_object,
@@ -227,11 +224,6 @@ def created_here(run, plan, request, *, standing=False, refresh=None):
     expected = dict(
         request,
         action="create",
-        base=plan["parent"],
-        candidate=plan["candidate"],
-        tree=plan["tree"],
-        head=refresh["previous"] if refresh else request["head"],
-        previous=None,
         pr=None,
         protection_sha256=None,
         body_sha256=hashlib.sha256(body.encode()).hexdigest(),
@@ -241,7 +233,7 @@ def created_here(run, plan, request, *, standing=False, refresh=None):
         and published.get("creation_confirmed") is True
         and request["body_sha256"] == expected["body_sha256"]
         and published["number"] == request["pr"]
-        and published["commit"] == expected["head"]
+        and published["commit"] == request["head"]
         and published["plan"] == plan
         and canonical(consent.request) == canonical(expected),
         "Missing matching Factory PR creation evidence",
@@ -264,13 +256,9 @@ def authorize(
     continuation=False,
 ):
     """Record an exact request, then reserve before dispatch. Never retry a reservation."""
-    from .issue_delivery import Pending, external, ordinary_paths, require
-
-    standing = managed_grants.enrolled(p.target)
-    if getattr(p, "autonomous", False):
-        require(standing and managed(), "Autonomous delivery requires a linked App")
     if not managed():
         return
+    from .issue_delivery import Pending, external, ordinary_paths, require
     from .manager import private
 
     check_active()
@@ -292,8 +280,8 @@ def authorize(
         )
     drafts.verified(run)
     ordinary_paths(p, changes)
-    stats = scope(policy, run, changes, standing=standing)
-    if action == "merge" and not standing:
+    stats = scope(policy, run, changes)
+    if action == "merge":
         # Filenames cannot identify every language's dependency or policy files.
         require(
             all(path.endswith(".md") for path in stats["paths"]),
@@ -384,17 +372,13 @@ def authorize(
             not refresh and action != "update",
             "Documentation refresh requires manual review",
         )
-    if (policy.documentation_only and action == "merge") or (
-        standing and action in ("update", "merge")
-    ):
-        created_here(run, plan, request, standing=standing, refresh=refresh)
+        if action == "merge":
+            created_here(run, plan, request)
     if action == "create":
         write(run.path / "manager-pr-body.json", dict(body=body))
     write(run.path / "manager-request.json", request)
     approval = policy.approval
-    if standing:
-        approval = managed_grants.reserve(p, request)
-    elif (
+    if (
         not approval
         or canonical(approval.request) != canonical(request)
         or not approval.issued_at
@@ -408,30 +392,15 @@ def authorize(
     private(path)
     require(github.read_private(path) == raw, "Manager policy changed during dispatch")
     receipt = run.path / f"manager-{action}.json"
-
-    def reserve_receipt():
-        with receipt.open("x") as stream:
-            stream.write(canonical(approval.model_dump()))
-            stream.flush()
-            os.fsync(stream.fileno())
-
-    # A standing merge can still be waiting for permission on its second check.
-    # Never remove a reservation that could belong to an earlier dispatch.
-    defer_receipt = standing and action == "merge"
     if continuation:
         require(
             action == "prepare"
             and receipt.read_text() == canonical(approval.model_dump()),
             "Upload approval changed",
         )
-    elif not defer_receipt:
-        reserve_receipt()
+    else:
+        with receipt.open("x") as stream:
+            stream.write(canonical(approval.model_dump()))
+            stream.flush()
+            os.fsync(stream.fileno())
     check_active()
-    require(standing == managed_grants.enrolled(p.target), "Host authority changed")
-    if standing:
-        require(
-            managed_grants.reserve(p, request) == approval, "Standing grant changed"
-        )
-    if defer_receipt:
-        reserve_receipt()
-    return standing

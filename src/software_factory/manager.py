@@ -5,17 +5,15 @@ import json
 import os
 import sqlite3
 import subprocess
-import time
 import tomllib
 from contextlib import closing, contextmanager
 from pathlib import Path
 
 import typer
 
-from . import github, host_registry, issue_delivery, workspace
+from . import github, issue_delivery, workspace
 
-app = typer.Typer(help="Manage issue and pull request workers on one host.")
-host_registry.register(app)
+app = typer.Typer(help="Manage independent issue workers on one host.")
 
 
 def database():
@@ -60,8 +58,6 @@ def registry():
         CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, paused INTEGER,
             daily_calls INTEGER, jobs INTEGER, interval INTEGER);
         INSERT OR IGNORE INTO settings VALUES(1,1,0,1,60);
-        CREATE TABLE IF NOT EXISTS pr_schedule(id INTEGER PRIMARY KEY, open_pr INTEGER,
-            pending_ci INTEGER, idle INTEGER);
         CREATE TABLE IF NOT EXISTS repos(key TEXT PRIMARY KEY, target TEXT UNIQUE,
             checkout TEXT UNIQUE, repo TEXT, state TEXT, policy TEXT, pin TEXT,
             paths TEXT, verification TEXT, grants TEXT, paused INTEGER DEFAULT 1, daily_calls INTEGER,
@@ -70,7 +66,6 @@ def registry():
             failures INTEGER DEFAULT 0, result TEXT DEFAULT 'registered');
         """
             + SCHEMA
-            + host_registry.SCHEMA
         )
         yield db
 
@@ -189,16 +184,6 @@ def onboard(
         ) from exc
     key = f"{p.host}:{p.repository_id}"
     with command() as db:
-        for pr in db.execute("SELECT * FROM pr_targets"):
-            ctx = host_registry.context(pr)
-            if (
-                ctx.repo.lower() == p.target.lower()
-                or ctx.repository_id == p.repository_id
-                or (ctx.key and any(overlaps(Path(ctx.key), path) for path in paths))
-            ):
-                raise typer.BadParameter(
-                    "Register issues first, then explicitly link PR ownership"
-                )
         for row in db.execute("SELECT paths FROM repos"):
             if any(
                 overlaps(Path(old), path)
@@ -232,11 +217,6 @@ def onboard(
 def remove(target: str):
     """Unregister a paused idle target without deleting evidence."""
     with command() as db:
-        pr = host_registry.find(db, target)
-        if pr:
-            host_registry.remove(db, host_registry.get(db, target))
-            if not pr["managed"]:
-                return
         row = lookup(db, target)
         if not row["paused"] or row["token"]:
             raise typer.BadParameter("Pause and wait for the cycle to exit first")
@@ -246,22 +226,12 @@ def remove(target: str):
 def switch(target, paused):
     with command() as db:
         if target is not None:
-            pr = host_registry.find(db, target)
-            if pr:
-                host_registry.get(db, target)
-                db.execute(
-                    "UPDATE pr_targets SET paused=?,epoch=epoch+1,due=0 WHERE target=?",
-                    (paused, target),
-                )
-                if not pr["managed"]:
-                    return
             lookup(db, target)
             db.execute(
                 "UPDATE repos SET paused=?, due=0 WHERE target=?", (paused, target)
             )
         else:
             db.execute("UPDATE settings SET paused=?", (paused,))
-            db.execute("UPDATE pr_targets SET epoch=epoch+1")
 
 
 @app.command()
@@ -282,74 +252,12 @@ def configure(
     daily_calls: int = typer.Option(..., min=0),
     interval: int = typer.Option(60, min=1, max=86400),
 ):
-    """Set capacity, daily calls and base poll seconds. Reset PR overrides."""
+    """Set global implementation capacity, daily calls and poll seconds."""
     with command() as db:
         db.execute(
             "UPDATE settings SET jobs=?,daily_calls=?,interval=?",
             (jobs, daily_calls, interval),
         )
-        db.execute("DELETE FROM pr_schedule")
-
-
-@app.command()
-def schedule(
-    issues: int = typer.Option(..., min=1, max=86400),
-    open_pr: int = typer.Option(..., min=1, max=86400),
-    pending_ci: int = typer.Option(..., min=1, max=86400),
-    idle: int = typer.Option(..., min=1, max=86400),
-):
-    """Set polling seconds without changing budgets, grants or existing deadlines."""
-    with command() as db:
-        db.execute("UPDATE settings SET interval=?", (issues,))
-        db.execute(
-            "INSERT OR REPLACE INTO pr_schedule VALUES(1,?,?,?)",
-            (open_pr, pending_ci, idle),
-        )
-
-
-def pr_schedule(db):
-    row = db.execute("SELECT open_pr,pending_ci,idle FROM pr_schedule").fetchone()
-    if row:
-        return dict(row)
-    return dict.fromkeys(
-        ("open_pr", "pending_ci", "idle"),
-        db.execute("SELECT interval FROM settings").fetchone()[0],
-    )
-
-
-@app.command()
-def poll_now(target: str, issues: bool = False):
-    """Request one normal PR cycle, or an authorized issue cycle with --issues."""
-    from .manager_service import location, lock
-
-    with command() as db:
-        row = lookup(db, target) if issues else host_registry.cli_target(db, target)
-        if row["paused"] or db.execute("SELECT paused FROM settings").fetchone()[0]:
-            raise typer.BadParameter("Polling is paused")
-        if (
-            row["failures"]
-            or db.execute(
-                "SELECT 1 FROM pr_targets JOIN pr_backoff USING(registration) WHERE target=? AND until>?",
-                (target, time.time()),
-            ).fetchone()
-        ):
-            raise typer.BadParameter("Respect the scheduled recovery cycle")
-        if issues:
-            if row["token"]:
-                raise typer.BadParameter("Issue cycle already running")
-            db.execute("UPDATE repos SET due=0 WHERE target=?", (target,))
-        else:
-            if host_registry.pending(db, row):
-                raise typer.BadParameter("Reconcile the outstanding attempt first")
-            try:
-                with lock(location("poll:" + row["registration"]).with_suffix(".lock")):
-                    db.execute(
-                        "UPDATE pr_targets SET due=0 WHERE registration=?",
-                        (row["registration"],),
-                    )
-            except BlockingIOError as exc:
-                raise typer.BadParameter("PR cycle already running") from exc
-    typer.echo("Due on the next supervisor tick. Check manager status for completion.")
 
 
 def switches(row):
@@ -378,22 +286,14 @@ def report(target, details, as_json):
     with registry() as db:
         settings = dict(db.execute("SELECT * FROM settings").fetchone())
         settings["calls"] = usage(db)
-        if db.execute("SELECT 1 FROM pr_schedule").fetchone():
-            settings["pr_schedule"] = pr_schedule(db)
         from .manager_service import running
 
         settings["running"] = running()
-        prs = [
-            host_registry.snapshot(db, r)
-            for r in db.execute("SELECT * FROM pr_targets ORDER BY target")
-            if target is None or r["target"] == target
-        ]
-        rows = db.execute(
-            "SELECT * FROM repos WHERE ? IS NULL OR target=? ORDER BY target",
-            (target, target),
-        ).fetchall()
-        if target is not None and not prs and not rows:
-            raise typer.BadParameter("Unknown repository")
+        rows = (
+            [lookup(db, target)]
+            if target is not None
+            else db.execute("SELECT * FROM repos ORDER BY target").fetchall()
+        )
         repos = []
         for row in rows:
             item = {
@@ -424,19 +324,11 @@ def report(target, details, as_json):
                     item["worker"] = {"status": "unavailable"}
             repos.append(item)
     if as_json:
-        typer.echo(
-            json.dumps(dict(settings=settings, repositories=repos, pull_requests=prs))
-        )
+        typer.echo(json.dumps(dict(settings=settings, repositories=repos)))
     else:
         typer.echo(
             f"Global: {'paused' if settings['paused'] else 'ready'} | running={settings['running']} | jobs={settings['jobs']} | interval={settings['interval']}s | calls={settings['calls']['total']}/{settings['daily_calls']}"
         )
-        for pr in prs:
-            typer.echo(
-                f"{pr['target']}: PR {pr['mode']} | paused={pr['paused']} | {pr['result']} | queued={pr['queue']}"
-            )
-            if details:
-                typer.echo(json.dumps(pr, sort_keys=True))
         for item in repos:
             typer.echo(
                 f"{item['target']}: {'paused' if item['paused'] else 'ready'} | {item['result']} | slots={item['slots']}/{item['jobs']} | calls={item['calls']['total']}/{item['daily_calls']} | failures={item['failures']}"

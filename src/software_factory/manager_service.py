@@ -4,13 +4,12 @@ import fcntl
 import hashlib
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
 import time
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 
@@ -110,11 +109,8 @@ def reserve(db, now):
             return
         row = db.execute(
             """SELECT * FROM repos WHERE paused=0 AND token IS NULL
-            AND (due<=? OR (waiting AND ?>0))
-            AND NOT EXISTS (SELECT 1 FROM pr_targets t JOIN pr_backoff b USING(registration)
-              WHERE t.managed AND t.target=repos.target AND b.until>?)
-            ORDER BY turn,target LIMIT 1""",
-            (now, free, now),
+            AND (due<=? OR (waiting AND ?>0)) ORDER BY turn,target LIMIT 1""",
+            (now, free),
         ).fetchone()
         if not row:
             return
@@ -225,205 +221,9 @@ def tick(db, active, installation, stopping=None):
             finish(db, row, "launch_failed", time.time())
 
 
-_POLL_TIMEOUT = 480
-
-
-def _guard_poll(parent):
-    # Linux PR_SET_PDEATHSIG. Check for death between fork and prctl as well.
-    import ctypes
-
-    if (
-        os.getppid() != parent
-        or ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0)
-        or os.getppid() != parent
-    ):
-        raise SystemExit(1)
-    signal.signal(signal.SIGALRM, signal.SIG_DFL)
-    signal.alarm(_POLL_TIMEOUT)
-
-
-def pr_child(registration, parent):
-    _guard_poll(parent)
-    from .host_pr import cycle
-
-    with manager.registry() as db:
-        row = db.execute(
-            "SELECT * FROM pr_targets WHERE registration=? AND paused=0 AND (SELECT paused FROM settings)=0",
-            (registration,),
-        ).fetchone()
-        if row:
-            cycle(db, row)
-
-
-@contextmanager
-def _poll_lane():
-    # Children inherit these locks, including across supervisor replacement.
-    with ExitStack() as stack:
-        for index in range(2):
-            try:
-                lane = stack.enter_context(
-                    lock(location(f"lane:{index}").with_suffix(".lock"))
-                )
-            except BlockingIOError:
-                continue
-            yield lane
-            return
-        yield None
-
-
-def _attention(target, number, code, owner):
-    if (
-        owner not in ("operator", "author", "reviewer")
-        or type(number) is not int
-        or number < 0
-        or not isinstance(code, str)
-        or not re.fullmatch("[a-z_]{1,64}", code)
-    ):
-        return
-    event = dict(event="pr_attention", target=target, pr=number, code=code, owner=owner)
-    try:
-        print(json.dumps(event), file=sys.stderr, flush=True)
-    except (OSError, ValueError):
-        pass
-
-
-def _pr_alerts(db):
-    # Both issue and PR workers commit decisions. Never relay either stderr stream.
-    db.execute("CREATE TABLE IF NOT EXISTS pr_alert_cursor(id INTEGER PRIMARY KEY)")
-    rows = db.execute(
-        """SELECT h.id,h.registration,t.target,h.details FROM pr_history h
-        JOIN pr_targets t USING(registration)
-        WHERE h.id > coalesce((SELECT max(id) FROM pr_alert_cursor),0)
-        AND h.event='decision' ORDER BY h.id LIMIT 128"""
-    ).fetchall()
-    if not rows:
-        return
-    with db:
-        db.execute("DELETE FROM pr_alert_cursor")
-        db.execute("INSERT INTO pr_alert_cursor VALUES(?)", (rows[-1][0],))
-    from .host_pr import attention_key
-
-    seen = set()
-    for _, key, target, details in reversed(rows):
-        try:
-            item = json.loads(details)
-        except (TypeError, ValueError):
-            continue
-        if not isinstance(item, dict) or type(item.get("pr")) is not int:
-            continue
-        identity = (key, item["pr"])
-        if identity in seen:
-            continue
-        seen.add(identity)
-        row = db.execute(
-            "SELECT decision FROM pr_queue WHERE registration=? AND number=? AND stale=0",
-            identity,
-        ).fetchone()
-        try:
-            current = json.loads(row[0]) if row else None
-        except (TypeError, ValueError):
-            continue
-        if isinstance(current, dict) and attention_key(current) == attention_key(item):
-            _attention(target, item["pr"], item.get("code"), item.get("owner"))
-
-
-def _poll_failure(db, key, result, now):
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute(
-            "SELECT target,result FROM pr_targets WHERE registration=?", (key,)
-        ).fetchone()
-        db.execute(
-            """UPDATE pr_targets SET failures=failures+1,result=?,finished=?,due=?,requests=0
-            WHERE registration=?""",
-            (result, now, now + 60, key),
-        )
-    if row and row["result"] != result:
-        _attention(row["target"], 0, result, "operator")
-
-
-def pr_tick(db, children, installation=None, stopping=None):
-    """Two polling lanes independent of issue jobs, with a hard process deadline."""
-    now = time.time()
-    for registration, (proc, deadline) in list(children.items()):
-        code = proc.poll()
-        if code is None:
-            if time.monotonic() >= deadline or (
-                stopping is not None and time.monotonic() >= stopping
-            ):
-                proc.kill()
-            continue
-        del children[registration]
-        if code:
-            _poll_failure(db, registration, "interrupted", now)
-    _pr_alerts(db)
-    if stopping is not None or len(children) >= 2:
-        return
-    for row in db.execute(
-        """SELECT * FROM pr_targets WHERE paused=0 AND (SELECT paused FROM settings)=0 AND due<=?
-        AND NOT EXISTS (SELECT 1 FROM pr_backoff b WHERE b.registration=pr_targets.registration AND b.until>?)
-        ORDER BY turn,target""",
-        (now, now),
-    ).fetchall():
-        key = row["registration"]
-        if key in children:
-            continue
-        try:
-            with _poll_lane() as lane, ExitStack() as stack:
-                if lane is None:
-                    break
-                try:
-                    lease = stack.enter_context(
-                        lock(location("poll:" + key).with_suffix(".lock"))
-                    )
-                except BlockingIOError:
-                    continue
-                with db:
-                    db.execute(
-                        "UPDATE pr_targets SET turn=?,due=? WHERE registration=?",
-                        (now, now + 60, key),
-                    )
-                proc = subprocess.Popen(
-                    [
-                        sys.executable,
-                        "-I",
-                        "-c",
-                        "import sys; from software_factory.manager_service import pr_child; pr_child(sys.argv[1], int(sys.argv[2]))",
-                        key,
-                        str(os.getpid()),
-                    ],
-                    env={
-                        k: v
-                        for k, v in os.environ.items()
-                        if k
-                        in (
-                            "HOME",
-                            "XDG_STATE_HOME",
-                            "DBUS_SESSION_BUS_ADDRESS",
-                            "XDG_RUNTIME_DIR",
-                            "PATH",
-                            "FACTORY_OFFLINE",
-                            "UV_OFFLINE",
-                        )
-                    },
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    pass_fds=(lease, lane)
-                    if installation is None
-                    else (lease, lane, installation),
-                )
-                children[key] = (proc, time.monotonic() + _POLL_TIMEOUT)
-        except (OSError, ValueError):
-            _poll_failure(db, key, "launch_failed", now)
-        if len(children) >= 2:
-            break
-
-
 def supervise(installation=None):
     stop = Event()
     active = {}
-    polls = {}
     with manager.registry() as db, lock(manager.database().with_suffix(".lock")):
         previous = {
             sig: signal.signal(sig, lambda *_: stop.set())
@@ -431,13 +231,11 @@ def supervise(installation=None):
         }
         try:
             while not stop.is_set():
-                pr_tick(db, polls, installation)
                 tick(db, active, installation)
                 stop.wait(0.5)
         finally:
             deadline = time.monotonic() + 25
-            while active or polls:
-                pr_tick(db, polls, installation, deadline)
+            while active:
                 tick(db, active, installation, deadline)
                 time.sleep(0.2)
             for sig, handler in previous.items():

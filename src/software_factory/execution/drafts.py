@@ -170,7 +170,6 @@ def submit(
             body = payload["body"]
             if isinstance(body, pr_description.ApprovedBody):
                 body.recheck(path.parent)
-        standing = False
         if payload is not None and managed():
             if not manager_gate or issue_body is None:
                 raise ValueError("Managed publication requires an issue action grant")
@@ -180,22 +179,14 @@ def submit(
                 "git/refs": "push",
                 "pulls": "create",
             }[endpoint.removeprefix(prefix)]
-            standing = manager_gate(
+            manager_gate(
                 action,
                 head=state.get("commit"),
                 body=payload.get("body"),
                 continuation=intent == "commit_uncertain",
             )
-        if payload is not None:
-            from .. import host_pr, managed_grants
-
-            if bool(standing) != managed_grants.enrolled(target):
-                raise ValueError("Host authority changed")
-            if intent:
-                save(intent)
-            if standing:
-                with host_pr.operation(action):
-                    return github.api(endpoint, payload, host=plan["host"])
+        if intent:
+            save(intent)
         return github.api(endpoint, payload, host=plan["host"])
 
     target, branch, base = plan["target"], plan["branch"], plan["base"]
@@ -235,11 +226,7 @@ def submit(
     metadata = api(prefix.rstrip("/"))
     if metadata["full_name"].lower() != target.lower():
         raise ValueError("GitHub repository mismatch")
-    from ..managed_grants import publication_access
-
-    if "approved_at" in plan and not github.matches(
-        plan, publication_access(target, metadata)
-    ):
+    if "approved_at" in plan and not github.matches(plan, metadata):
         raise ValueError(
             "GitHub identity, permissions or default branch changed. Renew approval"
         )

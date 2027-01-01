@@ -7,7 +7,6 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
-from .manager_alerts import intervention
 from .metrics import measurements
 
 _LIMIT = 10
@@ -190,11 +189,6 @@ def _issues(db, tables, state=None):
                         details["next_action"] = "inspect_revalidation"
                     if state is not None and "run_id" in details:
                         details.update(_revalidation(state, run, base, grant))
-            attention = intervention(phase, reason, pr)
-            if attention and "next_action" not in details:
-                # A pending review needs a reviewer, not a manager command.
-                field = "reviewer_action" if phase == "pending" else "next_action"
-                details["owner"], details["reason"], details[field] = attention
             add(number, phase, **details)
     if "intake_requests" in tables:
         query = "SELECT number FROM intake_requests i WHERE eligible=1"

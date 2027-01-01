@@ -1,50 +1,24 @@
-"""Offline App protocol tests. No GitHub, operator key or network required."""
+"""Offline HTTPS checks for the built-in Actions controller."""
 
-import base64
-import hashlib
 import json
-import os
 import ssl
 import subprocess
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from software_factory import actions_controller, downstream
 from software_factory import host_github as host
 
-SHA = "a" * 40
-PREFIX = "repos/example/project/"
 TOKEN = "ghs_synthetic-token"
-PROBE = "ghs_metadata-only"
-READ = dict.fromkeys(
-    "actions administration checks contents metadata pull_requests statuses actions_variables".split(),
-    "read",
-)
-
-
-@pytest.fixture(scope="module")
-def rsa(tmp_path_factory):
-    key = tmp_path_factory.mktemp("app") / "key"
-    subprocess.run(["openssl", "genrsa", "-out", key, "2048"], check=True)
-    return key.read_bytes()
 
 
 @pytest.fixture
-def ctx(tmp_path, rsa):
-    path = tmp_path / "key"
-    path.write_bytes(rsa)
-    path.chmod(0o600)
-    return SimpleNamespace(
-        repo="example/project",
-        repository_id=9,
-        app_id=42,
-        app_slug="pilot",
-        installation_id=123,
-        key=str(path),
-        key_sha256=hashlib.sha256(rsa).hexdigest(),
-        ref="refs/heads/main",
+def client():
+    context = SimpleNamespace(
+        repo="example/project", ref="refs/heads/main", mode="merge"
     )
+    return actions_controller.Client(context, TOKEN, 123)
 
 
 class Response:
@@ -62,27 +36,7 @@ class Response:
 
 @pytest.fixture
 def api(monkeypatch):
-    repo = {"id": 9, "full_name": "example/project"}
-    mock = SimpleNamespace(
-        calls=[],
-        responses=[],
-        app=dict(id=42, slug="pilot"),
-        installation=dict(
-            id=123,
-            app_id=42,
-            app_slug="pilot",
-            suspended_at=None,
-            repository_selection="selected",
-            permissions=READ
-            | dict(contents="write", pull_requests="write", issues="read"),
-        ),
-        probe=dict(token=PROBE, repository_selection="selected"),
-        installation_scope=dict(total_count=1, repositories=[repo]),
-        issued=dict(token=TOKEN, repository_selection="selected", repositories=[repo]),
-        scope=dict(total_count=1, repositories=[repo]),
-    )
-
-    mock.contexts = []
+    mock = SimpleNamespace(calls=[], responses=[], contexts=[])
 
     class Connection:
         def __init__(self, domain, timeout, context):
@@ -94,33 +48,10 @@ def api(monkeypatch):
             )
 
         def request(self, method, path, body, headers):
+            assert headers["Authorization"] == "Bearer " + TOKEN
             payload = json.loads(body) if body else None
-            mock.calls.append((method, path, payload, headers))
-            if path == "/app":
-                self.response = Response(mock.app)
-            elif path == "/repos/example/project/installation":
-                self.response = Response(mock.installation)
-            elif path == "/app/installations/123/access_tokens":
-                assert method == "POST"
-                if "repository_ids" in payload:
-                    assert payload["repository_ids"] == [9]
-                    issued = mock.issued
-                else:
-                    assert payload == {"permissions": {"metadata": "read"}}
-                    issued = mock.probe
-                self.response = Response(
-                    dict(permissions=payload["permissions"]) | issued, 201
-                )
-            elif path == "/installation/repositories?per_page=2":
-                assert method == "GET"
-                if headers["Authorization"] == "Bearer " + PROBE:
-                    self.response = Response(mock.installation_scope)
-                else:
-                    assert headers["Authorization"] == "Bearer " + TOKEN
-                    self.response = Response(mock.scope)
-            else:
-                assert headers["Authorization"] == "Bearer " + TOKEN
-                self.response = mock.responses.pop(0)
+            mock.calls.append((method, path, payload))
+            self.response = mock.responses.pop(0)
 
         def getresponse(self):
             return self.response
@@ -136,36 +67,72 @@ def api(monkeypatch):
 
 
 @pytest.mark.parametrize("flag", ["FACTORY_OFFLINE", "UV_OFFLINE"])
-def test_offline_blocks_new_and_existing_clients(api, ctx, monkeypatch, flag):
-    client = host.Client(ctx)
+def test_offline_blocks_request(api, client, monkeypatch, flag):
     monkeypatch.setenv(flag, "1")
     with pytest.raises(host.Error, match="offline"):
-        client.list_page(1)
-    with pytest.raises(host.Error, match="offline"):
-        host.Client(ctx)
-    assert len(api.calls) == 6
+        client.get("")
+    assert not api.contexts
 
 
-def test_tls_trust_store_loaded_once_per_client(api, ctx):
-    host.Client(ctx)
-    first = set(api.contexts)
-    assert len(api.contexts) > 1 and len(first) == 1
-    api.contexts.clear()
-    host.Client(ctx)
-    assert len(set(api.contexts)) == 1 and first.isdisjoint(api.contexts)
+def test_job_transport_and_single_use_write(api, client):
+    api.responses.extend([Response([]), Response({}), Response({"id": 1}, 201)])
+    assert client.get("pulls") == []
+    query = downstream.branch_rule_request(client.context.repo, "main")
+    assert client.request("graphql", query) == {}
+    route = "statuses/" + "a" * 40
+    payload = {"state": "success"}
+    client.write = ("POST", route, payload)
+    assert client.request(f"{client.prefix}/{route}", payload) == {"id": 1}
+    with pytest.raises(downstream.Hold):
+        client.request(f"{client.prefix}/{route}", payload)
+    assert api.calls == [
+        ("GET", "/repos/example/project/pulls", None),
+        ("POST", "/graphql", query),
+        ("POST", f"/repos/example/project/{route}", payload),
+    ]
+    assert len(set(api.contexts)) == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "repos/example/project2",
+        "repos/example/project/%2e%2e/other",
+        "repos/example/project/%252e%252e/other",
+        "installation/repositories?per_page=2",
+    ],
+)
+def test_reject_out_of_scope_reads(api, client, path):
+    with pytest.raises(host.Error):
+        client.request(path)
+    assert not api.calls
+
+
+def test_reject_graphql_mutation_and_other_repo(api, client):
+    query = downstream.branch_rule_request(client.context.repo, "main")
+    with pytest.raises(host.Error):
+        client.request("graphql", query | {"query": "query(){} mutation{}"})
+    with pytest.raises(host.Error):
+        client.request(
+            "graphql", downstream.branch_rule_request("example/other", "main")
+        )
+    assert not api.calls
 
 
 @pytest.fixture
-def corporate_ca(tmp_path, ctx):
-    cert = tmp_path / "corporate.pem"
+def corporate_ca(tmp_path):
+    cert, key = tmp_path / "corporate.pem", tmp_path / "key"
     subprocess.run(
         [
             "openssl",
             "req",
             "-new",
             "-x509",
-            "-key",
-            ctx.key,
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            str(key),
             "-out",
             str(cert),
             "-subj",
@@ -181,7 +148,7 @@ def corporate_ca(tmp_path, ctx):
     directory.mkdir()
     (directory / cert.name).symlink_to(cert)
     subprocess.run(["openssl", "rehash", directory], check=True)
-    return cert, directory
+    return cert, directory, key
 
 
 def _handshake(tls, cert, key, hostname):
@@ -202,8 +169,8 @@ def _handshake(tls, cert, key, hostname):
 
 
 @pytest.mark.parametrize("store", ["file", "directory"])
-def test_system_ca_sources(api, ctx, monkeypatch, corporate_ca, tmp_path, store):
-    cert, directory = corporate_ca
+def test_system_ca_sources(client, monkeypatch, corporate_ca, tmp_path, store):
+    cert, directory, key = corporate_ca
     missing = tmp_path / "missing"
     monkeypatch.setenv("SSL_CERT_FILE", str(missing))
     monkeypatch.setenv("SSL_CERT_DIR", str(missing))
@@ -212,20 +179,20 @@ def test_system_ca_sources(api, ctx, monkeypatch, corporate_ca, tmp_path, store)
         openssl_capath=str(directory if store == "directory" else missing),
     )
     monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: paths)
-    tls = host.Client(ctx)._tls
+    tls = client._tls
     assert tls.check_hostname and tls.verify_mode == ssl.CERT_REQUIRED
-    _handshake(tls, cert, ctx.key, "api.github.com")
+    _handshake(tls, cert, key, "api.github.com")
     with pytest.raises(ssl.SSLCertVerificationError):
-        _handshake(tls, cert, ctx.key, "wrong.example")
+        _handshake(tls, cert, key, "wrong.example")
 
 
 @pytest.mark.parametrize(
     "store", ["missing", "empty", "unhashed", "bad_hash", "bad_file"]
 )
 def test_no_system_ca_rejects_environment_trust(
-    api, ctx, monkeypatch, corporate_ca, tmp_path, store
+    api, client, monkeypatch, corporate_ca, tmp_path, store
 ):
-    cert, directory = corporate_ca
+    cert, directory, _ = corporate_ca
     monkeypatch.setenv("SSL_CERT_FILE", str(cert))
     monkeypatch.setenv("SSL_CERT_DIR", str(directory))
     bundle, hashes = tmp_path / "bundle", tmp_path / "hashes"
@@ -242,159 +209,24 @@ def test_no_system_ca_rejects_environment_trust(
     )
     monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: paths)
     with pytest.raises(host.Error, match="system CA"):
-        host.Client(ctx)
+        client.get("")
     assert not api.calls
 
 
-def test_certificate_failure_diagnostic(api, ctx):
-    client = host.Client(ctx)
+def test_certificate_failure_diagnostic(api, client):
     api.responses.append(Response(ssl.SSLCertVerificationError("private details")))
     with pytest.raises(host.Error, match="TLS certificate verification") as exc:
-        client.list_page(1)
+        client.get("")
     assert "private details" not in str(exc.value)
 
 
-def test_verified_jwt_and_scope(api, ctx, tmp_path):
-    client = host.Client(ctx)
-    assert client.calls == 6
-    assert api.calls[2][2] == {"permissions": {"metadata": "read"}}
-    assert api.calls[4][2] == dict(repository_ids=[9], permissions=READ)
-    jwt = api.calls[0][3]["Authorization"].removeprefix("Bearer ")
-    header, claims, signature = jwt.split(".")
-    assert json.loads(base64.urlsafe_b64decode(header + "=="))["alg"] == "RS256"
-    data = json.loads(base64.urlsafe_b64decode(claims + "=="))
-    assert data["iss"] == "42" and data["exp"] - data["iat"] == 600
-    sig = tmp_path / "sig"
-    sig.write_bytes(base64.urlsafe_b64decode(signature + "=="))
-    subprocess.run(
-        ["openssl", "dgst", "-sha256", "-prverify", ctx.key, "-signature", sig],
-        input=f"{header}.{claims}".encode(),
-        check=True,
-    )
-    assert [call[3]["Authorization"] for call in api.calls] == ["Bearer " + jwt] * 3 + [
-        "Bearer " + PROBE,
-        "Bearer " + jwt,
-        "Bearer " + TOKEN,
-    ]
-    api.app["slug"] = "replacement"
-    with pytest.raises(host.Error):
-        host.Client(ctx)
-    assert len(api.calls) == 7
-
-
-@pytest.mark.parametrize("change", ["symlink", "mode", "pin", "invalid", "hardlink"])
-def test_private_key(ctx, api, change):
-    path = Path(ctx.key)
-    if change == "symlink":
-        other = path.rename(path.with_suffix(".old"))
-        path.symlink_to(other)
-    elif change == "mode":
-        path.chmod(0o640)
-    elif change == "pin":
-        ctx.key_sha256 = "0" * 64
-    elif change == "invalid":
-        path.write_bytes(b"private-data")
-        ctx.key_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
-    else:
-        os.link(path, path.with_suffix(".link"))
-    with pytest.raises(host.Error) as exc:
-        host.Client(ctx)
-    assert not api.calls and ctx.key not in str(exc.value)
-
-
-@pytest.mark.parametrize(
-    ("where", "changes"),
-    [
-        ("app", dict(id=43)),
-        ("installation", dict(app_id=9)),
-        ("installation", dict(id=9)),
-        ("installation", dict(suspended_at="now")),
-        ("installation", dict(repository_selection="all")),
-        ("installation", dict(permissions=READ | {"secrets": "read"})),
-        ("probe", dict(permissions=READ)),
-        ("probe", dict(permissions={"metadata": "read", "contents": "write"})),
-        ("probe", dict(repository_selection="all")),
-        ("installation_scope", dict(total_count=True)),
-        ("installation_scope", dict(total_count=2)),
-        (
-            "installation_scope",
-            dict(repositories=[dict(id=99, full_name="example/project")]),
-        ),
-        ("issued", dict(permissions=READ | {"contents": "write"})),
-        ("issued", dict(permissions={})),
-        ("issued", dict(token="ghp_other")),
-        ("issued", dict(repositories=[])),
-        ("scope", dict(total_count=2)),
-        ("scope", dict(repositories=[dict(id=9, full_name="other/name")])),
-        ("scope", dict(repositories=[dict(id=99, full_name="example/project")])),
-    ],
-)
-def test_reject_wrong_scope(ctx, api, where, changes):
-    getattr(api, where).update(changes)
-    with pytest.raises(host.Error):
-        host.Client(ctx)
-
-
-@pytest.mark.parametrize(
-    "options",
-    [
-        {},
-        {"write": True},
-        *[{"operation": op} for op in ("prepare", "push", "update", "create")],
-    ],
-)
-def test_selected_installation_expanded_after_report(ctx, api, options):
-    host.Client(ctx)
-    api.calls.clear()
-    api.installation_scope = dict(
-        total_count=2,
-        repositories=[
-            *api.scope["repositories"],
-            dict(id=10, full_name="example/other"),
-        ],
-    )
-    with pytest.raises(host.Error):
-        host.Client(ctx, **options)
-    assert len(api.calls) == 4
-    assert api.calls[2][2] == {"permissions": {"metadata": "read"}}
-    assert api.calls[3][3]["Authorization"] == "Bearer " + PROBE
-
-
-def test_conditional_list(ctx, api):
-    client = host.Client(ctx)
-    tag = 'W/"rev"'
-    api.responses += [
-        Response([{"number": 1}], ETag=tag),
-        Response(None, 304),
-        Response(None, 304),
-        Response([{}] * 101),
-    ]
-    assert client.list_page(2) == ([{"number": 1}], tag)
-    assert api.calls[-1][1].endswith(
-        "pulls?state=open&sort=created&direction=asc&per_page=100&page=2"
-    )
-    assert client.list_page(2, tag) == (None, tag)
-    assert api.calls[-1][3]["If-None-Match"] == tag
-    for page, etag in (
-        (1, None),
-        (1, None),
-        (True, None),
-        (0, None),
-        (1, '"x"\r\nevil: yes'),
-    ):
-        with pytest.raises(host.Error):
-            client.list_page(page, etag)
-    assert len(api.calls) == 10
-
-
-def test_repeated_access_denial_does_not_signal_quota(ctx, api):
-    client = host.Client(ctx)
-    for headers in ({}, {"X-RateLimit-Remaining": "12"}, {}):
-        api.responses.append(Response({"message": TOKEN}, 403, **headers))
-        with pytest.raises(host.AccessDenied) as exc:
-            client.get("")
-        assert TOKEN not in str(exc.value)
-        assert exc.value.retry_after is None
+@pytest.mark.parametrize("status", [401, 403])
+def test_access_denial_does_not_signal_quota(client, api, status):
+    api.responses.append(Response({"message": TOKEN}, status))
+    with pytest.raises(host.AccessDenied) as exc:
+        client.get("")
+    assert TOKEN not in str(exc.value)
+    assert exc.value.retry_after is None
 
 
 @pytest.mark.parametrize(
@@ -408,16 +240,14 @@ def test_repeated_access_denial_does_not_signal_quota(ctx, api):
         (Response({"message": "Triggered an abuse detection mechanism."}, 403), 60),
     ],
 )
-def test_quota_and_secondary_limit_backoff(ctx, api, response, delay):
-    client = host.Client(ctx)
+def test_quota_and_secondary_limit_backoff(client, api, response, delay):
     api.responses.append(response)
     with pytest.raises(host.Error) as exc:
         client.get("")
     assert exc.value.retry_after == delay
 
 
-def test_budget_and_no_retry_or_redirect(ctx, api, monkeypatch):
-    client = host.Client(ctx)
+def test_budget_and_no_retry_or_redirect(client, api, monkeypatch):
     monkeypatch.setattr(host.time, "time", lambda: 1000)
     for response, delay in [
         (Response(TOKEN, 307, Location="https://elsewhere.invalid"), None),
@@ -442,170 +272,12 @@ def test_budget_and_no_retry_or_redirect(ctx, api, monkeypatch):
     client.calls, client.deadline = 0, 0
     with pytest.raises(host.Error):
         client.get("")
-    assert len(api.calls) == 10
+    assert len(api.calls) == 4
 
 
-def test_default_reads_and_conditional_merge(ctx, api):
-    client = host.Client(ctx)
-    api.responses.extend(
-        [
-            Response({"data": {"repository": {"databaseId": 9, "pullRequest": {}}}}),
-            Response({}),
-        ]
-    )
-    assert client.review(1) == {}
+def test_response_budget(client, api, monkeypatch):
+    monkeypatch.setattr(host, "_LIMIT", 2)
+    api.responses.extend([Response({}), Response([1])])
+    assert client.get("") == {}
     with pytest.raises(host.Error):
-        client.merge(1, SHA)
-    writer = host.Client(ctx, write=True)
-    assert api.calls[-2][2]["permissions"] == READ | {"contents": "write"}
-    for method, path, payload in [
-        ("GET", "user", None),
-        ("GET", PREFIX + "%2e%2e/user", None),
-        ("PUT", PREFIX + "pulls/1/merge", {}),
-        (
-            "POST",
-            "graphql",
-            {
-                "query": "query(){ } mutation { }",
-                "variables": {"owner": "example", "name": "project"},
-            },
-        ),
-    ]:
-        with pytest.raises(host.Error):
-            writer.request(path, payload, method=method)
-    assert writer.merge(1, SHA) == {}
-    assert api.calls[-1][:3] == (
-        "PUT",
-        "/" + PREFIX + "pulls/1/merge",
-        dict(sha=SHA, merge_method="merge"),
-    )
-
-
-@pytest.mark.parametrize(
-    ("operation", "permissions", "method", "route", "payload"),
-    [
-        ("issue-read", {"issues": "read"}, "GET", "issues/1", None),
-        ("prepare", {"contents": "write"}, "POST", "git/trees", {"tree": []}),
-        ("prepare", {"contents": "write"}, "POST", "git/commits", {"tree": SHA}),
-        (
-            "push",
-            {"contents": "write"},
-            "POST",
-            "git/refs",
-            dict(ref="refs/heads/factory/change", sha=SHA),
-        ),
-        (
-            "update",
-            {"contents": "write"},
-            "PATCH",
-            "git/refs/heads/factory/change",
-            dict(sha=SHA, force=False),
-        ),
-        (
-            "create",
-            {"pull_requests": "write"},
-            "POST",
-            "pulls",
-            dict(head="factory/change", base="main"),
-        ),
-    ],
-)
-def test_managed_operations(ctx, api, operation, permissions, method, route, payload):
-    client = host.Client(ctx, operation=operation)
-    assert api.calls[-2][2]["permissions"] == READ | permissions
-    api.responses.append(Response({}))
-    client.request(PREFIX + route, payload, method=method)
-    assert api.calls[-1][:3] == (method, "/" + PREFIX + route, payload)
-    with pytest.raises(host.Error):
-        client.merge(1, SHA)
-    with pytest.raises(host.Error):
-        client.request(
-            PREFIX + "git/refs/heads/factory/change",
-            dict(sha=SHA, force=True),
-            method="PATCH",
-        )
-    with pytest.raises(host.Error):
-        client.request(PREFIX + "git/refs", dict(ref="refs/heads/main", sha=SHA))
-    with pytest.raises(host.Error):
-        host.Client(ctx, write=True, operation=operation)
-    assert client.calls == 7
-
-
-def test_missing_installation_permission_is_identity_drift(ctx, api):
-    del api.installation["permissions"]["actions_variables"]
-    with pytest.raises(host.InvalidIdentity):
-        host.Client(ctx)
-    assert len(api.calls) == 2
-
-
-def test_git_lease_and_secret_channel(ctx, api, tmp_path, monkeypatch):
-    root = tmp_path / "repo"
-    (root / ".git/objects").mkdir(parents=True)
-    p = SimpleNamespace(host="github.com", target=ctx.repo, base="main")
-    ref = "refs/heads/factory/change"
-    lease = "--force-with-lease=" + ref + ":" + "b" * 40
-    spec = SHA + ":" + ref
-    original = subprocess.run
-    events = []
-
-    def run(args, **kwargs):
-        if args[0] != "/usr/bin/git" or "init" in args:
-            return original(args, **kwargs)
-        auth = base64.b64encode(b"x-access-token:" + TOKEN.encode()).decode()
-        assert TOKEN not in str((args, kwargs)) and auth not in str((args, kwargs))
-        assert kwargs["stderr"] == kwargs["stdout"] == subprocess.DEVNULL
-        assert "http.followRedirects=false" in args
-        probe = original(
-            [args[0], "config", "--get-urlmatch", "http.extraHeader", args[-2]],
-            **(kwargs | {"stdout": subprocess.PIPE}),
-        )
-        assert probe.stdout.decode().strip() == "Authorization: Basic " + auth
-        if "fetch" in args:
-            (Path(kwargs["cwd"]) / "FETCH_HEAD").write_text(SHA)
-        events.append(args[-4:])
-
-    monkeypatch.setattr(host.subprocess, "run", run)
-    for action, option, refspec in [
-        ("push", "--force", spec),
-        ("push", lease, SHA + ":refs/heads/main"),
-        ("fetch", "--no-tags", "refs/heads/other"),
-    ]:
-        with pytest.raises(host.Error):
-            host.remote_git(ctx, root, p, action, option, refspec)
-    assert not api.calls
-    with pytest.raises(host.Error):
-        host.remote_git(ctx, root, p, "push", lease, spec)
-
-    def revoke_after_mint():
-        assert api.calls and not events
-        raise ValueError("Revoked")
-
-    with pytest.raises(ValueError, match="Revoked"):
-        host.remote_git(
-            ctx, root, p, "push", lease, spec, before_push=revoke_after_mint
-        )
-    assert not events
-    host.remote_git(ctx, root, p, "push", lease, spec, before_push=lambda: None)
-    assert api.calls[-2][2]["permissions"] == READ | {"contents": "write"}
-    host.remote_git(ctx, root, p, "fetch", "--no-tags", ctx.ref)
-    assert (root / ".git/FETCH_HEAD").read_text() == SHA
-    url = "https://github.com/example/project.git"
-    assert events == [["push", lease, url, spec], ["fetch", "--no-tags", url, ctx.ref]]
-
-    def fetch(branch):
-        host.remote_git(ctx, root, p, "fetch", "--no-tags", branch)
-
-    with pytest.raises(host.Error):
-        fetch(ref)
-    with host.refresh_ref("different/repo", ref), pytest.raises(host.Error):
-        fetch(ref)
-    with host.refresh_ref(p.target, ref):
-        with pytest.raises(host.Error):
-            fetch(ref + "-other")
-        with pytest.raises(host.Error):
-            host.remote_git(ctx, root, p, "push", lease, spec)
-        fetch(ref)
-    with pytest.raises(host.Error):
-        fetch(ref)
-    assert len(events) == 3 and events[-1] == ["fetch", "--no-tags", url, ref]
-    assert api.calls[-2][2]["permissions"] == READ
+        client.get("")

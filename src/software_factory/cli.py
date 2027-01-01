@@ -1030,7 +1030,7 @@ def onboard(
         bool,
         typer.Option(
             "--automerge",
-            help="Include report-first Actions reconciliation and policy.",
+            help="Preview offline Actions reconciliation and a report-only starter policy.",
         ),
     ] = False,
     check: Annotated[
@@ -1039,7 +1039,10 @@ def onboard(
     ] = False,
     factorylight_sha: Annotated[
         str | None,
-        typer.Option(help="Reviewed commit, required for --automerge or CI writes."),
+        typer.Option(
+            help="Reviewed commit. Automerge defaults to the packaged release pin. "
+            "Required for development builds and other CI writes."
+        ),
     ] = None,
     base: Annotated[
         str | None, typer.Option(help="Controller base branch (default: main).")
@@ -1143,7 +1146,7 @@ def onboard(
         )
         typer.echo(json.dumps(info, indent=2))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        if not github_ci:
+        if not (github_ci or automerge):
             observations.event("onboarding", "invalid_configuration", repo)
         raise typer.BadParameter(error_message(exc)) from exc
 

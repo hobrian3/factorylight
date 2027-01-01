@@ -2,12 +2,10 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/factorylight/releases) for published assets.
 
-## v0.25.0 — GitHub Actions reports and scoped PR delivery
+## v0.25.0 — Ordinary pull requests (INCOMPLETE)
 
-- Preview read-only PR verification and opt-in protected reconciliation with `--github-ci --automerge` and a reviewed commit pin. No worker is required for ordinary PRs.
-
-- Monitor pull requests from the local manager. Keep monitoring separate from permission to act.
-- Scope host grants to individual delivery actions for ordinary and managed work.
+- Preview GitHub Actions offline with `factory onboard --repo . --github-ci --automerge`. Review existing CI hashes and supply independent cases.
+- Start with reports using `GITHUB_TOKEN`. Live unattended merging remains unproven.
 - See the [draft release notes](.github/releases/v0.25.0.md) for replay restrictions and pending verification.
 
 ## v0.24.0 — Independent verification and simpler local adapters
