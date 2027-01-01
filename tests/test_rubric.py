@@ -238,8 +238,8 @@ def test_qualified_receipt_and_scope(release, risk, status):
         "changed_policy",
     ],
 )
-def test_unqualified_never_calls_reviewer(release, repo, fault):
-    case = release()
+def test_unqualified_never_calls_reviewer(calibration_case, repo, fault):
+    case = calibration_case
     if fault == "missing":
         case.report.unlink()
     elif fault == "stale_report":
@@ -269,24 +269,29 @@ def test_unqualified_never_calls_reviewer(release, repo, fault):
 
 @pytest.fixture
 def calibration_case(release, monkeypatch):
-    # These cases vary only private calibration evidence. Run the real analysis
-    # on the fixed synthetic source without starting Python for every mutation.
+    # These matrices vary policy, calibration or reviewer evidence, not the
+    # analyzer boundary. Evaluate the synthetic repository anew for each case.
     case = release()
     monkeypatch.setattr(rules, "compare", rules.evaluate)
     return case
 
 
 def test_calibration_fixture_matches_isolated_analysis(release, repo):
-    release()
-    head = workspace.revision(repo, "HEAD")
-    args = (
-        repo,
-        observations.repository_id(repo),
-        None,
-        head,
-        *rules.policy(repo, head),
-    )
-    assert rules.compare(*args) == json.loads(json.dumps(rules.evaluate(*args)))
+    case = release()
+    for changed in (False, True):
+        if changed:
+            with case.policy.open("a") as stream:
+                stream.write("# changed raw bytes\n")
+            commit(repo)
+        head = workspace.revision(repo, "HEAD")
+        args = (
+            repo,
+            observations.repository_id(repo),
+            None,
+            head,
+            *rules.policy(repo, head),
+        )
+        assert rules.compare(*args) == json.loads(json.dumps(rules.evaluate(*args)))
 
 
 @pytest.mark.parametrize(
@@ -488,8 +493,8 @@ def test_exact_evidence_is_advisory(release):
         {"file": "README.md", "line": 1, "evidence": "excluded repository content"},
     ],
 )
-def test_unsupported_claim_has_no_authority(release, change):
-    case = release()
+def test_unsupported_claim_has_no_authority(calibration_case, change):
+    case = calibration_case
     item = finding() | change
     case.response.update(
         verdict="changes_requested",
