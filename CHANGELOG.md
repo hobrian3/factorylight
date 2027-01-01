@@ -2,6 +2,12 @@
 
 Minor versions mark engineering capabilities. Patch versions cover compatible fixes. A milestone entry records scope, not publication. See [GitHub Releases](https://github.com/hobrian3/factorylight/releases) for published assets.
 
+## v0.25.0 — Local PR monitoring and scoped host grants
+
+- Monitor pull requests from the local manager. Keep monitoring separate from permission to act.
+- Scope host grants to individual delivery actions for ordinary and managed work.
+- See the [draft release notes](.github/releases/v0.25.0.md) for replay restrictions and pending verification.
+
 ## v0.24.0 — Independent verification and simpler local adapters
 
 - Start with one business rule in a disposable example, an existing checkout or a read-only GitHub check.

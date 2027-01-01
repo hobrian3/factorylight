@@ -3,7 +3,7 @@
 import json
 import re
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -115,6 +115,8 @@ def refresh_commit(source, tree, previous, base, date=None):
 
 @contextmanager
 def evaluate(out, p, claim, run, base, plan, guard, saved=None):
+    from . import host_github, managed_grants
+
     selection = [p.checkout, p.maintenance_sha256] if p.maintenance_sha256 else None
     manifest, report = portable(run, maintenance_selection=selection)
     task = delivery.Task.load(run.path / "task.toml")
@@ -138,7 +140,9 @@ def evaluate(out, p, claim, run, base, plan, guard, saved=None):
         )
         tree = workspace.git(source, "write-tree").decode().strip()
         ref = "refs/heads/" + plan["branch"]
-        delivery.remote_git(source, p, "fetch", "--no-tags", ref)
+        linked = managed_grants.enrolled(p.target)
+        with host_github.refresh_ref(p.target, ref) if linked else nullcontext():
+            delivery.remote_git(source, p, "fetch", "--no-tags", ref, standing=linked)
         previous = claim["head"]
         require(
             workspace.revision(source, "FETCH_HEAD") == previous
@@ -354,7 +358,7 @@ def refresh(db, out, repo, path, p, claim, run):
             and delivery.same_grant(repo, path, out, p, claim),
             "Refresh authorization changed",
         )
-        return current
+        return current, pr["body"]
 
     if not row:
         guard()
@@ -387,7 +391,7 @@ def refresh(db, out, repo, path, p, claim, run):
                         db, key, "pending", "Verified refresh awaiting dispatch"
                     )
                 claim = delivery.status(db, key)
-            guard()
+            _, body = guard()
             delivery.prerequisite(
                 db,
                 out,
@@ -399,9 +403,10 @@ def refresh(db, out, repo, path, p, claim, run):
                 run=run,
                 refresh=evidence,
             )
-            from . import manager_delivery
+            from . import managed_grants, manager_delivery
 
-            manager_delivery.authorize(
+            linked = managed_grants.enrolled(p.target)
+            standing = manager_delivery.authorize(
                 repo,
                 p,
                 claim,
@@ -410,9 +415,11 @@ def refresh(db, out, repo, path, p, claim, run):
                 changes,
                 "update",
                 head=evidence["expected"],
+                body=body if linked else None,
                 refresh=evidence,
                 protection=evidence["protection"],
             )
+            require(bool(standing) == linked, "Host authority changed")
             pending = json.dumps(evidence)
             del evidence["dispatch_pending"]
             with db:
@@ -438,11 +445,12 @@ def refresh(db, out, repo, path, p, claim, run):
                     "push",
                     f"--force-with-lease={ref}:{previous}",
                     f"{evidence['expected']}:{ref}",
+                    **({"standing": standing} if standing is not None else {}),
                 )
             except (OSError, subprocess.SubprocessError):
                 # A lost response and a rejection are indistinguishable. Read only.
                 pass
-    current = guard(reconcile=True)
+    current, _ = guard(reconcile=True)
     if current == previous:
         raise Pending("Refresh unconfirmed. Inspect remote state. No repeat update")
     require(current == evidence["expected"], "Unexpected remote head after refresh")

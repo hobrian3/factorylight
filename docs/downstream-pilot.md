@@ -12,6 +12,38 @@ use FactoryLight itself, a production repository or a repository with deployment
 Use synthetic changes and no live models. The pilot tests GitHub enforcement,
 not just the local decision logic.
 
+## Host pilot
+
+**Planned, not executed.** Use this track instead of the Actions controller for the unpublished v0.25.0 host candidate.
+Use two separately approved disposable repositories with different Apps, installations and keys under one Linux user.
+Apply the [scope and stop conditions](#agree-on-scope-and-stop-conditions). Back up private state and remote settings before changes.
+Follow [host-only setup](downstream.md#prepare-a-host-only-controller) and [registration](github-delivery.md#host-pr-manager).
+Do not provision an Actions merge environment, dispatch a controller or put an App secret in Actions.
+
+| Trial | Required observation before proceeding |
+| --- | --- |
+| Report only | Commission both paused targets. Match real runs to the [check proof](#bind-the-required-check-to-a-real-run). Compare all decisions with independent review. Verify no remote mutation, including for an eligible PR. |
+| Incorrect authority | Test a mismatched repository ID, wrong installation, missing regular `.factory/ci.toml`, acceptance alone, changed native workflow and unconfirmed ownership separately. Require refusal or a block, never fallback credentials. Restore each reviewed input. |
+| Scope and evidence | Test a draft, fork, hold, reserved branch, changed base, failed native CI, duplicate check, missing review and excess line count. Require no merge. Correct one cause at a time and check fresh evidence. |
+| Service and handoff | Verify startup, pause, restart, logout and reboot under the approved account. Simulate one unavailable target. Confirm the peer progresses. Transfer only after draining and reconciling the old owner. |
+| Grants | With separate approval for each live action, check expiry, revocation and out-of-scope refusals. Verify a narrow ordinary merge with unchanged protections. Confirm the actual bot, head, ordered parents, tested tree and default branch tip. |
+| Linked delivery | Use a separately approved pinned issue and trusted verification. Check each managed action with its permission omitted first. Verify receipts and that ordinary polling does not adopt the PR. Mark unavailable agent or delivery cases unexecuted. |
+| Lost reply | First rehearse with simulated transport. Test interruption before submission and after server acceptance. Require one durable pending attempt, no repeat submission and independent readback after restart. |
+
+For a lost merge reply, [pause and revoke](github-delivery.md#revoke-and-transfer-ownership). Save the attempt ID, grant, repository, PR, base, head and tested tree privately.
+Inspect GitHub independently. Run `factory manager reconcile "$TARGET"` with approved read access. It never retries the merge.
+Compare a returned commit with the PR, bot, branch tip, ordered parents and tested tree.
+`closed_unmerged` and `external_merge` are distinct outcomes, not host successes. `idle` only means no pending attempt.
+An open PR, inaccessible evidence or inconsistent readback can leave `uncertain`. Keep writes frozen. Escalate to the owner.
+Never clear the registry, change the head or repeat a request to resolve uncertainty.
+For lost object, branch or PR creation replies, inspect [issue receipts](github-delivery.md#pause-and-recovery) and remote state separately.
+
+Record expected and actual outcomes, latency, API limits, decisions and missed or incorrect classifications privately per repository.
+Stop on any unexplained write, missed veto or cross-target access. Revoke grants, restore settings through review and retire pilot credentials.
+Keep the original state for rollback. Do not infer production readiness from offline tests or another repository's result.
+
+The remaining controller steps describe the separate schema 1 Actions pilot.
+
 ## Agree on scope and stop conditions
 
 Record the repository ID, owner, protected default branch, starting commit,

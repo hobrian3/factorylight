@@ -216,32 +216,7 @@ acceptance_criteria = ["Describe the JSON output"]
         "--daily-calls",
         4,
     )
-    factory("manager", "configure", "--jobs", 1, "--daily-calls", 4, "--interval", 1)
-    factory("manager", "resume", "--target", "sample/project")
-    factory("manager", "resume")
-    now = int(time.time())
-
-    def poll(*writes):
-        nonlocal now
-        now += 1
-        start = len(remote.writes)
-        with manager.registry() as db:
-            row = manager_service.reserve(db, now)
-            assert row and row["slots"] == 1
-            with (
-                manager_service.lock(manager_service.location(row["key"])) as lease,
-                monkeypatch.context() as env,
-            ):
-                env.setenv("FACTORY_MANAGER_DB", str(manager.database()))
-                env.setenv("FACTORY_MANAGER_ID", row["key"])
-                env.setenv("FACTORY_MANAGER_TOKEN", row["token"])
-                env.setenv("FACTORY_MANAGER_LEASE", str(lease))
-                env.setenv("FACTORY_MANAGER_POLICY", row["grants"])
-                manager_service.child()
-            manager_service.finish(db, row, "complete", now)
-        (item,) = json.loads(factory("issues", "list", "--repo", repo))
-        assert remote.writes[start:] == list(writes), item
-        return item
+    poll = managed_worker(factory, repo, remote, monkeypatch)
 
     first = poll()
     assert first["phase"] == "pending", first
@@ -288,3 +263,34 @@ acceptance_criteria = ["Describe the JSON output"]
     assert (remote.repo / "README.md").read_text() == updated
     assert (repo / "README.md").read_text() == original
     assert not git(repo, "status", "--porcelain")
+
+
+def managed_worker(factory, repo, remote, monkeypatch):
+    factory("manager", "configure", "--jobs", 1, "--daily-calls", 4, "--interval", 1)
+    factory("manager", "resume", "--target", "sample/project")
+    factory("manager", "resume")
+    now = int(time.time())
+
+    def poll(*writes):
+        nonlocal now
+        now += 1
+        start = len(remote.writes)
+        with manager.registry() as db:
+            row = manager_service.reserve(db, now)
+            assert row and row["slots"] == 1
+            with (
+                manager_service.lock(manager_service.location(row["key"])) as lease,
+                monkeypatch.context() as env,
+            ):
+                env.setenv("FACTORY_MANAGER_DB", str(manager.database()))
+                env.setenv("FACTORY_MANAGER_ID", row["key"])
+                env.setenv("FACTORY_MANAGER_TOKEN", row["token"])
+                env.setenv("FACTORY_MANAGER_LEASE", str(lease))
+                env.setenv("FACTORY_MANAGER_POLICY", row["grants"])
+                manager_service.child()
+            manager_service.finish(db, row, "complete", now)
+        (item,) = json.loads(factory("issues", "list", "--repo", repo))
+        assert remote.writes[start:] == list(writes), item
+        return item
+
+    return poll

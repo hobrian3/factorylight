@@ -1,0 +1,24 @@
+# Synthetic sample/widget. Replace identities and digest before commissioning.
+version = 2
+mode = "report"
+base = "main"
+factorylight_sha = "1f3f2636f5f88925c73e2a7e299c860ba6990323"
+controller = "widget-host"
+app_id = 41002
+installation_id = 51002
+workflow_id = 61002
+check_name = "verify / FactoryLight acceptance"
+actions_app_id = 15368
+ownership_confirmed = false
+sources = ["ordinary", "managed"]
+reserved_prs = [42]
+auto_paths = ["src/format.py", "docs/guides/format.md"]
+manual_paths = ["src/internal/**"]
+hold_labels = ["manual"]
+max_files = 2
+max_changed_lines = 20
+
+native_checks = { "Application CI" = ".github/workflows/native.yml" }
+
+[native_workflows]
+".github/workflows/native.yml" = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

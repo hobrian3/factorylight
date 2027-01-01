@@ -504,7 +504,19 @@ def fetch(root, p, sha):
     workspace.git(root, "update-ref", "refs/heads/bases/" + sha, sha)
 
 
-def remote_git(root, p, action, option, refspec):
+def remote_git(root, p, action, option, refspec, *, standing=None):
+    from . import host_pr, managed_grants
+
+    linked = managed_grants.enrolled(p.target)
+    require(standing is None or linked == standing, "Host authority changed")
+    if linked:
+        require(p.host == "github.com", "Unsupported registered host")
+        if action == "push":
+            require(standing is True, "Missing managed update permission")
+            with host_pr.operation("update"):
+                return host_pr.remote_git(root, p, action, option, refspec)
+        require(action == "fetch", "Unsupported managed Git operation")
+        return host_pr.remote_git(root, p, action, option, refspec)
     subprocess.run(
         [
             "git",
@@ -612,7 +624,11 @@ def validate(repo, path, out, p, d, *, writing=False):
         "Repository changed",
     )
     if writing:
-        access = github.api(f"repos/{p.target}", host=p.host)
+        from .managed_grants import publication_access
+
+        access = publication_access(
+            p.target, github.api(f"repos/{p.target}", host=p.host)
+        )
         require(
             access["permissions"]["push"] is True
             and access["id"] == p.repository_id
@@ -1187,7 +1203,18 @@ def monitor(db, p, d, pr):
 
 
 def integrate(db, out, repo, path, p, key):
-    from . import manager_delivery
+    from . import host_pr
+    from .manager_control import managed
+
+    if not managed():
+        return _integrate(db, out, repo, path, p, key)
+    with host_pr.delivery(p.target) as available:
+        if available:
+            return _integrate(db, out, repo, path, p, key)
+
+
+def _integrate(db, out, repo, path, p, key):
+    from . import host_pr, managed_grants, manager_delivery
     from .manager_control import managed
 
     d = status(db, key)
@@ -1310,6 +1337,19 @@ def integrate(db, out, repo, path, p, key):
         pr = github.api(prefix + str(d["pr"]), host=p.host)
         check_pr_identity(p, d, pr, request)
         if pr["merged"] is True:
+            if managed_grants.enrolled(p.target):
+                require(
+                    host_pr.confirmed(
+                        p.target,
+                        d["pr"],
+                        d["head"],
+                        d["base"],
+                        request["branch"],
+                        (refreshed or request)["tree"],
+                        pr["merge_commit_sha"],
+                    ),
+                    "Reconcile the host merge before accepting a receipt",
+                )
             sha = pr["merge_commit_sha"]
             require(re.fullmatch("[0-9a-f]{40}", sha), "Missing merge commit")
             save(db, key, "merged", merged=sha)
@@ -1357,6 +1397,7 @@ def integrate(db, out, repo, path, p, key):
         prerequisite(
             db, out, repo, p, d, "merge", path=path, run=run, refresh=refreshed
         )
+        standing = False
         if managed():
             require(
                 commit["sha"] == d["head"]
@@ -1364,7 +1405,16 @@ def integrate(db, out, repo, path, p, key):
                 == (dict(d, base=refreshed["original_base"]) if refreshed else d),
                 "Managed merge reservation changed",
             )
-            manager_delivery.authorize(
+            if managed_grants.enrolled(p.target) and not host_pr.managed_ready(
+                p.target,
+                d["pr"],
+                d["head"],
+                d["base"],
+                request["branch"],
+                (refreshed or request)["tree"],
+            ):
+                raise Pending("Wait for matching host merge evidence")
+            standing = manager_delivery.authorize(
                 repo,
                 p,
                 d,
@@ -1377,7 +1427,22 @@ def integrate(db, out, repo, path, p, key):
                 refresh=refreshed,
                 protection=protection,
             )
+        require(standing == managed_grants.enrolled(p.target), "Host authority changed")
         save(db, key, "merge_uncertain", "Reconcile remote state before continuing")
+        if standing:
+            landed = host_pr.managed_merge(
+                p.target,
+                d["pr"],
+                d["head"],
+                d["base"],
+                request["branch"],
+                (refreshed or request)["tree"],
+            )
+            if landed == "not_submitted":
+                save(db, key, "held", "Managed PR changed. Merge not submitted")
+            elif re.fullmatch("[0-9a-f]{40}", landed):
+                save(db, key, "merged", merged=landed)
+            return
         result = github.api(
             prefix + str(d["pr"]) + "/merge",
             dict(sha=d["head"], merge_method="merge"),

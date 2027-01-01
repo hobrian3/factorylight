@@ -14,10 +14,11 @@ ACCEPTANCE_JOB = "verify / FactoryLight acceptance"
 
 
 class Hold(Exception):
-    def __init__(self, outcome, reason):
+    def __init__(self, outcome, reason, code=None):
         super().__init__(reason)
         self.outcome = outcome
         self.reason = reason
+        self.code = code or ("pending" if outcome == "waiting" else outcome)
 
 
 def _number(value, field: str) -> int:

@@ -1,10 +1,12 @@
 """Read-only branch protection, required CI and human review gates."""
 
+import hashlib
+import json
 import re
 from urllib.parse import quote
 
 from .downstream_policy import Hold, Policy
-from .downstream_proof import verify_proof
+from .downstream_proof import _number, _success, _verify_pull_request, verify_proof
 from .issue_refresh import approved_users
 
 
@@ -134,7 +136,9 @@ def _reviews(pr, result, rows, count, get):
     ):
         raise Hold("blocked", "Review thread evidence is incomplete")
     if any(thread["isResolved"] is not True for thread in threads["nodes"]):
-        raise Hold("human_review", "Resolve outstanding review conversations")
+        raise Hold(
+            "human_review", "Resolve outstanding review conversations", "reviewer"
+        )
     if not isinstance(rows, list) or not _positive(pr["user"]["id"]):
         raise Hold("blocked", "Missing review history or pull request author")
     requested = set()
@@ -151,12 +155,14 @@ def _reviews(pr, result, rows, count, get):
             raise Hold("blocked", "Unknown pull request review state")
     decision = result["reviewDecision"]
     if requested or decision == "CHANGES_REQUESTED":
-        raise Hold("human_review", "Resolve requested changes before merge")
+        raise Hold("human_review", "Resolve requested changes before merge", "author")
     if decision is None and count == 0:
         return
     users = approved_users(rows, {"head": head}, pr)
     if decision != "APPROVED" or len(users) < max(1, count):
-        raise Hold("waiting", "Wait for fresh human approvals on the current head")
+        raise Hold(
+            "waiting", "Wait for fresh human approvals on the current head", "reviewer"
+        )
     # GitHub's aggregate decision may include bots. Association is not permission.
     for row in reversed(rows):
         user = row["user"]
@@ -183,7 +189,7 @@ def _reviews(pr, result, rows, count, get):
     raise Hold("blocked", "Missing human review permission evidence")
 
 
-def _required_checks(pages, head, merge, bindings):
+def _required_checks(pages, head, merge, bindings, evidence=None):
     names = {name.casefold() for name in bindings}
     # This proof format binds check runs to H and the final marker to B/H/M.
     # A same-name result on M can change what GitHub enforces.
@@ -220,6 +226,10 @@ def _required_checks(pages, head, merge, bindings):
         }:
             raise Hold("blocked", "Inspect unrecognized required check state")
         if check["status"] == "completed" and check["conclusion"] != "success":
+            if evidence is not None:
+                evidence["failed_check"] = re.sub(
+                    r"[^A-Za-z0-9 ./_:-]", "_", check["name"][:150]
+                )
             raise Hold("failed", "Inspect failed or inconclusive required checks")
     if len(selected) != len(bindings) or any(
         check["status"] != "completed" for check in selected.values()
@@ -228,8 +238,90 @@ def _required_checks(pages, head, merge, bindings):
     return selected
 
 
+def _native_run(get, pages, pr, check, path, workflow_id):
+    """Bind one required Actions context to its approved PR workflow and current job."""
+    suite = _number(check["check_suite"]["id"], "native check suite")
+    runs = pages(f"actions/runs?check_suite_id={suite}", "workflow_runs")
+    if len(runs) != 1 or runs[0]["check_suite_id"] != suite:
+        raise Hold("blocked", "Require one native run per check suite", "native_ci")
+    listed = runs[0]
+    _success(listed, "native workflow run")
+    run_id = _number(listed["id"], "native run ID")
+    attempt = _number(listed["run_attempt"], "native run attempt")
+    route = f"actions/runs/{run_id}"
+    jobs = pages(f"{route}/attempts/{attempt}/jobs", "jobs")
+    repo = pr["base"]["repo"]["full_name"]
+    url = f"https://api.github.com/repos/{repo}/check-runs/{check['id']}"
+    matches = [
+        j for j in jobs if j["name"] == check["name"] or j["check_run_url"] == url
+    ]
+    if len(matches) != 1:
+        raise Hold("blocked", "Require one matching native job", "native_ci")
+    job = matches[0]
+    if (
+        job["name"] != check["name"]
+        or job["check_run_url"] != url
+        or _number(job["run_id"], "native job run ID") != run_id
+        or _number(job["run_attempt"], "native job attempt") != attempt
+        or job["head_sha"] != pr["head"]["sha"]
+    ):
+        raise Hold("blocked", "Check native job identity", "native_ci")
+    _success(job, "native job")
+    # Read the current run last so a rerun cannot reuse an older successful job.
+    run = get(route)
+    if (
+        _number(run["id"], "native run ID") != run_id
+        or _number(run["run_attempt"], "native run attempt") != attempt
+        or _number(run["check_suite_id"], "native suite") != suite
+        or _number(run["workflow_id"], "native workflow ID") != workflow_id
+        or run["path"] != path
+        or run["event"] != "pull_request"
+    ):
+        raise Hold("blocked", "Check current native workflow and attempt", "native_ci")
+    _success(run, "native workflow run")
+    _verify_pull_request(run, pr)
+    return dict(
+        workflow_id=workflow_id,
+        suite_id=suite,
+        run_id=run_id,
+        attempt=attempt,
+        job_id=_number(job["id"], "native job ID"),
+    )
+
+
+def branch_controls(get, pages, policy, base, branch_rule):
+    branch = quote(policy.base, safe="")
+    protection = get(f"branches/{branch}/protection")
+    if pages(f"rules/branches/{branch}") != []:
+        raise Hold(
+            "blocked", "Rulesets and merge queues require manual review", "queue"
+        )
+    bindings = _bindings(protection, policy)
+    settings = protection["required_pull_request_reviews"]
+    count = _review_count(settings)
+    rule_id = None
+    if "bypass_pull_request_allowances" not in settings:
+        if branch_rule is None:
+            raise Hold("blocked", "Missing branch bypass evidence")
+        rule_id = exact_rule(branch_rule(policy.base), base, settings)
+    elif settings["bypass_pull_request_allowances"] != {
+        "users": [],
+        "teams": [],
+        "apps": [],
+    }:
+        raise Hold("blocked", "Require explicit empty PR bypass lists")
+    return protection, bindings, count, rule_id
+
+
+def digest(value):
+    normalized = json.dumps(
+        value, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(normalized.encode()).hexdigest()
+
+
 def protected_checks(
-    get, pages, review, policy: Policy, pr: dict, *, branch_rule=None
+    get, pages, review, policy: Policy, pr: dict, *, branch_rule=None, evidence=None
 ) -> dict[str, int | str | dict[str, int]]:
     """Require protected CI and fresh review evidence before accepting the job proof."""
     try:
@@ -238,26 +330,61 @@ def protected_checks(
             raise Hold("blocked", "Invalid pull request identity")
         if pr["base"]["ref"] != policy.base:
             raise Hold("stale", "Refresh the pull request against the protected branch")
-        branch = quote(policy.base, safe="")
-        protection = get(f"branches/{branch}/protection")
-        if pages(f"rules/branches/{branch}") != []:
-            raise Hold("blocked", "Rulesets and merge queues require manual review")
-        bindings = _bindings(protection, policy)
+        try:
+            protection, bindings, count, rule_id = branch_controls(
+                get, pages, policy, pr["base"], branch_rule
+            )
+        except (KeyError, TypeError, AttributeError, IndexError) as exc:
+            if evidence is not None:
+                raise Hold(
+                    "blocked", "Missing protection evidence", "protection_drift"
+                ) from exc
+            raise
+        except Hold as exc:
+            if evidence is not None:
+                raise Hold(exc.outcome, exc.reason, "protection_drift") from exc
+            raise
+        if evidence is not None and evidence["protection"] != digest(
+            [protection, rule_id]
+        ):
+            raise Hold(
+                "stale",
+                "Branch protection changed during assessment",
+                "protection_drift",
+            )
         settings = protection["required_pull_request_reviews"]
-        count = _review_count(settings)
-        rule_id = None
-        if "bypass_pull_request_allowances" not in settings:
-            if branch_rule is None:
-                raise Hold("blocked", "Missing branch bypass evidence")
-            rule_id = exact_rule(branch_rule(policy.base), pr["base"], settings)
-        elif settings["bypass_pull_request_allowances"] != {
-            "users": [],
-            "teams": [],
-            "apps": [],
-        }:
-            raise Hold("blocked", "Require explicit empty PR bypass lists")
-        _reviews(pr, review(number), pages(f"pulls/{number}/reviews"), count, get)
-        checks = _required_checks(pages, head, pr["merge_commit_sha"], bindings)
+        decision = review(number)
+        rows = pages(f"pulls/{number}/reviews")
+        _reviews(pr, decision, rows, count, get)
+        checks = _required_checks(
+            pages, head, pr["merge_commit_sha"], bindings, evidence
+        )
+        if evidence is not None:
+            # Bind both protection evidence paths, including secondary CI and reviews.
+            evidence.update(
+                required_checks=bindings,
+                required_approving_review_count=count,
+                reviews=digest([decision, rows]),
+                check_ids={name: check["id"] for name, check in checks.items()},
+                suite_id=checks[policy.check_name]["check_suite"]["id"],
+            )
+            if not all(_positive(value) for value in evidence["check_ids"].values()):
+                raise Hold("blocked", "Missing required check identity")
+        if getattr(policy, "version", 1) == 2:
+            if evidence is None:
+                raise Hold("blocked", "Missing host workflow identities", "native_ci")
+            evidence["native_runs"] = {
+                name: _native_run(
+                    get,
+                    pages,
+                    pr,
+                    checks[name],
+                    policy.native_checks[name],
+                    evidence["native_workflow_ids"][policy.native_checks[name]],
+                )
+                for name, app in bindings.items()
+                if name != policy.check_name and app == policy.actions_app_id
+            }
         proof = verify_proof(
             get, pages, policy, pr, checks[policy.check_name], pr["merge_commit_sha"]
         )

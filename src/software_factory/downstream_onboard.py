@@ -271,13 +271,19 @@ def _other_workflows(repo):
 
 
 def _profile(repo):
+    error = profile_error(lambda path: _read(repo, Path(path), acceptance=True))
+    return error or "parsed locally, acceptance not executed"
+
+
+def profile_error(read):
+    """Validate the same protected profile and cases locally or at a pinned Git ref."""
     from .harness.config import Profile
     from .harness.requirements import unique_object
 
     def invalid_constant(_):
         raise ValueError("Not a JSON constant")
 
-    raw = _read(repo, Path(".factory/ci.toml"), acceptance=True)
+    raw = read(".factory/ci.toml")
     if raw is None:
         return "missing .factory/ci.toml"
     try:
@@ -299,7 +305,7 @@ def _profile(repo):
             raise ValueError
     except (ValueError, RecursionError):
         return "invalid .factory/ci.toml: require a data-only profile, pinned Docker Official Image and local JSON cases"
-    fixture = _read(repo, Path(".factory") / data.cases, acceptance=True)
+    fixture = read(".factory/" + data.cases)
     if fixture is None:
         return "missing cases"
     try:
@@ -319,7 +325,7 @@ def _profile(repo):
             raise ValueError
     except (ValueError, RecursionError):
         return "invalid cases"
-    return "parsed locally, acceptance not executed"
+    return None
 
 
 def onboard_ci(

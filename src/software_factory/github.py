@@ -16,6 +16,11 @@ from .artifacts import now
 def api(endpoint, payload=None, *, host="github.com", method="POST"):
     if updates.offline():
         raise ValueError("GitHub unavailable offline")
+    if os.environ.get("FACTORY_MANAGER_ID") and os.environ.get("FACTORY_MANAGER_DB"):
+        from . import host_pr
+
+        if linked := host_pr.linked_api(endpoint, payload, host, method):
+            return linked[0]
     # No repository configuration, prompts, credentials in arguments or raw errors.
     args = ["gh", "api", "--hostname", host, endpoint]
     env = {

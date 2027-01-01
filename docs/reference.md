@@ -116,7 +116,8 @@ Repeating the same command preserves matching files.
 
 The CLI inspects the working tree, not the approved remote commit. It does not run acceptance, authenticate, publish or change GitHub settings.
 `remote` leaves permissions, pin availability, workflow identity, required checks, protection, ambiguous evidence and rollout readiness unknown.
-If either controller file exists, restore a missing PR caller only with `--controller` and a reviewed report policy. A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
+For schema 1, if either controller file exists, restore a missing PR caller only with `--controller` and a reviewed report policy.
+For a [schema 2 host](downstream.md#prepare-a-host-only-controller), omit `--controller`. Generate the verifier first. Use preview for restoration. This CLI does not generate or validate host policy. A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
 
 ### Changed Python tests
 
@@ -1178,6 +1179,8 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
+The v0.25.0 candidate permits direct v0.24.0 replay with matching fingerprints and environment. It rejects v0.23.0 evidence. Preserve each original installation and its state. Do not chain replay exceptions.
+
 The v0.24.0 candidate permits direct replay from v0.23.0 only with matching evidence and environment. It does not accept v0.22.0 runs or extend legacy mapping support.
 The v0.23.0 installer gate tests only direct replay from v0.22.0. It does not extend legacy mapping support.
 The v0.22.0 installer gate qualifies the explicit v0.21.2-to-v0.22.0 replay transition.
@@ -1327,9 +1330,45 @@ The [plain Pi reviewer](#local-issue-review-with-pi) remains for deprecated comp
 
 See [Linux repository manager](github-delivery.md#linux-repository-manager) for registration, options, limits, JSON status, systemd installation and recovery. The manager is optional. It does not change unrelated single-repository workflows.
 
+### Host PR commands
+
+The [host guide](github-delivery.md#host-pr-manager) covers the unpublished v0.25.0 candidate. Use an exact GitHub.com `OWNER/REPO` for `TARGET`.
+Commands below follow `factory manager`. No controller starts by default.
+
+| Command | Result |
+| --- | --- |
+| `register-pr TARGET --repository-id N --base BRANCH --gh-login LOGIN --gh-user-id N --controller NAME --pin SHA` | [Documentation reports](github-delivery.md#documentation-reports-with-github-cli). Pin both stored account identifiers. Optional `--gh-merge` permits exact approvals only. No App flags, linked worker or standing grants. |
+| `approve-pr TARGET --pr N --head SHA --base SHA --controls DIGEST` | [One approved documentation revision](github-delivery.md#one-approved-documentation-revision). Requires explicit gh opt-in, both merge switches, fresh report and matching observation. Expires in 900 seconds. No immediate network write. |
+| `register-pr TARGET --repository-id N --base BRANCH --app-id N --installation-id N --app-slug SLUG --controller NAME --pin SHA --key PATH [--managed]` | Local paused registration. Use positive numeric IDs, a full lowercase verifier commit and a private absolute key path. `--managed` links an existing paused idle issue worker. |
+| `report-pr TARGET` | One GitHub read cycle and local JSON snapshot, even while paused. Exit 1 without commissioning evidence. `write_permission` remains `unverified`. Observed trust drift invalidates the current grant. |
+| `authorize TARGET --controls DIGEST --source SOURCE --action ACTION --path PATH --files N --lines N --hours N` | Replace the entire standing grant and print its ID. Use `commissioning.controls` from a successful report no more than 3,600 seconds old. The grant consumes that proof. |
+| `review [--target TARGET] [--owner reviewer\|author\|operator\|all] [--json]` | Local decisions, default `reviewer`. `all` includes holds. Stale includes invalidated observations, failed polls and age over 300 seconds. |
+| `status [--target TARGET] --json` | Local `pull_requests[]` includes `paused`, `mode`, `grant`, `commissioning`, `pending`, `queue`, `result`, `failures`, `requests`, `finished` and `due`. Check `settings.paused` separately. |
+| `revoke TARGET` | Clear authorization and commissioning, not pending attempts. Recommission before authorizing again. |
+| `reconcile TARGET` | Read pending merge evidence. Print a confirmed SHA, `closed_unmerged`, `external_merge`, `idle` or `uncertain`. Exit 1 for `uncertain`. Never resubmit. |
+
+Repeat `--source`, `--action` and `--path` for additional approved entries. All share one scope and expiry.
+Use exact paths from protected `auto_paths`. Limit files to 1–300, changed lines to 1–10,000 and hours to 1–720.
+The protected limits can be lower. A pending attempt blocks authorization. A changed controls digest requires fresh commissioning and authorization.
+`authorized` describes an unexpired local grant, not remote eligibility. Revoke expired grants to restore continuous report mode.
+
+| Source | Independent permissions |
+| --- | --- |
+| `ordinary` | `merge` only, conditional on the verified head and current evidence. |
+| `managed` | `prepare` uploads Git objects. `push` creates a branch. `create` opens the PR. `update` permits a guarded branch refresh. `merge` permits protected integration. |
+
+Both remote switches must say `merge` for any standing write. No permission grants another action.
+GitHub does not atomically bind the base, labels, reviews or policy to the expected head. Revocation cannot cancel submitted requests.
+Use the [host pilot](downstream-pilot.md#host-pilot) for recovery and missing qualification evidence.
+
 ### Manager failure notifications
 
-`factory manager serve` writes one JSON line to stderr for each new failure condition. With the supplied user service and default systemd logging, read the journal with `journalctl --user -u factorylight-manager.service`. Use `factory manager status --json` to inspect the affected worker.
+The host supervisor schedules up to two PR polls independently of issue slots. Each process has a 480-second deadline.
+Allow for the configured interval, jitter, failure delays and GitHub rate limits. A queued PR may need several cycles.
+PR decisions can emit `pr_attention` to stderr with `target`, `pr`, `code` and `owner`.
+Check `factory manager review --owner all --json` even when no alert arrives.
+
+For issue workers, `factory manager serve` writes one JSON line to stderr for each new failure condition. With the supplied user service and default systemd logging, read the journal with `journalctl --user -u factorylight-manager.service`. Use `factory manager status --json` to inspect the affected worker.
 
 - `cycle_failure` includes `result`: `failed`, `launch_failed`, `timeout`, `interrupted` or `busy`.
 - `issue_attention` includes the issue number (`issue`) and `phase`: `failed`, `held` or `needs_clarification`.
@@ -1339,6 +1378,8 @@ Both events include `time` (Unix seconds) and `repository` (`host:repository_id`
 The manager compares conditions at cycle completion, including the first observation of existing issues. It stores current conditions in the private registry across restarts. A changed condition or a recurrence after observed recovery generates another event. An unreadable ledger preserves prior issue observations. Transient states between cycles can go unnoticed. Delivery is best effort. The manager commits the observation before writing stderr and does not replay a lost line.
 
 ### Manager action grants
+
+This single-use procedure applies to issue workers **without** a managed host link. [Linked issue delivery](github-delivery.md#link-issue-delivery) retains the private scope but uses separate standing permissions.
 
 A manager registration adds a separate operator gate. It does not replace the issue policy, independent acceptance, enforced review or GitHub protections. Unmanaged issue cycles retain their existing behavior. Never run an unmanaged watcher on a managed checkout.
 
@@ -1519,7 +1560,7 @@ evidence evaluate readiness inspect replay
 decision check replay
 improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
 issues sync list draft watch run setup retry reconcile
-manager onboard remove pause resume configure list inspect status serve
+manager onboard remove pause resume configure list inspect status serve register-pr report-pr approve-pr authorize revoke reconcile review
 eval list run compare review
 bundle create inspect verify
 maintenance check assess status cleanup release compare

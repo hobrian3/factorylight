@@ -16,9 +16,9 @@ from .downstream_onboard import POLICY, RECONCILE, VERIFY, render
 from .downstream_policy import Hold, changes, parse_policy
 
 
-def require(ok, reason, outcome="blocked"):
+def require(ok, reason, outcome="blocked", code=None):
     if not ok:
-        raise Hold(outcome, reason)
+        raise Hold(outcome, reason, code)
 
 
 def sha(value):
@@ -191,18 +191,24 @@ def tip(api, base):
     return sha(branch["commit"]["sha"])
 
 
-def mode(api):
+def remote_mode(api):
     setting = api.get("actions/variables/FACTORYLIGHT_MODE")
     require(
         setting["name"] == "FACTORYLIGHT_MODE"
-        and setting["value"] == api.context.mode
         and setting["value"] in ("report", "merge"),
         "Controller disabled or repository grant changed",
+        code="mode",
     )
     return setting["value"]
 
 
-def authority(api):
+def mode(api):
+    setting = remote_mode(api)
+    require(setting == api.context.mode, "Repository grant changed", code="mode")
+    return setting
+
+
+def repository(api):
     c = api.context
     scope = api.request("installation/repositories?per_page=2")
     require(
@@ -211,6 +217,11 @@ def authority(api):
         and number(scope["repositories"][0]["id"]) == c.repository_id,
         "Restrict the installation token to this repository",
     )
+    return repository_identity(api)
+
+
+def repository_identity(api):
+    c = api.context
     repo = api.get("")
     base = repo["default_branch"]
     require(
@@ -221,8 +232,13 @@ def authority(api):
         and repo["archived"] is False,
         "Check repository, default branch and merge commit permission",
     )
+    return base, tip(api, base)
+
+
+def authority(api):
+    c = api.context
+    base, current = repository(api)
     templates = render(c.pin, base)
-    current = tip(api, base)
     templates[POLICY] = content(api, POLICY, current)
     policy = parse_policy(templates[POLICY])
     require(
@@ -263,7 +279,7 @@ def authority(api):
     return current, policy, mode(api), templates
 
 
-def open_pr(api, n, policy, base, record):
+def open_pr(api, n, policy, base, record, *, managed=False, refreshing=False):
     pr = api.get(f"pulls/{n}")
     require(
         number(pr["number"]) == n
@@ -288,28 +304,60 @@ def open_pr(api, n, policy, base, record):
     )
     require(
         n not in policy.reserved_prs
-        and not pr["head"]["ref"].casefold().startswith("factory/")
+        and (
+            pr["head"]["ref"].startswith("factory/")
+            if managed
+            else not pr["head"]["ref"].casefold().startswith("factory/")
+        )
         and pr["auto_merge"] is None,
         "Reserved watcher delivery or other merge owner",
         "human_review",
+        "ownership",
     )
     labels = {v["name"].casefold() for v in pr["labels"]}
+    holds = {"hold", "factory-hold", *(x.casefold() for x in policy.hold_labels)}
+    if not managed:
+        holds.add("factory")
     require(
-        not labels.intersection(
-            {
-                "hold",
-                "factory-hold",
-                "factory",
-                *(x.casefold() for x in policy.hold_labels),
-            }
-        ),
+        not labels.intersection(holds),
         "Maintainer hold or watcher label",
         "human_review",
+        "hold",
+    )
+    if policy.version == 2:
+        author = pr["user"]
+        app = api.context.app_slug + "[bot]"
+        require(
+            (author["login"] == app and author["type"] == "Bot")
+            if managed
+            else author["login"].casefold() != app,
+            "Check the registered delivery App and PR source",
+            "human_review",
+            "ownership",
+        )
+    if policy.version == 2 and not managed:
+        require(
+            not any(re.match(r"factory(?:light)?\b", label) for label in labels)
+            and not pr["title"].casefold().startswith("verified factory change")
+            and not re.search(r"<!--\s*factory", pr.get("body") or "", re.I),
+            "Reserved Factory delivery marker",
+            "human_review",
+            "ownership",
+        )
+    if refreshing and managed:
+        return pr
+    require(
+        pr["mergeable_state"] != "behind",
+        "Update branch and rerun acceptance",
+        "stale",
+        "author",
     )
     require(
-        pr["mergeable_state"] != "behind", "Update branch and rerun acceptance", "stale"
+        pr["mergeable"] is not False,
+        "Resolve merge conflicts",
+        "human_review",
+        "author",
     )
-    require(pr["mergeable"] is not False, "Resolve merge conflicts", "human_review")
     require(
         pr["mergeable"] is True and pr["merge_commit_sha"] is not None,
         "Wait for the GitHub test merge",
@@ -320,14 +368,30 @@ def open_pr(api, n, policy, base, record):
 
 def assess(api, n, record):
     base, policy, setting, controls = authority(api)
-    pr = open_pr(api, n, policy, base, record)
+    return assess_pr(api, n, record, base, policy, setting, controls)
+
+
+def assess_pr(
+    api, n, record, base, policy, setting, controls, *, managed=False, scope=None
+):
+    pr = open_pr(api, n, policy, base, record, managed=managed)
     head = record["head"]
     merge = record["test_merge"] = sha(pr["merge_commit_sha"])
     count = number(pr["changed_files"])
-    require(count <= policy.max_files, "Review change size and scope", "human_review")
+    require(
+        count <= policy.max_files,
+        "Review change size and scope",
+        "human_review",
+        "scope",
+    )
     files = api.pages(f"pulls/{n}/files")
     require(len(files) == count, "Incomplete PR file list")
     changes(policy, files, base, head, api.get, controls=controls)
+    if scope is not None:
+        paths = sorted(item["filename"] for item in files)
+        lines = sum(item["changes"] for item in files)
+        scope(policy, paths, lines)
+        record.update(paths=paths, lines=lines, author_id=number(pr["user"]["id"]))
     commit = api.get("git/commits/" + merge)
     require(
         commit["sha"] == merge
@@ -343,7 +407,13 @@ def assess(api, n, record):
     )
     record.update(
         protected_checks(
-            api.get, api.pages, api.review, policy, pr, branch_rule=api.branch_rule
+            api.get,
+            api.pages,
+            api.review,
+            policy,
+            pr,
+            branch_rule=api.branch_rule,
+            evidence=record if scope is not None else None,
         )
     )
     require(
@@ -355,6 +425,38 @@ def assess(api, n, record):
     return policy, tree, pr["head"]["ref"]
 
 
+def expected_merger(context, actor):
+    if getattr(context, "gh_login", None):
+        return (
+            getattr(context, "gh_merge", False)
+            and actor["type"] == "User"
+            and actor["login"] == context.gh_login
+            and number(actor["id"]) == context.gh_user_id
+        )
+    return (
+        actor["type"] == "Bot"
+        and actor["login"] == context.app_slug + "[bot]"
+        and number(actor["id"])
+    )
+
+
+def _landed(api, branch, landed, reply):
+    current = tip(api, branch)
+    if current == landed:
+        return True
+    if reply is not None or not getattr(api.context, "gh_merge", False):
+        return False
+    comparison = api.get(f"compare/{landed}...{current}")
+    return (
+        comparison["status"] == "ahead"
+        and comparison["base_commit"]["sha"] == landed
+        and comparison["merge_base_commit"]["sha"] == landed
+        and comparison["commits"][-1]["sha"] == current
+        and comparison.get("truncated", False) is False
+        and tip(api, branch) == current
+    )
+
+
 def confirm(api, n, record, tree, reply):
     pr = api.get(f"pulls/{n}")
     landed = sha(pr["merge_commit_sha"])
@@ -362,9 +464,7 @@ def confirm(api, n, record, tree, reply):
     require(
         pr["number"] == n
         and pr["merged"] is True
-        and pr["merged_by"]["type"] == "Bot"
-        and pr["merged_by"]["login"] == api.context.app_slug + "[bot]"
-        and number(pr["merged_by"]["id"])
+        and expected_merger(api.context, pr["merged_by"])
         and pr["state"] == "closed"
         and pr["head"]["sha"] == record["head"]
         and pr["base"]["repo"]["id"] == api.context.repository_id
@@ -372,7 +472,7 @@ def confirm(api, n, record, tree, reply):
         and commit["sha"] == landed
         and commit["tree"]["sha"] == tree
         and [p["sha"] for p in commit["parents"]] == [record["base"], record["head"]]
-        and tip(api, pr["base"]["ref"]) == landed
+        and _landed(api, pr["base"]["ref"], landed, reply)
         and (reply is None or (reply["merged"] is True and reply["sha"] == landed)),
         "Merge confirmation incomplete",
     )

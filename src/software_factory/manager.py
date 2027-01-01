@@ -11,9 +11,10 @@ from pathlib import Path
 
 import typer
 
-from . import github, issue_delivery, workspace
+from . import github, host_registry, issue_delivery, workspace
 
-app = typer.Typer(help="Manage independent issue workers on one host.")
+app = typer.Typer(help="Manage issue and pull request workers on one host.")
+host_registry.register(app)
 
 
 def database():
@@ -66,6 +67,7 @@ def registry():
             failures INTEGER DEFAULT 0, result TEXT DEFAULT 'registered');
         """
             + SCHEMA
+            + host_registry.SCHEMA
         )
         yield db
 
@@ -184,6 +186,16 @@ def onboard(
         ) from exc
     key = f"{p.host}:{p.repository_id}"
     with command() as db:
+        for pr in db.execute("SELECT * FROM pr_targets"):
+            ctx = host_registry.context(pr)
+            if (
+                ctx.repo.lower() == p.target.lower()
+                or ctx.repository_id == p.repository_id
+                or (ctx.key and any(overlaps(Path(ctx.key), path) for path in paths))
+            ):
+                raise typer.BadParameter(
+                    "Register issues first, then explicitly link PR ownership"
+                )
         for row in db.execute("SELECT paths FROM repos"):
             if any(
                 overlaps(Path(old), path)
@@ -217,6 +229,11 @@ def onboard(
 def remove(target: str):
     """Unregister a paused idle target without deleting evidence."""
     with command() as db:
+        pr = host_registry.find(db, target)
+        if pr:
+            host_registry.remove(db, host_registry.get(db, target))
+            if not pr["managed"]:
+                return
         row = lookup(db, target)
         if not row["paused"] or row["token"]:
             raise typer.BadParameter("Pause and wait for the cycle to exit first")
@@ -226,12 +243,22 @@ def remove(target: str):
 def switch(target, paused):
     with command() as db:
         if target is not None:
+            pr = host_registry.find(db, target)
+            if pr:
+                host_registry.get(db, target)
+                db.execute(
+                    "UPDATE pr_targets SET paused=?,epoch=epoch+1,due=0 WHERE target=?",
+                    (paused, target),
+                )
+                if not pr["managed"]:
+                    return
             lookup(db, target)
             db.execute(
                 "UPDATE repos SET paused=?, due=0 WHERE target=?", (paused, target)
             )
         else:
             db.execute("UPDATE settings SET paused=?", (paused,))
+            db.execute("UPDATE pr_targets SET epoch=epoch+1")
 
 
 @app.command()
@@ -289,11 +316,17 @@ def report(target, details, as_json):
         from .manager_service import running
 
         settings["running"] = running()
-        rows = (
-            [lookup(db, target)]
-            if target is not None
-            else db.execute("SELECT * FROM repos ORDER BY target").fetchall()
-        )
+        prs = [
+            host_registry.snapshot(db, r)
+            for r in db.execute("SELECT * FROM pr_targets ORDER BY target")
+            if target is None or r["target"] == target
+        ]
+        rows = db.execute(
+            "SELECT * FROM repos WHERE ? IS NULL OR target=? ORDER BY target",
+            (target, target),
+        ).fetchall()
+        if target is not None and not prs and not rows:
+            raise typer.BadParameter("Unknown repository")
         repos = []
         for row in rows:
             item = {
@@ -324,11 +357,19 @@ def report(target, details, as_json):
                     item["worker"] = {"status": "unavailable"}
             repos.append(item)
     if as_json:
-        typer.echo(json.dumps(dict(settings=settings, repositories=repos)))
+        typer.echo(
+            json.dumps(dict(settings=settings, repositories=repos, pull_requests=prs))
+        )
     else:
         typer.echo(
             f"Global: {'paused' if settings['paused'] else 'ready'} | running={settings['running']} | jobs={settings['jobs']} | interval={settings['interval']}s | calls={settings['calls']['total']}/{settings['daily_calls']}"
         )
+        for pr in prs:
+            typer.echo(
+                f"{pr['target']}: PR {pr['mode']} | paused={pr['paused']} | {pr['result']} | queued={pr['queue']}"
+            )
+            if details:
+                typer.echo(json.dumps(pr, sort_keys=True))
         for item in repos:
             typer.echo(
                 f"{item['target']}: {'paused' if item['paused'] else 'ready'} | {item['result']} | slots={item['slots']}/{item['jobs']} | calls={item['calls']['total']}/{item['daily_calls']} | failures={item['failures']}"

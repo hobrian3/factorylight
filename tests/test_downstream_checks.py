@@ -85,6 +85,7 @@ _APPROVAL = {
 @pytest.fixture
 def case():
     policy = SimpleNamespace(
+        version=1,
         base="stable/1",
         check_name="verify / FactoryLight acceptance",
         actions_app_id=15368,
@@ -162,6 +163,11 @@ def test_bot_and_read_only_member_are_not_a_human_grant(case, permission):
     held(case)
     access.update(permission="admin", user=dict(id=16, login="alice", type="User"))
     held(case)
+
+
+def test_schema_one_preserves_secondary_actions_context(case):
+    case.required["checks"][1]["app_id"] = case.checks[1]["app"]["id"] = 15368
+    assert case.run() == {"run_id": 501, "attempt": 2, "job_id": 802}
 
 
 def test_zero_reviews_still_requires_proof(case):

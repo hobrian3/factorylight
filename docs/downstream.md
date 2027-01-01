@@ -96,7 +96,8 @@ Use a clean checkout with exclusive access and a filesystem that supports hard l
 The CLI stages missing files before creating their final names without overwriting files.
 Installation and rollback are not atomic. Inspect remaining files after an error or interruption.
 Repeating the same command preserves matching files. Never erase custom restrictions to make it pass.
-A missing PR caller beside a controller or policy requires `--controller` and a reviewed report policy.
+For the Actions controller, a missing PR caller beside a policy requires `--controller` and a reviewed schema 1 report policy.
+For a host policy, use the preview procedure below instead.
 
 ### FactoryLight self-adoption
 
@@ -123,7 +124,53 @@ Leave `FACTORYLIGHT_MODE` unset, `workflow_id = 0` and `ownership_confirmed = fa
 Do not provision an App, change settings or require a new check for this rehearsal.
 The [live pilot](downstream-pilot.md) belongs in a separate disposable repository.
 
+## Prepare a host-only controller
+
+The unpublished v0.25.0 candidate adds an alternative to the Actions controller.
+GitHub Actions still verifies the proposed merge. One Linux manager polls GitHub.com and owns any authorized writes.
+No local checkout, issue worker, model or Docker daemon is necessary for ordinary PR polling.
+Do not combine controllers. Keep the host App key off GitHub Actions and out of the repository.
+
+1. Obtain owner approval for the [host pilot](downstream-pilot.md#host-pilot). Inventory existing writers and required checks first.
+2. Follow [read-only verification](#start-with-read-only-verification) **before** installing a policy. Use the reviewed verifier pin, not a local version number.
+   Generate only `.github/workflows/factorylight-pr.yml`. Omit `--controller` from `factory onboard`.
+   If a policy already exists, use the [preview and byte comparison](#factorylight-self-adoption) instead of forcing restoration.
+   Require regular `100644` base blobs for `.factory/ci.toml` and its JSON fixture in `.factory/`.
+   The verifier-only `--check` does not validate schema 2. Never install `factorylight-reconcile.yml` here.
+3. Observe the [workflow ID and check provider](downstream-pilot.md#bind-the-required-check-to-a-real-run).
+   Keep strict classic protection, enforced admins, conversation resolution, required reviews and native CI.
+   Require the acceptance check **and at least one native CI check** on the head. Bind each unique context to its provider App.
+   Permit merge commits. Prohibit bypass, force pushes and branch deletion.
+   Stop for unsupported rulesets or merge queues. Do not relax protection.
+4. Adapt [ordinary.toml](../examples/host/ordinary.toml) or [linked.toml](../examples/host/linked.toml) as `.factory/merge.toml` on the protected default branch.
+   Both are synthetic, inactive schema 2 examples. Replace every identity, path, reservation and digest.
+   Match `controller` to the local registration. Use the dedicated App and installation IDs, not the Actions provider ID.
+   Permit `ordinary` for normal PRs and `managed` only for [linked issue delivery](github-delivery.md#link-issue-delivery).
+5. List **every** other workflow under `native_workflows` (up to 16). Quote each exact path.
+   Use the lowercase SHA-256 of the reviewed Git blob, including its final newline.
+   Map each required GitHub Actions context except FactoryLight acceptance to its approved `pull_request` workflow.
+   For example, place `native_checks = { "Application CI" = ".github/workflows/native.yml" }` before `[native_workflows]`.
+   Do not map checks from other Apps. Recommission after a workflow identity changes.
+   For example, in a clean clone with the approved base checked out:
+
+```sh
+git show HEAD:.github/workflows/native.yml | sha256sum
+```
+
+   Confirm the blob exists before trusting the digest. Inspect all triggers, permissions and dependencies independently.
+   A digest does not make CI required or prove its behavior. Keep its unique required contexts bound to their Apps.
+   Missing, extra, changed or competing workflows block commissioning. The scan also rejects FactoryLight references and detected contents writes in native files.
+6. Set `auto_paths` to unique exact paths, not globs. Only edits to existing regular `100644` files qualify.
+   Use small limits on file count and additions plus deletions. Manual exclusions and protected paths always win.
+   Keep sensitive behavior manual even in allowed files. Reserve externally owned PR numbers in `reserved_prs`.
+   The ordinary lane excludes `factory/` branches, delivery markers and PRs from the registered App. Holds and native auto-merge prevent adoption.
+7. Stop competing writers. Confirm exclusive ownership before setting `ownership_confirmed = true` through review.
+   Keep `mode = "report"` and set the repository variable `FACTORYLIGHT_MODE` to `report`.
+   Follow [host registration and commissioning](github-delivery.md#host-pr-manager). Missing remote evidence is not approval.
+
 ## Evaluate merging without granting it
+
+The remaining controller procedures describe **Actions and schema 1**, not the host manager.
 
 Use the [separate pilot](downstream-pilot.md) with approval. The controller
 requires classic protection, enforced admins, no bypass, no force pushes,

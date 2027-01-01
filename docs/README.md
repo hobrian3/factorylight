@@ -18,8 +18,8 @@ Keep existing CI and branch protections. A pass does not authorize a merge.
 
 ## Installation
 
-- **CLI:** [Verify the published wheel](onboarding.md#installation) and check your [workstation](reference.md#workstation-checks). The latest published release is v0.23.0.
-- **Source:** [Use matching reviewed source](../README.md#install) for image scripts. The v0.24.0 candidate is unpublished. Source documentation can describe features absent from the installed CLI.
+- **CLI:** [Verify the published wheel](onboarding.md#installation) and check your [workstation](reference.md#workstation-checks). The latest confirmed published release is v0.23.0.
+- **Source:** [Use matching reviewed source](../README.md#install) for image scripts. The v0.24.0 tag does not confirm publication. The v0.25.0 candidate is unpublished. Source documentation can describe features absent from the installed CLI.
 - **Actions:** [Check the reviewed workflow pin](downstream-pilot.md#verify-the-published-pin) independently. A CLI upgrade does not change it.
 
 For other environments:
@@ -41,7 +41,8 @@ For other environments:
 ## Choose a task
 
 These advanced guides are optional. Review [credentials and permissions](github-delivery.md#choose-an-automation-level) before enabling automation.
-Issue delivery uses a private policy. The separate [ordinary PR controller](downstream-pilot.md) requires a dedicated App and live qualification.
+Issue delivery uses a private policy. Choose at most one merge owner per repository.
+The [Actions controller](downstream-pilot.md#add-the-controller-in-report-mode) and [Linux host](downstream-pilot.md#host-pilot) require separate qualification. Neither is active by default.
 
 | I want to… | Authoritative guide | What to inspect |
 | --- | --- | --- |
@@ -50,6 +51,7 @@ Issue delivery uses a private policy. The separate [ordinary PR controller](down
 | Run several tasks | [Parallel execution](reference.md#parallel-execution) | Conflicting files and ordering |
 | Review a patch | [Review options](reference.md#review-options) | Advisory findings versus required checks and authorized repair |
 | Manage multiple repositories on Linux | [Repository manager](github-delivery.md#linux-repository-manager) | Paused registration, budgets, status and service recovery |
+| Monitor PRs on one Linux host (v0.25.0 candidate) | [Verifier and host policy](downstream.md#prepare-a-host-only-controller) → [Host PR manager](github-delivery.md#host-pr-manager) | Dedicated App per repository, paused reports, [scoped grants](reference.md#host-pr-commands) and recovery |
 | Connect issue delivery | [GitHub delivery](github-delivery.md) | Separate grants for execution, PR creation, refresh and merging |
 | Test browser behavior | [Browser checks](reference.md#browser-checks) | Interaction and screenshot expectations |
 | Test a built container | [Final image checks](final-image.md) | Startup behavior under the declared non-root user |
