@@ -15,7 +15,7 @@ from threading import Barrier, Event
 from types import SimpleNamespace
 
 import pytest
-from test_host_manager import HEAD, arm, cli
+from test_host_manager import HEAD, arm, cli, review
 from test_host_manager import fleet as fleet
 
 from software_factory import host_github, manager, manager_service
@@ -40,11 +40,22 @@ host_github.Client = client
 """
 
 
-def review(owner):
+def review_in_new_process(owner):
     factory = Path(sys.executable).with_name("factory")
+    # The advisory image exposes /app/src via a .pth file, without console scripts.
+    command = (
+        [factory]
+        if factory.is_file()
+        else [
+            sys.executable,
+            "-I",
+            "-c",
+            "from software_factory.cli import app; app(prog_name='factory')",
+        ]
+    )
     return json.loads(
         subprocess.check_output(
-            [factory, "manager", "review", "--owner", owner, "--json"],
+            [*command, "manager", "review", "--owner", owner, "--json"],
             env={k: os.environ[k] for k in ("HOME", "PATH", "XDG_STATE_HOME")},
         )
     )
@@ -184,7 +195,9 @@ def test_scheduled_review_across_restarts(fleet, schedule):
         ("pr_attention", b.target, "reviewer", 1)
     ]
     assert cycle("unchanged restart") == []
-    assert {item["target"]: item["code"] for item in review("all")} == {
+    # Read persisted state from a new process. Exercise each filter through
+    # the same manager CLI in this process, without restarting for every flag.
+    assert {item["target"]: item["code"] for item in review_in_new_process("all")} == {
         a.target: "pending",
         b.target: "reviewer",
     }
@@ -243,4 +256,4 @@ def test_lost_reply_during_competing_process(fleet, schedule):
         assert [r[0] for r in db.execute("SELECT outcome FROM pr_attempts")] == [
             "merged"
         ]
-    assert not review("operator")
+    assert not review_in_new_process("operator")

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 from test_maintenance import commit, configure
 
-from software_factory import observations, updates
+from software_factory import observations, updates, workspace
 from software_factory.agents.reviewer import CodexReviewer, guidance
 from software_factory.evaluation import summarize
 from software_factory.maintenance import rubric, rules
@@ -267,6 +267,28 @@ def test_unqualified_never_calls_reviewer(release, repo, fault):
     assert not case.calls and "review" not in result
 
 
+@pytest.fixture
+def calibration_case(release, monkeypatch):
+    # These cases vary only private calibration evidence. Run the real analysis
+    # on the fixed synthetic source without starting Python for every mutation.
+    case = release()
+    monkeypatch.setattr(rules, "compare", rules.evaluate)
+    return case
+
+
+def test_calibration_fixture_matches_isolated_analysis(release, repo):
+    release()
+    head = workspace.revision(repo, "HEAD")
+    args = (
+        repo,
+        observations.repository_id(repo),
+        None,
+        head,
+        *rules.policy(repo, head),
+    )
+    assert rules.compare(*args) == json.loads(json.dumps(rules.evaluate(*args)))
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -288,8 +310,8 @@ def test_unqualified_never_calls_reviewer(release, repo, fault):
         {"metrics": {"execution_failures": 1}},
     ],
 )
-def test_pinned_but_invalid_calibration(release, change):
-    case = release()
+def test_pinned_but_invalid_calibration(calibration_case, change):
+    case = calibration_case
     if "metrics" in change:
         case.data["metrics"].update(change["metrics"])
     else:
@@ -316,8 +338,8 @@ def test_pinned_but_invalid_calibration(release, change):
         ("finding", {"recall": True}),
     ],
 )
-def test_inconsistent_receipt_never_authorizes_review(release, group, change):
-    case = release()
+def test_inconsistent_receipt_never_authorizes_review(calibration_case, group, change):
+    case = calibration_case
     case.data["metrics"][group].update(change)
     case.save()
     result = case.invoke()
@@ -348,8 +370,8 @@ def test_inconsistent_receipt_never_authorizes_review(release, group, change):
         "truncated",
     ],
 )
-def test_scores_require_actual_adjudicated_claims(release, fault):
-    case = release()
+def test_scores_require_actual_adjudicated_claims(calibration_case, fault):
+    case = calibration_case
     path = case.claims
     rows = json.loads(path.read_bytes())
     item = rows[0]["findings"][0]
