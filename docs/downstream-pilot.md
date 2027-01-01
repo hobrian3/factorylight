@@ -12,6 +12,39 @@ use FactoryLight itself, a production repository or a repository with deployment
 Use synthetic changes and no live models. The pilot tests GitHub enforcement,
 not just the local decision logic.
 
+## Built-in token pilot
+
+**First choice for ordinary PR reports, not qualified for live use.** The version 3 candidate is unpublished.
+Use a disposable personal GitHub.com repository. Follow [scope and stop conditions](#agree-on-scope-and-stop-conditions) before any change.
+Do not grant an App key, a PAT or a local manager to compensate for missing job-token access.
+
+1. After publication, [generate and review both callers and the report policy](downstream.md#report-with-the-built-in-token).
+   Leave `FACTORYLIGHT_MODE` unset. Protect the default branch, policy, verifier inputs and workflow files.
+   Confirm a new default-branch dispatch selects only `report` and grants no writes. Compare the discovered IDs with repository and workflow metadata.
+2. [Bind the real acceptance check](#bind-the-required-check-to-a-real-run). Keep native checks. Confirm a deliberate failure blocks integration.
+   Pin the discovered IDs and [review the version 3 fields](downstream.md#review-the-protected-policy). Repeat the report with current evidence.
+   Never accept a `workflow_run` conclusion as proof of a PR's current head or base. Do not import PR caches or artifacts.
+3. Verify all evidence in the matrix below with the actual job token. Record actor, SHA, run, attempt, permissions, decision and reason privately.
+   Test a trusted, in-scope PR and negative controls: untrusted author, held PR, changed workflow, failed native check and stale base.
+   Expect no writes in reports. Require a hold for missing evidence. Stop if the token cannot read every required field.
+4. Confirm that the repository permits standing authority before considering activation. Otherwise remain in report mode.
+   Isolate one approved test PR. Obtain approval for the exact revision and settings. Review `mode = "merge"` on the protected base first.
+   Set `vars.FACTORYLIGHT_MODE` through the repository variable `FACTORYLIGHT_MODE=merge` last. This selects a write-capable job for eligible runs across the repository.
+   Confirm only the intended PR merges. Check the recorded receipt, actual merged commit and follow-up CI. [Disable and recover](#disable-and-recover) after the trial.
+
+### Built-in token compatibility
+
+| Evidence | Required observation or stop condition |
+| --- | --- |
+| [Job permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions) | Report reads actions, checks, contents, pull requests, statuses and issues. Merge changes only contents and statuses to write. Verify effective permissions, not just YAML. |
+| [Classic rule](https://docs.github.com/en/graphql/reference/branches) | Require the current repository ID, personal owner, exact branch pattern, ref and tip. Enforce admins, PR reviews, conversation resolution and strict checks. Block deletion and force pushes. |
+| Review and bypass evidence | Require explicit review count and settings, including stale, code-owner and last-push rules. Require complete empty `bypassPullRequestAllowances` and `bypassForcePushAllowances`. Reject GraphQL errors, missing fields, nulls or incomplete pages. |
+| Required CI | Require unique contexts bound to GitHub Actions (App ID `15368`). Match every required native check to a reviewed active workflow and its exact run. Keep unsupported providers and use manual merging instead. |
+| [Rulesets](https://docs.github.com/en/rest/repos/rules) | Require no applicable branch rulesets or merge queue. Do not remove protections to qualify. |
+| [REST protection](https://docs.github.com/en/rest/branches/branch-protection#get-branch-protection) | Requires Administration read, not a selectable workflow permission. The candidate requires current GraphQL evidence instead. Complete token visibility remains unverified. |
+| [Merge request](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request) | `contents: write` permits a request subject to GitHub enforcement. The request guards the head SHA, not the base. Stop on concurrent retargets or uncertain outcomes. |
+| [Token-generated events](https://docs.github.com/en/actions/concepts/security/github_token) | Do not expect `push` or PR `closed` workflows after a token merge. Verify a separately authorized follow-up on the exact merged SHA before confirming compatibility. Never infer release readiness from PR CI. |
+
 ## Host pilot
 
 **Planned, not executed.** Use this track instead of the Actions controller for the unpublished v0.25.0 host candidate.
@@ -42,7 +75,7 @@ Record expected and actual outcomes, latency, API limits, decisions and missed o
 Stop on any unexplained write, missed veto or cross-target access. Revoke grants, restore settings through review and retire pilot credentials.
 Keep the original state for rollback. Do not infer production readiness from offline tests or another repository's result.
 
-The remaining controller steps describe the separate schema 1 Actions pilot.
+The scope, pin and verification steps below also apply to the built-in pilot. The App-specific procedures use schema 1.
 
 ## Agree on scope and stop conditions
 
@@ -64,6 +97,8 @@ or GitHub permits a prohibited merge. [Disable the controller](#disable-and-reco
 before investigation. Keep all existing checks and reviews.
 
 ## Verify the published pin
+
+None of the following historical pins supplies version 3. Wait for a matching release before [built-in token setup](downstream.md#report-with-the-built-in-token).
 
 1. Confirm the selected `hobrian3/factorylight` tag against its release record and reviewed commit:
    - `v0.21.0`: `1f3f2636f5f88925c73e2a7e299c860ba6990323` (existing read-only example).
@@ -145,6 +180,8 @@ rules for administrators too. Verify no App, user or team can bypass them.
 Block force pushes and deletion. Preserve other CI and review requirements.
 Do not use a merge queue with the synchronous merge endpoint.
 
+For built-in Actions, use the [version 3 evidence matrix](#built-in-token-compatibility). The following fallback applies only to the legacy App.
+
 The v0.21.1 controller blocks eligibility if REST omits
 `bypass_pull_request_allowances`, even on a personal repository.
 The published v0.21.2 controller adds the GraphQL check for that omission.
@@ -162,6 +199,7 @@ cannot read the evidence, keep merging disabled. Do not broaden its permissions.
 
 ## Add the controller in report mode
 
+**Legacy App only.** For version 3, use the [built-in token pilot](#built-in-token-pilot) instead.
 Stop before provisioning until the released controller matches the reviewed caller.
 The v0.21.0 pin above is for read-only verification. It does not match the
 current controller template. The published v0.21.2 pin is available for separate review.
@@ -242,6 +280,8 @@ protection is unavailable or if another workflow could obtain the key.
 
 ## Run the trial and measure it
 
+These steps use the legacy App and version 1 policy.
+
 1. Land report mode through review. Inspect any interrupted controller runs.
    Start with an approved new manual dispatch in report mode on the default
    branch. Never rerun an older controller attempt. Confirm
@@ -280,6 +320,17 @@ sizes, unresolved cases and reasons. Separate simulated, live and unexecuted
 cases. Never claim live qualification from fixtures or a green workflow alone.
 
 ## Disable and recover
+
+**Version 3:** Disable **FactoryLight reconciliation** first. Cancel queued and active runs. Wait for termination.
+Inspect run summaries, `factorylight/attempt-<PR>` commit statuses on the head, PR state and base history. Follow step 2 below for lost replies.
+Never require the reservation status as CI. Never replay a reserved head, even after cancellation.
+The operator must resolve uncertainty first. Only a new reviewed head with fresh evidence can qualify for another attempt.
+Restore `mode = "report"` through protected review. Reset `FACTORYLIGHT_MODE` to `report` or remove it.
+The variable alone does not revoke a running job's token. Cancellation cannot undo a merge.
+Keep verification and required checks active. Preserve evidence and resolve every uncertainty before the personal repository owner dispatches a new report. A different dispatcher, incomplete reads or a blocked recovery sweep cannot reset the chain. The report checks a bounded batch, not every previous write. The owner must independently reconcile each interrupted attempt. A reset never clears the same-head reservation.
+For full rollback, [restore the previous controls together](downstream.md#troubleshoot-and-migrate) with writes disabled.
+
+**Legacy App:**
 
 1. Disable **FactoryLight reconciliation** in Actions. Set the repository
    variable `FACTORYLIGHT_MODE` to `report`. Cancel queued and active

@@ -8,12 +8,13 @@ Choose one path. None requires a model account, issue policy, worker or GitHub A
 
 | Your starting point | Read this guide | First result |
 | --- | --- | --- |
+| Ordinary pull requests | [Preview read-only GitHub Actions](downstream.md#start-with-read-only-verification) | With owner approval, test the proposed merge against protected base cases |
+| Automatic merge assessment (unpublished candidate) | [Report with the built-in token](downstream.md#report-with-the-built-in-token) | Inspect the generated controls and discover repository and workflow IDs before [qualification](downstream-pilot.md#built-in-token-pilot) |
 | Disposable shipping example | [Create a sample](getting-started.md) | Catch a missing fee at `$49.99`, correct it and replay the failure offline |
 | Existing repository | [Check one local rule](onboarding.md) | Compare project tests and [independent acceptance](onboarding.md#keep-independent-acceptance-separate) for the same edits |
-| Ordinary pull requests | [Preview read-only GitHub Actions](downstream.md#start-with-read-only-verification) | With owner approval, test the proposed merge against protected base cases |
 
 Local checks need Docker but no GitHub token. Metadata previews need neither.
-The hosted job uses Docker on GitHub-hosted Linux with `contents: read`. Actions usage can incur costs.
+The hosted PR verifier uses Docker on GitHub-hosted Linux with `contents: read`. Actions usage can incur costs.
 Keep existing CI and branch protections. A pass does not authorize a merge.
 
 ## Installation
@@ -42,7 +43,7 @@ For other environments:
 
 These advanced guides are optional. Review [credentials and permissions](github-delivery.md#choose-an-automation-level) before enabling automation.
 Issue delivery uses a private policy. Choose at most one merge owner per repository.
-The [Actions controller](downstream-pilot.md#add-the-controller-in-report-mode) and [Linux host](downstream-pilot.md#host-pilot) require separate qualification. Neither is active by default.
+Choose [built-in Actions](downstream-pilot.md#built-in-token-pilot), the [legacy App controller](downstream-pilot.md#add-the-controller-in-report-mode) or a [Linux host](downstream-pilot.md#host-pilot). Qualify each separately. None enables merging by default.
 
 | I want to… | Authoritative guide | What to inspect |
 | --- | --- | --- |

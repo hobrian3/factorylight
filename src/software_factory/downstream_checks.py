@@ -370,7 +370,7 @@ def protected_checks(
             )
             if not all(_positive(value) for value in evidence["check_ids"].values()):
                 raise Hold("blocked", "Missing required check identity")
-        if getattr(policy, "version", 1) == 2:
+        if getattr(policy, "version", 1) in (2, 3):
             if evidence is None:
                 raise Hold("blocked", "Missing host workflow identities", "native_ci")
             evidence["native_runs"] = {

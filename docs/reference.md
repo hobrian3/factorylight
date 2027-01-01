@@ -66,16 +66,17 @@ Select the root of a committed Git repository. Start from a clean copy of the ap
 Use a trusted CLI that matches the reviewed FactoryLight revision.
 
 ```text
-factory onboard --repo PATH --github-ci [--controller] [--base BRANCH]
+factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRANCH]
     [--factorylight-sha PIN] [--write | --check]
 ```
 
 | Option | Behavior |
 | --- | --- |
 | `--github-ci` | Preview the read-only **FactoryLight PR** caller at `.github/workflows/factorylight-pr.yml` as JSON. Do not combine this mode with a subproject, `--github`, `--github-remote` or approval changes. |
-| `--controller` | Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
+| `--automerge` | Unpublished candidate. Add `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml` version 3. Use the built-in token. Require `--factorylight-sha` even for preview. Default to reports with unresolved IDs and no trusted authors. |
+| `--controller` | Legacy GitHub App option. Add the same two paths with the App caller and version 1 report policy. Cannot combine with `--automerge`. |
 | `--base BRANCH` | Set the controller policy's base branch. The default is `main`. This option does not switch branches or discover the remote default. |
-| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. Omitting the pin gives a placeholder preview, not an installable reference. |
+| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. Omitting the pin gives a placeholder preview except with `--automerge`, which rejects omission. |
 | `--write` | Create missing files only. Requires a confirmed pin. Preserves matching callers and valid custom policies with the same base and pin. Does not create acceptance checks. |
 | `--check` | Compare local callers with the pinned templates and validate the selected policy and local acceptance inputs without writing. A passing check requires the pin. |
 
@@ -84,6 +85,12 @@ First inspect the proposed scope:
 ```sh
 factory onboard --repo . --github-ci
 ```
+
+For the [built-in token workflow](downstream.md#report-with-the-built-in-token), preview with `factory onboard --repo . --github-ci --automerge --factorylight-sha "$PIN"` after publication.
+Inspect `automerge`, `preview` and `diff`. The unified diff shows missing files only. Compare conflicting files directly.
+`--automerge` checks other workflow files against `native_workflows` SHA-256 values, not the legacy read-only exceptions.
+Missing, extra or changed workflows and detected check or status writers block installation and a passing check.
+With existing CI, prepare the reviewed report policy from `preview` before `--write`. Keep every required native check.
 
 Resolve a published, approved `hobrian3/factorylight` revision to its full commit ID.
 Review `.github/workflows/verify-downstream.yml` at that commit.
@@ -116,8 +123,9 @@ Repeating the same command preserves matching files.
 
 The CLI inspects the working tree, not the approved remote commit. It does not run acceptance, authenticate, publish or change GitHub settings.
 `remote` leaves permissions, pin availability, workflow identity, required checks, protection, ambiguous evidence and rollout readiness unknown.
-For schema 1, if either controller file exists, restore a missing PR caller only with `--controller` and a reviewed report policy.
-For a [schema 2 host](downstream.md#prepare-a-host-only-controller), omit `--controller`. Generate the verifier first. Use preview for restoration. This CLI does not generate or validate host policy. A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
+If either controller file exists, restore a missing PR caller with a reviewed report policy and the matching option.
+Use `--automerge` for schema 3 or `--controller` for schema 1.
+For a [schema 2 host](downstream.md#prepare-a-host-only-controller), omit both options. Generate the verifier first. Use preview for restoration. This CLI does not generate or validate host policy. A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
 
 ### Changed Python tests
 
@@ -1359,7 +1367,8 @@ The protected limits can be lower. A pending attempt blocks authorization. A cha
 | `ordinary` | `merge` only, conditional on the verified head and current evidence. |
 | `managed` | `prepare` uploads Git objects. `push` creates a branch. `create` opens the PR. `update` permits a guarded branch refresh. `merge` permits protected integration. |
 
-In the private issue TOML, `autonomous` (boolean, default `false`) opts a linked GitHub App into [maintainer authorization](github-delivery.md#link-issue-delivery). `authorization_label` defaults to `factory`. A custom label requires that opt-in. These settings do not grant host actions.
+In the private issue TOML, `autonomous` (boolean, default `false`) opts a linked GitHub App into [maintainer authorization](github-delivery.md#link-issue-delivery). `authorization_label` defaults to `factory`. Alternatively, `actions` (boolean, default `false`) selects the [publish-only signed handoff](github-delivery.md#signed-worker-handoff). These modes are mutually exclusive.
+A custom label requires one of these modes. Neither grants host actions.
 
 Both remote switches must say `merge` for any standing write. No permission grants another action.
 [Linked publication preflight](github-delivery.md#preflight-and-registration) requires App Contents write even when the local action is `create`. This does not grant `push`.
@@ -1608,6 +1617,7 @@ Use `factory status`, `factory inspect` and `factory metrics` to read private ev
 | `factory onboard --disable-issues` | `false` |
 | `factory onboard --github-ci` | `false` |
 | `factory onboard --controller` | `false` |
+| `factory onboard --automerge` | `false` |
 | `factory onboard --check` | `false` |
 | `factory onboard --factorylight-sha` | `null` |
 | `factory onboard --base` | `null` |

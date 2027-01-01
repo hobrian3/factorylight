@@ -14,8 +14,8 @@
 
 </div>
 
-FactoryLight helps developers check local edits and coding-agent patches against rules they control.
-Keep your editor, agent and CI. Inspect the saved patch and reproduce its checks before deciding what to ship.
+FactoryLight checks pull requests against rules from the protected base branch. Keep your existing CI, editor and coding agent.
+Start with read-only GitHub Actions or check a local patch and replay the evidence offline.
 
 <a id="who-is-it-for"></a>
 <a id="from-requirements-to-verified-software"></a>
@@ -35,12 +35,13 @@ Choose **one** path. None requires a model account, GitHub App or issue worker.
 
 | Start here | First action | Result to inspect |
 | --- | --- | --- |
+| [Add read-only GitHub Actions](docs/downstream.md#start-with-read-only-verification) | Preview the caller with `factory onboard --repo . --github-ci`. | After owner approval, check the proposed merge against protected base data alongside existing CI. |
+| [Assess automatic merging](docs/downstream.md#report-with-the-built-in-token) (unpublished candidate) | After publication, preview with `factory onboard --repo . --github-ci --automerge --factorylight-sha "$PIN"`. | Inspect decisions with the built-in `GITHUB_TOKEN`. No separate App key or local worker. |
 | [Try disposable shipping](docs/getting-started.md) | Prepare two Docker images and create a temporary Git repository. | See the project pass and the independent check fail. Fix the threshold and replay the saved failure offline. |
 | [Check one rule in your repository](docs/onboarding.md) | Preview metadata with `factory onboard --repo .`. Choose one boundary case outside the checkout. | Compare project checks and independent acceptance for the same local edits in separate runs. |
-| [Add read-only GitHub Actions](docs/downstream.md#start-with-read-only-verification) | Preview the caller with `factory onboard --repo . --github-ci`. | After owner approval, check the proposed merge against protected base data alongside existing CI. |
 
 Local verification uses Docker and saves private evidence. It needs no GitHub login and does not publish.
-The hosted job uses Docker on a GitHub-hosted Linux runner with `contents: read`. Actions usage can incur costs.
+The hosted PR verifier uses Docker on a GitHub-hosted Linux runner with `contents: read`. Actions usage can incur costs.
 The job accepts only a data profile and JSON cases, not a local verification profile.
 
 <a id="quickstart"></a>
@@ -113,7 +114,7 @@ A passing check grants no permission. Your team owns deployment and rollback.
 - [Task scope](docs/reference.md#task-inputs), [parallel execution](docs/reference.md#parallel-execution) and [review options](docs/reference.md#review-options). Agent review does not replace independent verification.
 - [Issue delivery](docs/github-delivery.md#choose-an-automation-level) needs private policy and GitHub access. Live agents can disclose context and incur costs. Authorize execution, PR creation, refresh and merging separately.
 - Use the [Linux repository manager](docs/github-delivery.md#linux-repository-manager) only for persistent supervision. Keep each repository’s policy and state separate. Live coding roles need their approved runtime or credentials.
-- The optional [ordinary PR controller](docs/downstream-pilot.md) needs separate policy, App credentials and live qualification. Start in report mode.
+- [Actions reconciliation](docs/downstream-pilot.md#built-in-token-pilot) defaults to reports. Only a protected version 3 merge policy and `FACTORYLIGHT_MODE=merge` together can authorize eligible merges. Live qualification remains open. The legacy App controller is a separate option.
 
 ### Inspect results and maintain a project
 

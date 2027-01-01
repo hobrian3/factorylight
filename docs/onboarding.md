@@ -1,5 +1,7 @@
 # Adopt FactoryLight in an existing repository
 
+For pull requests, start with [GitHub Actions](downstream.md). The steps below cover local checks.
+
 Choose one rule that your project must enforce. Write down a boundary input and the expected result before you edit the code.
 For example, a shipping fee applies at `$49.99` but not at `$50`. Keep those cases outside the editable checkout.
 
@@ -150,7 +152,13 @@ Commands-only external profiles provide development feedback, not independent fu
 A reviewer must approve the specification, cases, boundaries and regression cases separately.
 For ordinary PR CI, commit a separate approved data-only `.factory/ci.toml` and JSON fixture.
 That restricted CI format is not a substitute for the full local profile.
-Follow [ordinary PR verification](downstream.md), not the controller pilot, for that next step.
+Preview [ordinary PR verification](downstream.md#start-with-read-only-verification) with `factory onboard --repo . --github-ci` at the Git root.
+Skip local project setup for Actions alone. Retain native CI and verify a pass and an intentional failure.
+
+For merge reports, the unpublished candidate adds [built-in Actions](downstream.md#report-with-the-built-in-token).
+Use `--github-ci --automerge --factorylight-sha "$PIN"` only with a matching CLI and reviewed upstream commit.
+The default report needs no App secret. The legacy `--controller` selects a different policy.
+Do not activate writes without the [separate pilot](downstream-pilot.md#built-in-token-pilot).
 
 ## Match the repository to supported checks
 

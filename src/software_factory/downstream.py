@@ -48,7 +48,9 @@ class Context:
     app_slug: str
 
     @classmethod
-    def runner(cls, env):
+    def runner(cls, env, *, builtin=False):
+        job = env["FACTORYLIGHT_MODE"] if builtin else "reconcile"
+        slug = "github-actions" if builtin else env["FACTORYLIGHT_APP_SLUG"]
         repo, ref = env["GITHUB_REPOSITORY"], env["GITHUB_REF"]
         pin = sha(env["FACTORYLIGHT_PIN"])
         require(
@@ -57,13 +59,15 @@ class Context:
             and env["GITHUB_EVENT_NAME"]
             in ("workflow_run", "workflow_dispatch", "schedule")
             and env["GITHUB_WORKFLOW_REF"] == f"{repo}/{RECONCILE}@{ref}"
-            and env["GITHUB_JOB"] == "reconcile"
+            and env["GITHUB_JOB"] == job
             and env["FACTORYLIGHT_MODE"] in ("report", "merge")
-            and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", env["FACTORYLIGHT_APP_SLUG"])
+            and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,99}", slug)
             and env["GITHUB_RUN_ATTEMPT"] == "1"
             and env["FACTORYLIGHT_ACTION_REF"] == pin
             and env["FACTORYLIGHT_ACTION_REPOSITORY"] == "hobrian3/factorylight"
-            and env["GH_TOKEN"].startswith("ghs_"),
+            and env["FACTORYLIGHT_JOB_TOKEN" if builtin else "GH_TOKEN"].startswith(
+                "ghs_"
+            ),
             "Require the pinned controller and a repository installation token",
         )
         return cls(
@@ -72,9 +76,9 @@ class Context:
             pin,
             env["FACTORYLIGHT_MODE"],
             ref,
-            sha(env["GITHUB_WORKFLOW_SHA"]),
+            sha(env["FACTORYLIGHT_WORKFLOW_SHA" if builtin else "GITHUB_WORKFLOW_SHA"]),
             number(int(env["GITHUB_RUN_NUMBER"])),
-            env["FACTORYLIGHT_APP_SLUG"],
+            slug,
         )
 
 
@@ -335,7 +339,7 @@ def open_pr(api, n, policy, base, record, *, managed=False, refreshing=False):
             "human_review",
             "ownership",
         )
-    if policy.version == 2 and not managed:
+    if policy.version in (2, 3) and not managed:
         require(
             not any(re.match(r"factory(?:light)?\b", label) for label in labels)
             and not pr["title"].casefold().startswith("verified factory change")
@@ -343,6 +347,20 @@ def open_pr(api, n, policy, base, record, *, managed=False, refreshing=False):
             "Reserved Factory delivery marker",
             "human_review",
             "ownership",
+        )
+    if policy.version == 3:
+        author = pr["user"]
+        require(
+            ("managed" if managed else "ordinary") in policy.sources
+            and (
+                number(author["id"]) == policy.worker_author_id
+                if managed
+                else author["type"] == "User"
+                and number(author["id"]) in policy.trusted_authors
+                and author["id"] != policy.worker_author_id
+            ),
+            "Review unapproved source or author",
+            "human_review",
         )
     if refreshing and managed:
         return pr
@@ -457,7 +475,7 @@ def _landed(api, branch, landed, reply):
     )
 
 
-def confirm(api, n, record, tree, reply):
+def confirm(api, n, record, tree, reply, *, actor_id=None):
     pr = api.get(f"pulls/{n}")
     landed = sha(pr["merge_commit_sha"])
     commit = api.get("git/commits/" + landed)
@@ -465,6 +483,7 @@ def confirm(api, n, record, tree, reply):
         pr["number"] == n
         and pr["merged"] is True
         and expected_merger(api.context, pr["merged_by"])
+        and (actor_id is None or pr["merged_by"]["id"] == actor_id)
         and pr["state"] == "closed"
         and pr["head"]["sha"] == record["head"]
         and pr["base"]["repo"]["id"] == api.context.repository_id
@@ -612,6 +631,10 @@ def hosted_sweep(api, event):
 
 
 def main():
+    if os.environ.get("FACTORYLIGHT_BUILTIN") == "true":
+        from .actions_controller import main as builtin
+
+        return builtin()
     started = time.monotonic()
     api = None
     try:

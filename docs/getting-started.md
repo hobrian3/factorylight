@@ -5,6 +5,11 @@ You will inspect a failed check, correct the code and replay the saved failure o
 You will also see why passing project tests does not prove independent acceptance.
 Use [repository onboarding](onboarding.md) for an existing project instead.
 
+**Checking pull requests instead?** Start with [read-only GitHub Actions](downstream.md#start-with-read-only-verification).
+Preview the caller with `factory onboard --repo . --github-ci` in a committed repository.
+The hosted verifier needs separate protected JSON cases. It cannot use this tutorial's local profile.
+The unpublished [built-in token option](downstream.md#report-with-the-built-in-token) adds merge reports without an issue worker or App key.
+
 ## 1. Install and prepare the check image
 
 Use a POSIX shell, Git with a commit identity, Python 3.12+, uv and a local Linux Docker daemon.

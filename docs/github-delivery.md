@@ -5,7 +5,8 @@ and [preview the next cycle](#daily-operation). Execution, publication and
 [protected merging](#protected-merging) are off by default. For a blocked
 delivery, see [pause and recovery](#pause-and-recovery).
 For installation and private settings ownership, start with [repository onboarding](onboarding.md).
-For ordinary PR CI without issues or agents, use [the downstream guide](downstream.md).
+For ordinary PRs, start with [GitHub Actions](downstream.md). Skip issue setup, App credentials and local services.
+The unpublished [built-in token option](downstream.md#report-with-the-built-in-token) adds merge reports. Only worker PRs need a [signed handoff](#signed-worker-handoff) on this path.
 
 ## Choose an automation level
 
@@ -19,7 +20,7 @@ No row grants an external write or a paid call without operator approval.
 | 1. Local verification | Local source read, private evidence write, trusted Docker | None | One-shot `factory verify`, no queue worker | Approved profile, images, doctor and synthetic pass/fail | Inspect JSON and environment. Correct the cause before repeating. |
 | 2. Ordinary PR verification | Actions `contents: read`, no App key | None | GitHub-hosted job, no local worker | Reviewed base cases and pinned caller. Observe pass/fail before requiring the check. | Keep native CI. Inspect exact run and check identities. |
 | 3. Issue inbox and draft preview | Metadata, Issues and discovery reads through existing GitHub CLI authentication | None, including `--suggest-tests` | One-shot sync or foreground read-only watcher | Confirm target and cached issue revision | Failed polling retains old data. Do not treat it as current approval. |
-| 4. Controller report | Dedicated single-repository read-only App, restricted environment | None | GitHub reconciliation workflow, no local worker | Separate [report pilot](downstream-pilot.md), token scope and mode readback | Keep merge disabled. Resolve missing evidence and uncertain prior operations. |
+| 4. Controller report | Read-only `GITHUB_TOKEN` (candidate) or dedicated read-only App in a restricted environment (legacy) | None | GitHub reconciliation workflow, no local worker | Separate [report pilot](downstream-pilot.md), token scope and mode readback | Keep merge disabled. Resolve missing evidence and uncertain prior operations. |
 | 5. Local issue execution | Fresh issue reads, explicit private `execute` grant. Keep `publish` and `merge` false. | Approved planner, implementer and independent reviewer | Dedicated local runner and queue worker, one writer per target | Review issue revision, external acceptance, provider authentication and budget | Stop polling. Inspect run and receipts before any retry. |
 | 6. Issue-to-PR publication | Separate publication grant, Contents and Pull requests write | Execution and review roles as configured | Same private runner and state home | Approve repository, target and reviewed revision for each external action | Reconcile uncertain publication. Never repeat a possible write. |
 | 7. Stale evidence or PR refresh | Separate `revalidate_stale` or `refresh_stale` grant before reservation. Refresh also needs publication authority. | Recheck uses none. PR refresh adds one reviewer session. | Existing issue runner, one reserved attempt | Review [recheck](#stale-base-recheck) versus [refresh](#stale-pr-refresh), original receipts and strict protection | Recheck stays held. Conflicts, changed evidence and uncertain updates require human inspection. |
@@ -37,8 +38,8 @@ Dry runs refresh GitHub reads. They do not call models or prove provider availab
 
 For ordinary PR CI, stop at level 2 and follow [read-only verification](downstream.md#start-with-read-only-verification).
 To test controller decisions, obtain approval for a disposable repository and follow the [separate pilot](downstream-pilot.md).
-Use synthetic cases, read-only App grants and a restricted environment.
-Keep policy and repository mode at `report` during the initial observation.
+Use synthetic cases. Leave `FACTORYLIGHT_MODE` unset for the built-in report job. Keep the protected policy in `report`.
+Only the legacy App path needs read-only App grants, a restricted environment and an explicit `report` variable.
 Compare decisions against independent human judgments. Record gaps without enabling writes.
 The App permission and environment checks remain unqualified until that live trial succeeds.
 
@@ -145,6 +146,29 @@ protection. Grant no bypass. Check enterprise support before enabling writes.
 is available on public repositories with GitHub Free. Private repositories
 require Pro, Team or Enterprise. If protection cannot be enforced or inspected,
 keep automatic merging disabled.
+
+## Signed worker handoff
+
+**Optional, unpublished and not live-qualified.** Use this only when an issue worker publishes a PR and version 3 Actions owns merge decisions.
+Never register a host PR manager for the same target. Never give the signing key to Actions or the agent.
+
+1. Configure the [issue manager](#linux-repository-manager) with separate [action grants](reference.md#manager-action-grants).
+   Set `actions = true`, `execute = true` and `publish = true` in the private issue policy.
+   Keep `autonomous`, `merge`, `refresh_stale` and `revalidate_stale` false. Do not select refresh or merge decisions.
+   Set `maintainers` to trusted GitHub User logins. Require their current authorization label event after the last issue edit.
+2. In the protected version 3 policy, add `"managed"` to `sources` for worker deliveries.
+   Pin `worker_author_id` to the dedicated publisher's numeric GitHub ID. Never include it in ordinary `trusted_authors`.
+   Pin `worker_public_key` as an RSA public key in PEM format.
+   Match `worker_maintainers` to the exact trusted logins and `worker_label` to `authorization_label` (default `factory`).
+   Keep ordinary `trusted_authors` numeric. A login does not replace a user ID.
+3. After confirmed publication, review the saved run and issue receipt. Use the offline Python interface `software_factory.actions_handoff.export(out, run_id, private_key)` with OpenSSL.
+   Supply the private state directory and signing key as absolute `Path` values. Keep the key outside Git and run state.
+   The exporter returns a comment body. It does not post it. The encoded record is public to repository readers.
+4. After separate approval, post the returned `factorylight-actions-v1:` body unchanged as one PR comment.
+   Check the report against the issue revision, actor, label, PR, run, candidate, tree, head and base.
+   Missing or duplicate receipts, changed revisions and stale authorization block the handoff. Stop for review rather than retrying publication.
+
+The signature proves neither current CI success nor merge authority. Apply the [same protection and recovery checks](downstream-pilot.md#built-in-token-pilot).
 
 ## Linux repository manager
 

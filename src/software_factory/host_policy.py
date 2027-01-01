@@ -14,6 +14,7 @@ from .downstream_onboard import (
     POLICY,
     RECONCILE,
     VERIFY,
+    _reviewed_workflow,
     profile_error,
     render,
 )
@@ -124,7 +125,7 @@ def scope(policy, paths, lines):
         )
 
 
-def _controls(api, base, policy, raw):
+def _controls(api, base, policy, raw, *, reconcile=None):
     expected = render(api.context.pin, policy.base)[VERIFY]
     require(
         downstream.content(api, VERIFY, base) == expected,
@@ -132,6 +133,8 @@ def _controls(api, base, policy, raw):
         code="controls",
     )
     files = {POLICY: raw, VERIFY: expected}
+    if reconcile is not None:
+        files[RECONCILE] = reconcile
     tree = downstream_policy._tree(api.get, base)
     workflows = {
         path
@@ -140,7 +143,12 @@ def _controls(api, base, policy, raw):
         and path.casefold().endswith((".yaml", ".yml"))
     }
     require(
-        workflows == {VERIFY, *policy.native_workflows},
+        workflows
+        == {
+            VERIFY,
+            *policy.native_workflows,
+            *({RECONCILE} if reconcile is not None else set()),
+        },
         "Remove competing or unreviewed workflows",
         code="ownership",
     )
@@ -148,7 +156,11 @@ def _controls(api, base, policy, raw):
         data = downstream.content(api, path, base)
         require(
             hashlib.sha256(data).hexdigest() == approved
-            and not _COMPETING.search(data),
+            and not _COMPETING.search(data)
+            and (
+                reconcile is None
+                or _reviewed_workflow(path, data, policy.native_workflows)
+            ),
             "Review native CI bytes and competing merge authority",
             code="ownership",
         )

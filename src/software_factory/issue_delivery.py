@@ -105,6 +105,7 @@ class Grant(Model):
     maintenance_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     maintainers: list[Text] = []
     autonomous: bool = False
+    actions: bool = Field(False, strict=True)
     authorization_label: str = Field(
         default=issue_intake.LABEL, pattern=r"^[a-z0-9][a-z0-9_.:-]{0,49}$"
     )
@@ -170,7 +171,17 @@ class Grant(Model):
 
     @model_validator(mode="after")
     def exclusive_model(self):
-        if self.autonomous:
+        if self.actions and (
+            self.autonomous
+            or not self.execute
+            or not self.publish
+            or self.merge
+            or self.refresh_stale
+            or self.revalidate_stale
+            or set(self.decision_actions).intersection({"refresh", "merge"})
+        ):
+            raise ValueError("Actions requires a publish-only issue worker")
+        if self.autonomous or self.actions:
             if (
                 self.host != "github.com"
                 or not self.maintainers
@@ -184,7 +195,9 @@ class Grant(Model):
                     "Autonomous intake requires trusted GitHub users and a non-hold label"
                 )
         elif self.authorization_label != issue_intake.LABEL:
-            raise ValueError("Custom authorization labels require autonomous intake")
+            raise ValueError(
+                "Custom authorization labels require autonomous intake or Actions"
+            )
         if (self.default_template is None) == (self.verification is None):
             raise ValueError("Select exactly one of verification or default_template")
         if self.default_template is not None and (
@@ -675,9 +688,47 @@ def autonomous_issue(p, request) -> bool:
     return True
 
 
+def manual_merge(issue):
+    return bool(
+        re.search(
+            r"\b(?:manual\s+merg(?:e|ing)|merge\s+manually)\b",
+            issue["title"] + "\n" + (issue["body"] or "")[:12000],
+            re.I,
+        )
+    )
+
+
+def actions_owner(p):
+    import sqlite3
+
+    from . import manager
+
+    registry = manager.database()
+    if registry.exists():
+        manager.private(registry.parent)
+        manager.private(registry)
+        with closing(sqlite3.connect(registry.as_uri() + "?mode=ro", uri=True)) as db:
+            require(
+                not db.execute(
+                    "SELECT 1 FROM pr_targets WHERE target=? OR repository_id=?",
+                    (p.target, p.repository_id),
+                ).fetchone(),
+                "Actions conflicts with a host PR registration",
+            )
+
+
 def validate(repo, path, out, p, d, *, writing=False):
-    autonomous = getattr(p, "autonomous", False)
-    if autonomous:
+    actions = getattr(p, "actions", False)
+    autonomous = getattr(p, "autonomous", False) or actions
+    if actions:
+        from .manager_control import managed
+
+        actions_owner(p)
+        require(
+            not writing or managed(),
+            "Actions publication requires manager action grants",
+        )
+    elif autonomous:
         linked_app(p)
     require(
         not updates.offline() and same_grant(repo, path, out, p, d),
@@ -741,7 +792,10 @@ def validate(repo, path, out, p, d, *, writing=False):
             maintainer in p.maintainers, f"Maintainer must reapply {label} after edits"
         )
     require(same_grant(repo, path, out, p, d), "Policy changed during validation")
-    return dict(title=issue["title"], body=(issue.get("body") or "")[:12000])
+    result = dict(title=issue["title"], body=(issue.get("body") or "")[:12000])
+    if actions:
+        result["actor"] = maintainer
+    return result
 
 
 def role_fields(roles):
@@ -858,7 +912,7 @@ def recheck(run):
         "execute",
         path=Path(guard["path"]),
     )
-    if getattr(current, "autonomous", False):
+    if getattr(current, "autonomous", False) or getattr(current, "actions", False):
         validate(Path(guard["repo"]), Path(guard["path"]), run.path.parent, current, d)
     if roles.uses_piccolo:
         require(
@@ -1377,7 +1431,10 @@ def _integrate(db, out, repo, path, p, key):
     preflight_phase = d["phase"] if d["pr"] and managed() else None
     try:
         require(
-            r["base_commit"] == d["base"] and r["intake"] == list(key),
+            r["base_commit"] == d["base"]
+            and r["intake"] == list(key)
+            and bool((r.get("issue_grant") or {}).get("actions_policy"))
+            == getattr(p, "actions", False),
             "Delivery binding mismatch",
         )
         roles = check_roles(p, d, r)
@@ -1460,6 +1517,43 @@ def _integrate(db, out, repo, path, p, key):
         )
         pr = github.api(prefix + str(d["pr"]), host=p.host)
         check_pr_identity(p, d, pr, request)
+        if getattr(p, "actions", False):
+            if pr["merged"] is True:
+                landed = pr["merge_commit_sha"]
+                require(
+                    pr["state"] == "closed" and re.fullmatch("[a-f0-9]{40}", landed),
+                    "Missing closed PR or merge commit",
+                )
+                merge = github.api(
+                    f"repos/{p.target}/git/commits/{landed}", host=p.host
+                )
+                require(
+                    merge["sha"] == landed
+                    and merge["tree"]["sha"] == request["tree"]
+                    and [parent["sha"] for parent in merge["parents"]]
+                    == [d["base"], d["head"]],
+                    "Reconcile the observed merge against the reviewed base and head",
+                )
+                save(
+                    db,
+                    key,
+                    "merged",
+                    "Observed merge. Actor not attributed",
+                    merged=landed,
+                )
+                return
+            require(
+                pr["state"] == "open"
+                and pr["merged"] is False
+                and pr["draft"] is False
+                and pr["auto_merge"] is None
+                and pr["base"]["sha"] == d["base"],
+                "Actions handoff requires the original open PR",
+            )
+            if manual_merge(authorize()):
+                raise Pending("Manual merge required")
+            save(db, key, "published", "Export a signed Actions handoff for this PR")
+            return
         if pr["merged"] is True:
             if managed_grants.enrolled(p.target):
                 require(
@@ -1487,17 +1581,7 @@ def _integrate(db, out, repo, path, p, key):
             "Uncertain merge. Inspect GitHub before reconciliation",
         )
         issue = authorize()
-        if managed() and (
-            not p.merge
-            or (
-                issue
-                and re.search(
-                    r"\b(?:manual\s+merg(?:e|ing)|merge\s+manually)\b",
-                    issue["title"] + "\n" + issue["body"],
-                    re.I,
-                )
-            )
-        ):
+        if managed() and (not p.merge or (issue and manual_merge(issue))):
             raise Pending("Manual merge required")
         ordinary_paths(p, changes)
         protection = merge_checks(
@@ -1632,7 +1716,9 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
     out = observations.home().resolve()
     path = path.absolute()
     p, initial_signature, *_ = load(repo, path, out)
-    if p.autonomous:
+    if p.actions:
+        actions_owner(p)
+    elif p.autonomous:
         linked_app(p)
     if slots is not None:
         manager_control.check_active()
@@ -1660,7 +1746,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
             == (p.repository_id, p.base),
             "Renew repository approval",
         )
-        if p.autonomous:
+        if p.autonomous or p.actions:
             issue_intake.sync_inbox(db, p.host, p.target, label=p.authorization_label)
         else:
             issue_intake.sync_inbox(db, p.host, p.target)
@@ -1780,7 +1866,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
                 manager_control.check_active()
                 if not manager_control.available():
                     continue
-            if p.autonomous:
+            if p.autonomous or p.actions:
                 try:
                     validate(repo, path, out, p, claim)
                 except Hold:
@@ -1815,7 +1901,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
                             paths=supplied.paths,
                         )
                     else:
-                        if p.autonomous:
+                        if p.autonomous or p.actions:
                             issue = validate(repo, path, out, p, d)
                         proposed = plan(
                             p,
@@ -1844,7 +1930,20 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
                         )
                     count -= released.rowcount
                     continue
-                validate(repo, path, out, p, d)
+                current_issue = validate(repo, path, out, p, d)
+                handoff = {}
+                if p.actions:
+                    raw = github.read_private(path)
+                    require(
+                        Grant.model_validate(tomllib.loads(raw)) == p, "Grant changed"
+                    )
+                    handoff = dict(
+                        actions_policy=hashlib.sha256(raw.encode()).hexdigest(),
+                        actor=current_issue["actor"],
+                        manual_merge=manual_merge(current_issue),
+                        revision=d["revision"],
+                        number=d["number"],
+                    )
                 enqueue(
                     db,
                     out,
@@ -1861,6 +1960,7 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
                         checkout=p.checkout,
                         path=str(path),
                         digest=signature,
+                        **handoff,
                     ),
                 )
             except (Pending, Unavailable) as exc:

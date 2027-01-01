@@ -8,6 +8,18 @@ The preview needs no Docker or GitHub credentials. The hosted job needs Docker a
 The [separate qualification pilot](downstream-pilot.md) covers GitHub enforcement and the optional controller.
 A green job alone never grants merge permission. No live downstream qualification is claimed here.
 
+```text
+PR → FactoryLight PR (read only) → proposed merge tested against protected base cases
+                                 + existing required CI and reviews
+                                        ↓ GitHub evidence, not PR artifacts
+protected default branch → FactoryLight reconciliation (optional, version 3)
+                             ├─ report job → decisions and missing evidence
+                             └─ merge job → policy and current evidence → guarded request or hold
+```
+
+Choose [verification alone](#start-with-read-only-verification) or [built-in token reports](#report-with-the-built-in-token).
+The [legacy App](#evaluate-merging-without-granting-it) and [host manager](#prepare-a-host-only-controller) are alternatives, not prerequisites.
+
 ## Start with read-only verification
 
 Run the commands below from the target repository's Git root with a committed baseline.
@@ -32,7 +44,8 @@ Hosted rollout and required-check changes need separate repository-owner approva
 factory onboard --repo . --github-ci
 ```
 
-4. [Confirm the published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin).
+4. For the unpublished Actions option, continue at [built-in token setup](#report-with-the-built-in-token) instead of using this historical pin.
+   For verification alone, [confirm the published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin).
    Installing the [v0.23.0 CLI](onboarding.md#installation) does not replace this reviewed workflow pin.
    Replace `main` below if necessary. Review the generated diff before adoption.
 
@@ -58,21 +71,94 @@ documentation and external evidence are **not assessed** by this acceptance job.
 Keep any mandatory assurance in independently protected, uniquely named CI.
 Do not grant automation if semantic risk or missing evidence requires judgment.
 
+## Report with the built-in token
+
+**Unpublished v0.25.0 candidate.** `--automerge` generates a report-first controller, not permission to merge.
+Use a personal GitHub.com repository with strict classic protection and only GitHub Actions as the required check provider.
+Keep other protections and use manual merging if the repository is incompatible. Complete steps 1–3 above. Check that the matching trusted CLI lists `--automerge` in `factory onboard --help`.
+Do not use historical verifier or App pins for this controller.
+
+1. Wait for publication. In a separate reviewed `hobrian3/factorylight` checkout, confirm the exact commit against the [release record](downstream-pilot.md#verify-the-published-pin).
+   Inspect the reusable verifier, `.github/actions/reconcile` and dependencies. Only then capture the pin there:
+
+```sh
+PIN=$(git rev-parse HEAD)
+```
+
+2. Return to the downstream Git root in the same shell. Never derive `PIN` from the downstream checkout.
+   Replace `main` with the protected default branch. Preview without GitHub access:
+
+```sh
+factory onboard --repo . --github-ci --automerge --base main --factorylight-sha "$PIN"
+```
+
+3. Inspect `preview`, `diff` and `possible_ambiguous_workflows`. The diff contains only missing files.
+   If native CI exists, copy the report policy from `preview` to `.factory/merge.toml` in a clean staging copy.
+   Replace the empty mappings as described below. Review all other workflows. Do not remove native CI to pass the scan.
+4. Create missing controls and check them locally. A passing check does not establish remote readiness.
+
+```sh
+factory onboard --repo . --github-ci --automerge --base main --factorylight-sha "$PIN" --write
+factory onboard --repo . --github-ci --automerge --base main --factorylight-sha "$PIN" --check
+```
+
+5. Review these controls together. Protect changes to all three, the data profile, cases and native CI.
+
+| Generated path | What to verify |
+| --- | --- |
+| `.github/workflows/factorylight-pr.yml` | **FactoryLight PR** calls `verify-downstream.yml` at the pin with `contents: read`. |
+| `.github/workflows/factorylight-reconcile.yml` | **FactoryLight reconciliation** calls the pinned `reconcile` action with `builtin: 'true'` and `github.token`. No App key, environment or PR checkout. |
+| `.factory/merge.toml` | `version = 3`, `controller = "actions"`, `sources = ["ordinary"]`, `mode = "report"`. Both IDs start at zero. No trusted authors or confirmations. |
+
+Reconciliation listens for completed **FactoryLight PR** runs, scheduled runs at minutes 17 and 47 UTC and manual dispatch.
+It serializes runs per repository without cancelling an active run. Both jobs require the default branch and attempt 1.
+Each job uses `ubuntu-24.04` with a ten-minute timeout. Workflow permissions start empty.
+The `report` job reads actions, checks, contents, pull requests, statuses and issues. It runs when `vars.FACTORYLIGHT_MODE != 'merge'`, including when unset.
+The `merge` job runs when `vars.FACTORYLIGHT_MODE == 'merge'`. It requests writes to contents and statuses, with the other four grants unchanged.
+**The variable selects token permissions before the action reads policy.** Leave it unset or at `report` during qualification.
+
+### Review the protected policy
+
+Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. Record independent evidence for each setting:
+
+- Compare the hosted report's discovered `repository_id` and `workflow_id` with GitHub. Pin both numeric IDs, the exact acceptance check and its provider.
+  Use the **FactoryLight PR** workflow ID, not a run ID or the reconciliation workflow ID.
+- Populate `trusted_authors` with explicitly trusted numeric GitHub User IDs, not names, teams or App IDs.
+  Replace `auto_paths = ["docs/guide.md"]` with exact reviewed paths, not globs. Retain manual exclusions and hold labels.
+  The generated limits are four files and 120 changed lines. Reserve excluded PR numbers in `reserved_prs`.
+  Keep `hold` and `factory-hold`. Review ordinary PRs with Factory delivery markers manually.
+- Map up to 16 other workflow paths to the lowercase SHA-256 of their reviewed bytes in `native_workflows`.
+  Map every required native Actions check name to its exact workflow path in `native_checks` (up to 64 entries). Use the observed name, including any matrix suffix.
+  Keep the FactoryLight callers out of these maps. Missing or ambiguous provenance requires manual review.
+- Set `ownership_confirmed = true` only after removing competing merge owners. The [signed worker handoff](github-delivery.md#signed-worker-handoff) is optional and separate.
+- Set `followup_confirmed = true` only after proving how required post-merge checks run on the actual merged commit.
+  A token merge can suppress `push` and PR `closed` workflows. If required follow-up cannot run, keep reports only.
+
+Only after qualification and approval, review `mode = "merge"` on the protected base. Set the repository variable `FACTORYLIGHT_MODE=merge` last.
+Both controls and current eligibility evidence are necessary. The active reconciliation caller must match the template on the current protected default branch.
+This is not GitHub native auto-merge enrollment.
+
+Before a merge request, the controller reserves the PR head with a durable commit status `factorylight/attempt-<PR>`.
+Do not require that status in branch protection. A reservation does not prove a merge. Never retry the reserved head, even after interruption.
+If the result is unknown, investigate GitHub state before considering a new, independently verified head.
+To revoke, [disable reconciliation and inspect outstanding requests](downstream-pilot.md#disable-and-recover). Changing the variable alone is insufficient.
+
 ### Offline command contract
 
 ```text
-factory onboard --repo PATH --github-ci [--controller] [--base BRANCH]
+factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRANCH]
     [--factorylight-sha PIN] [--write | --check]
 ```
 
 | Option or result | Contract |
 | --- | --- |
 | `--github-ci` alone | Print a JSON preview of the PR caller. No GitHub authentication or remote write occurs. |
-| `--factorylight-sha PIN` | Require a full nonzero 40-character lowercase commit ID. Without it, preview contains a placeholder. |
+| `--factorylight-sha PIN` | Require a full nonzero 40-character lowercase commit ID. Without it, only non-`--automerge` previews can use a placeholder. |
 | `--base BRANCH` | Default `main`. Set the policy base. It does not select a branch or discover the remote default. |
 | `--write` | Require the pin. Create missing files only. Preserve matching callers and valid custom policies with the same base and pin. |
 | `--check` | Write nothing. Compare caller bytes and validate local profile inputs. Require the pin for a passing result. |
-| `--controller` | Also select the reconciliation caller and merge policy. A new policy starts in `report`, with workflow ID `0` and ownership false. |
+| `--automerge` | Select built-in token reconciliation and version 3 policy. Require the pin even for preview. Reject `--controller`. |
+| `--controller` | Legacy App only. Also select the reconciliation caller and merge policy. A new policy starts in `report`, with workflow ID `0` and ownership false. |
 | Preview or successful creation | Exit 0 even if `local_ok` is false. Read the report before proceeding. |
 | Check | Exit 0 for local consistency. Exit 2 for discrepancies. |
 | Invalid options or conflicts | Exit 2. `--write` and `--check` cannot be combined. |
@@ -89,14 +175,14 @@ Inspect `files`, `profile`, `local_ok`, `possible_ambiguous_workflows` and `roll
 `remote` reports unknown permissions, pin availability, workflow identity, protection and rollout readiness.
 The CLI inspects local files. It never runs acceptance or proves a hosted workflow works.
 The ambiguity scan flags detected mergers, contents writes and FactoryLight references in other workflows.
-Only exact audited read-only workflow bytes bypass that scan.
+Legacy exceptions for audited read-only workflows do not apply to `--automerge`. It also flags detected status or check writers.
 Unknown actions and external integrations still need human inspection.
 
 Use a clean checkout with exclusive access and a filesystem that supports hard links.
 The CLI stages missing files before creating their final names without overwriting files.
 Installation and rollback are not atomic. Inspect remaining files after an error or interruption.
 Repeating the same command preserves matching files. Never erase custom restrictions to make it pass.
-For the Actions controller, a missing PR caller beside a policy requires `--controller` and a reviewed schema 1 report policy.
+Restore missing callers only in report mode. Select `--automerge` for version 3 or `--controller` for version 1.
 For a host policy, use the preview procedure below instead.
 
 ### FactoryLight self-adoption
@@ -137,7 +223,7 @@ If you need only the acceptance check, stop after [read-only verification](#star
 
 1. Obtain owner approval for the [host pilot](downstream-pilot.md#host-pilot). Inventory existing writers and required checks first.
 2. Follow [read-only verification](#start-with-read-only-verification) **before** installing a policy. Use the reviewed verifier pin, not a local version number.
-   Generate only `.github/workflows/factorylight-pr.yml`. Omit `--controller` from `factory onboard`.
+   Generate only `.github/workflows/factorylight-pr.yml`. Omit both `--controller` and `--automerge` from `factory onboard`.
    If a policy already exists, use the [preview and byte comparison](#factorylight-self-adoption) instead of forcing restoration.
    Require regular `100644` base blobs for `.factory/ci.toml` and its JSON fixture in `.factory/`.
    The verifier-only `--check` does not validate schema 2. Never install `factorylight-reconcile.yml` here.
@@ -178,7 +264,7 @@ git show HEAD:.github/workflows/native.yml | sha256sum
 
 ## Evaluate merging without granting it
 
-The remaining controller procedures describe **Actions and schema 1**, not the host manager.
+This section and [Read and recover](#read-and-recover) describe the **legacy App and schema 1**, not built-in token reconciliation or host management.
 
 Use the [separate pilot](downstream-pilot.md) with approval. The controller
 requires classic protection, enforced admins, no bypass, no force pushes,
@@ -291,9 +377,13 @@ an individual workflow. Protect all producers of those checks.
 | Symptom | Safe next step |
 | --- | --- |
 | `--check` exits 2 | Inspect `profile`, `files` and `possible_ambiguous_workflows` in the [local report](reference.md#github-ci-onboarding). Confirm the pin and approved base inputs. |
-| Verification passes but reconciliation skips | Check the default branch and repository variable. An unset mode deliberately skips the job. Do not enable it to test installation. |
+| Verification passes but reconciliation skips | Check the default branch and attempt. An unset mode selects version 3 reports but skips legacy App reconciliation. |
 | A green PR remains blocked | Compare the [run, attempt and check identities](downstream-pilot.md#bind-the-required-check-to-a-real-run). Escalate missing evidence to the maintainer. Never weaken protections. |
 | Merge result unknown | [Disable and recover](downstream-pilot.md#disable-and-recover) immediately. The repository owner must resolve the outcome before another attempt. |
+
+To migrate to version 3, [disable and reconcile](downstream-pilot.md#disable-and-recover) the previous owner first. Pause host registrations and resolve outstanding grants.
+Generate fresh report controls in a disposable copy. Do not change only the policy version or reuse a legacy merge variable.
+Retain the old controls and settings for rollback. Restore them together under review with writes disabled. Requalify before transferring ownership.
 
 The v0.21.0 read-only caller remains compatible. The v0.21.2 controller requires a coordinated pin and template change.
 Published CLI, upstream workflow pin and embedded verifier version are separate identities.
