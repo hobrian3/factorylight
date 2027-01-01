@@ -154,17 +154,19 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
 
     monkeypatch.setattr(controller.Client, "_send", staticmethod(send))
     monkeypatch.setattr(actions_rules, "protection", lambda *args: server.rule)
-    server.routes["pulls?state=open&sort=created&direction=asc"] = [{"number": 1}]
     if case.startswith("dispatch_stale"):
         server.routes[server.branch]["commit"]["sha"] = LANDED
         if case == "dispatch_stale_empty":
-            server.routes["pulls?state=open&sort=created&direction=asc"] = []
+            server.peers.clear()
     code = downstream.main()
     raw = capsys.readouterr().out
     report = summary.read_text()
     assert not server.statuses and not server.writes
     assert "ghs_" not in raw + report and "private diagnostic" not in raw + report
-    outcome = json.loads(raw)[0]["outcome"]
+    row = json.loads(raw)[0]
+    outcome = row["outcome"]
+    if case == "dispatch_stale_empty":
+        assert not server.peers and "pr" not in row
     if case in ("denied", "wrong_job", "missing_token", "other_dispatcher"):
         assert code == 1 and outcome == "blocked"
     elif case.startswith("dispatch_stale"):
