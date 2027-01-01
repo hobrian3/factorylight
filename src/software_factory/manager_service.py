@@ -301,17 +301,29 @@ def _pr_alerts(db):
     with db:
         db.execute("DELETE FROM pr_alert_cursor")
         db.execute("INSERT INTO pr_alert_cursor VALUES(?)", (rows[-1][0],))
-    for _, key, target, details in rows:
+    from .host_pr import attention_key
+
+    seen = set()
+    for _, key, target, details in reversed(rows):
         try:
             item = json.loads(details)
         except (TypeError, ValueError):
             continue
         if not isinstance(item, dict) or type(item.get("pr")) is not int:
             continue
-        if db.execute(
-            "SELECT 1 FROM pr_queue WHERE registration=? AND number=? AND decision=? AND stale=0",
-            (key, item["pr"], details),
-        ).fetchone():
+        identity = (key, item["pr"])
+        if identity in seen:
+            continue
+        seen.add(identity)
+        row = db.execute(
+            "SELECT decision FROM pr_queue WHERE registration=? AND number=? AND stale=0",
+            identity,
+        ).fetchone()
+        try:
+            current = json.loads(row[0]) if row else None
+        except (TypeError, ValueError):
+            continue
+        if isinstance(current, dict) and attention_key(current) == attention_key(item):
             _attention(target, item["pr"], item.get("code"), item.get("owner"))
 
 

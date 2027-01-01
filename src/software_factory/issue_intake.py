@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 import typer
 
@@ -78,7 +79,11 @@ QUERY = """query($owner:String!, $name:String!, $n:Int!){
       totalCount pageInfo{hasNextPage} nodes{
         __typename ... on Node{id}
         ... on LabeledEvent{createdAt actor{login} label{name}}
-        ... on UnlabeledEvent{label{name}}
+        ... on UnlabeledEvent{createdAt label{name}}
+        ... on RenamedTitleEvent{createdAt}
+        ... on ClosedEvent{createdAt}
+        ... on ReopenedEvent{createdAt}
+        ... on TransferredEvent{createdAt}
       }
     }
   }}
@@ -112,11 +117,17 @@ def instant(value):
     return stamp
 
 
-def approval(host, target, issue):
+def approval(host, target, issue, *, label=LABEL, autonomous=False):
     owner, name = target.split("/")
+    # Only a GitHub User can supply a login for autonomous authorization.
+    query = (
+        QUERY.replace("actor{login}", "actor{... on User{login}}")
+        if autonomous
+        else QUERY
+    )
     result = github.api(
         "graphql",
-        dict(query=QUERY, variables=dict(owner=owner, name=name, n=issue["number"])),
+        dict(query=query, variables=dict(owner=owner, name=name, n=issue["number"])),
         host=host,
     )
     try:
@@ -135,18 +146,19 @@ def approval(host, target, issue):
             or live["title"] != issue["title"]
             or live["body"] != body
             or names(complete(live["labels"])) != labels
-            or LABEL not in labels
+            or label not in labels
         ):
             raise ApprovalError("Issue identity or content changed")
         edited = live["lastEditedAt"]
         events = []
         active = None
-        for event in complete(live["timelineItems"]):
+        timeline = complete(live["timelineItems"])
+        for event in timeline:
             kind, key = event["__typename"], event["id"]
             if not isinstance(key, str) or not key:
                 raise ApprovalError("Missing lifecycle identity")
             if kind in ("LabeledEvent", "UnlabeledEvent"):
-                if event["label"]["name"].lower() == LABEL:
+                if event["label"]["name"].lower() == label:
                     active = event if kind == "LabeledEvent" else None
             elif kind not in (
                 "RenamedTitleEvent",
@@ -163,6 +175,13 @@ def approval(host, target, issue):
             raise ApprovalError("Missing label actor")
         applied = instant(active["createdAt"])
         current = edited is None or applied > instant(edited)
+        # Reject ambiguous ordering. Comments are not material events.
+        if autonomous:
+            current = (
+                current
+                and timeline[-1] is active
+                and all(applied > instant(e["createdAt"]) for e in timeline[:-1])
+            )
         evidence = [
             issue["id"],
             live["id"],
@@ -181,11 +200,11 @@ def approval(host, target, issue):
         raise ApprovalError("Incomplete or inconsistent approval evidence") from exc
 
 
-def requests(host, target):
+def requests(host, target, label=LABEL):
     seen = {}
     for page in range(1, 21):
         rows = github.api(
-            f"repos/{target}/issues?state=open&labels={LABEL}&per_page=100&page={page}",
+            f"repos/{target}/issues?state=open&labels={quote(label, safe='')}&per_page=100&page={page}",
             host=host,
         )
         if not isinstance(rows, list) or len(rows) > 100:
@@ -213,7 +232,7 @@ def requests(host, target):
             labels = sorted({f["name"].lower() for f in row["labels"]})
             body = row.get("body") or ""
             if (
-                LABEL not in labels
+                label not in labels
                 or row["title"].lower().startswith("factory improvement ")
                 or "<!-- factory-improvement:" in body.lower()
             ):
@@ -221,7 +240,10 @@ def requests(host, target):
             if row["id"] in seen:
                 raise ValueError("Issue listing changed during pagination. Retry sync")
             try:
-                revision, _ = approval(host, target, row)
+                if label == LABEL:
+                    revision, _ = approval(host, target, row)
+                else:
+                    revision, _ = approval(host, target, row, label=label)
             except ApprovalError:
                 # An incomplete item cannot authorize work. Transport failures
                 # propagate so a failed poll cannot replace the previous inbox.
@@ -241,7 +263,7 @@ def requests(host, target):
     raise ValueError("Issue page limit reached. Existing inbox retained")
 
 
-def sync_inbox(db, host, target):
+def sync_inbox(db, host, target, *, label=LABEL):
     identity = metadata(host, target)
     with db:
         generation = db.execute(
@@ -250,7 +272,7 @@ def sync_inbox(db, host, target):
             RETURNING generation""",
             (host, target),
         ).fetchone()[0]
-    rows = requests(host, target)
+    rows = requests(host, target, label)
     if metadata(host, target) != identity:
         raise ValueError("Repository changed during sync. Existing inbox retained")
     repo_id, base = identity

@@ -32,13 +32,22 @@ def publication_access(target, metadata):
 
 
 def reserve(p, request):
-    from . import host_pr
+    from . import host_pr, issue_delivery
 
     issue = str(request["issue_id"])
+    autonomous = getattr(p, "autonomous", False)
+
+    def current_issue():
+        return issue_delivery.autonomous_issue(p, request)
+
     require(
         p.host == "github.com"
         and os.environ["FACTORY_MANAGER_ID"] == f"{p.host}:{p.repository_id}"
-        and p.approvals.get(issue) == request["revision"]
+        and (
+            current_issue()
+            if autonomous
+            else p.approvals.get(issue) == request["revision"]
+        )
         and set(request["paths"]) <= set(p.scope(issue)[0]),
         "Standing delivery requires a registered, explicitly pinned issue and scope",
     )
@@ -54,6 +63,7 @@ def reserve(p, request):
             request["paths"],
             request["lines"],
             base=request["base"],
+            issue_guard=current_issue if autonomous else None,
             binding=(
                 request["pr"],
                 request["previous"] if action == "update" else request["head"],

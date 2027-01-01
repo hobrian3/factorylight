@@ -19,15 +19,24 @@ flowchart LR
   Service[manager serve] --> Poll[PR polling]
   Service --> Worker[Linked issue worker]
   Worker --> Evidence[Issue approval, execution and review]
-  Evidence --> Publish[Scoped publication]
-  Publish --> Gate
-  Poll --> Gate[Protected v2 policy and current CI proof]
-  Gate --> Ledger[Private grant and SQLite reservation]
+  Evidence --> Scope[Protected v2 inputs and both merge switches]
+  Scope --> Action[Private issue scope and host grant for this action]
+  Action --> Publish[Prepare, push, create or update]
+  Publish --> Receipt[Issue action receipts]
+  Receipt --> Gate
+  Poll --> Gate[Protected v2 inputs, current CI and review proof]
+  Gate --> Permission[Both merge switches and local merge authority]
+  Permission --> Ledger[Durable pending merge reservation]
   Ledger --> PUT[Head-conditional merge]
   PUT --> Confirm[Read back and reconcile]
 ```
 
+Repeat the publication checks before each linked write. A publication receipt is neither a merge reservation nor permission to merge.
+The linked worker must match its own PR evidence before integration. Ordinary PRs skip publication, not the merge checks.
+
 Each standing grant uses one GitHub.com App identity. An explicit GitHub CLI account can instead report on ordinary Markdown changes. The operator pins its login and numeric ID locally and in the protected policy. This credential is not repository-scoped. Fail closed on identity drift. Reject linked delivery, standing grants and remote Git in this mode. Only explicit `--gh-merge` registrations accept an operator approval for one observed documentation PR, head, base and control digest. Consume it atomically with the attempt. Verify the user login and numeric ID instead of a bot receipt. Shared credentials cannot prove which client acted. Keep verifier and protection requirements unchanged. The operator chooses one writer, drains the old writer and attests exclusive ownership. Version 1 does not delegate to a host. Version 2 does not activate the Actions writer. Registration starts paused without a grant. An ordinary polling lane never adopts the linked worker's branches. The worker preserves independent issue, provider and execution gates. Existing single-use paths remain the default.
+
+Only an explicit private `autonomous` setting substitutes a trusted user's label event for a per-issue pin. A supplied pin remains mandatory. The App links the reservation to the exact revision and rechecks it before dispatch. This is not a new GitHub approval. The same protected PR assessment determines whether zero human reviews suffice. Execution, publication and merge remain separate permissions. Disable this setting where the operator must authorize each action.
 
 ## Alternatives
 
@@ -47,7 +56,7 @@ No discovery grants access. Resume does not issue a grant. Report has no merge p
 
 ## Compatibility and rollback
 
-The migration adds tables and no PR registrations. Back up the stopped registry, policies and issue stores together. Pause, revoke and reconcile before removing a target. Disable the App's write access before restoring a previous installation. Preserve the newest ledger separately. Never restore an old grant as authority or forget an outstanding write. Restore the old writer only after a new exclusive-ownership check. See [operator steps](../downstream.md).
+The migration adds tables and no PR registrations. Back up the stopped registry, policies and issue stores together. Pause, revoke and reconcile before removing a target. Confirm a null grant. Changing only the repository variable inhibits writes without revoking local authority. Disable the App's write access before restoring a previous installation. Preserve the newest ledger separately. Never restore an old grant as authority or forget an outstanding write. Restore the old writer only after a new exclusive-ownership check. See [operator steps](../downstream.md).
 
 ## Limitations
 

@@ -35,12 +35,38 @@ _ACTIONS = {
 }
 
 
+def attention_key(item):
+    return tuple(
+        item.get(k) for k in ("code", "owner", "head", "base", "next", "failed_check")
+    )
+
+
 def _record(db, row, n, proof, code, owner="none", action=None):
-    # Store identifiers, never raw HTTP responses, job output or exception text.
-    item = dict(proof, pr=n, code=code, owner=owner, next=action or _ACTIONS[owner])
-    data = json.dumps(item, sort_keys=True)
     now = time.time()
     key = row["registration"]
+    if not n and code == "unavailable":
+        # A failed read is not an uncertain submission. Keep the latter visible.
+        if (
+            row["failures"] < 2
+            or db.execute(
+                "SELECT 1 FROM pr_backoff WHERE registration=? AND until>?", (key, now)
+            ).fetchone()
+        ):
+            return
+        action = "Check GitHub availability and repository access. Run report-pr."
+    # Store identifiers, never raw HTTP responses, job output or exception text.
+    item = dict(proof, pr=n, code=code, owner=owner, next=action or _ACTIONS[owner])
+    human = owner in ("operator", "author", "reviewer")
+    if human:
+        item["reason"] = {
+            "unavailable": "repeated_poll_failure",
+            "failed": "required_check_failed",
+            "uncertain": "unconfirmed_merge",
+            "renew": "authorization_changed",
+            "reviewer": "review_required",
+            "author": "changes_required",
+        }.get(code, code)
+    data = json.dumps(item, sort_keys=True)
     with db:
         db.execute("BEGIN IMMEDIATE")
         if not db.execute(
@@ -56,11 +82,12 @@ def _record(db, row, n, proof, code, owner="none", action=None):
                       ON CONFLICT(registration,number) DO UPDATE SET decision=excluded.decision,observed=excluded.observed,stale=0""",
             (key, n, data, now),
         )
+        changed = attention_key(prev) != attention_key(item)
         if prev != item:
-            store.history(db, row, "decision", item)
-    if owner in ("operator", "author", "reviewer") and any(
-        prev.get(k) != item.get(k) for k in ("code", "owner", "head", "base")
-    ):
+            # The supervisor relays decision events, not proof-only refreshes.
+            event = "observation" if human and not changed else "decision"
+            store.history(db, row, event, item)
+    if human and changed:
         try:
             print(
                 json.dumps(
@@ -91,21 +118,24 @@ def _hold(db, row, n, proof, error):
         owner = "none"
     else:
         owner = "operator"
-    action = None
-    if proof.get("failed_check"):
-        action = "Fix or rerun: " + proof["failed_check"]
-    elif code in (
-        "reviewer",
-        "author",
-        "hold",
-        "source",
-        "ownership",
-        "native_ci",
-        "acceptance",
-        "controls",
-        "policy",
-        "queue",
-        "mode",
+    action = {
+        "scope": "Review file scope and size against the protected policy.",
+        "native_ci": "Verify required check bindings and active native workflows.",
+        "controls": "Verify the pinned workflow and protected files. Run report-pr.",
+        "acceptance": "Check the independent acceptance profile and cases.",
+        "policy": "Verify the protected branch, verifier pin and delivery identity.",
+        "mode": "Check the protected policy and repository mode. Run report-pr.",
+        "renew": "Inspect changed controls and authorization. Run report-pr.",
+        "uncertain": "Freeze writes. Reconcile the attempt and inspect GitHub.",
+    }.get(code)
+    if owner == "author" and proof.get("failed_check"):
+        action = "Fix the check on a new reviewed head: " + proof["failed_check"]
+    elif code in ("reviewer", "author") and error.reason in (
+        "Resolve outstanding review conversations",
+        "Resolve requested changes before merge",
+        "Wait for fresh human approvals on the current head",
+        "Update branch and rerun acceptance",
+        "Resolve merge conflicts",
     ):
         action = error.reason
     _record(db, row, n, proof, code, owner, action)
@@ -113,6 +143,7 @@ def _hold(db, row, n, proof, error):
 
 _held = ContextVar("issue_lease", default=None)
 _binding = ContextVar("managed_pr", default=None)
+_issue_guard = ContextVar("issue_guard", default=None)
 
 
 @contextmanager
@@ -141,6 +172,7 @@ def delivery(target):
                 yield True
             finally:
                 _binding.set(None)
+                _issue_guard.set(None)
                 _permission.set(None)
                 _held.reset(token)
     except BlockingIOError:
@@ -281,13 +313,17 @@ def _backoff(db, row, error):
     return delay
 
 
-def _client(db, row, **kwargs):
+def _check_quota(db, row):
     limit = db.execute(
         "SELECT until FROM pr_backoff WHERE registration=?", (row["registration"],)
     ).fetchone()
     remaining = limit[0] - time.time() if limit else 0
     if remaining > 0:
         raise host_github.Error("Wait for the installation quota", remaining)
+
+
+def _client(db, row, **kwargs):
+    _check_quota(db, row)
     return _authenticated(db, row, host_github.Client, **kwargs)
 
 
@@ -357,6 +393,7 @@ def _merge(db, row, api, n, record, *, managed=False):
     ):
         raise Hold("stale", "Reassess changed PR")
     if managed:
+        _recheck_issue()
         manager_control.check_active()
     attempt = uuid.uuid4().hex
     record.update(grant=grant["id"], generation=grant["generation"], attempt_id=attempt)
@@ -478,13 +515,16 @@ def _discover(db, row, api):
     rows, tag = api.list_page(
         page, row["etag"] if page == 1 and row["scans"] % 10 else None
     )
+    # Even turns admit a page before the preceding scan's odd revisit turn.
+    # Only that next page (at most 100 new PRs) can pass a waiting revisit.
     with db:
+        db.execute("BEGIN IMMEDIATE")
         if rows is not None:
             for entry in rows:
                 n = downstream.number(entry["number"])
                 db.execute(
-                    "INSERT OR IGNORE INTO pr_queue(registration,number) VALUES(?,?)",
-                    (row["registration"], n),
+                    "INSERT OR IGNORE INTO pr_queue(registration,number,turn) VALUES(?,?,?)",
+                    (row["registration"], n, 2 * row["scans"]),
                 )
         more = rows is not None and len(rows) == 100
         db.execute(
@@ -495,17 +535,15 @@ def _discover(db, row, api):
                 row["registration"],
             ),
         )
-    # Revisit all known PRs even after 304. Only a direct read proves closure.
-    with db:
-        db.execute("BEGIN IMMEDIATE")
+        # Revisit all known PRs even after 304. Only a direct read proves closure.
         entry = db.execute(
             "SELECT number FROM pr_queue WHERE registration=? AND number>0 ORDER BY turn,number LIMIT 1",
             (row["registration"],),
         ).fetchone()
         if entry:
             db.execute(
-                "UPDATE pr_queue SET turn=(SELECT scans FROM pr_targets WHERE registration=?) WHERE registration=? AND number=?",
-                (row["registration"], row["registration"], entry[0]),
+                "UPDATE pr_queue SET turn=? WHERE registration=? AND number=?",
+                (2 * (row["scans"] + 1) + 1, row["registration"], entry[0]),
             )
             return entry[0]
 
@@ -644,10 +682,19 @@ def _linked(db, target):
     return row
 
 
+@contextmanager
+def _linked_requests(db, target):
+    row = _linked(db, target)
+    try:
+        yield row
+    except host_github.Error as exc:
+        _backoff(db, row, exc)
+        raise
+
+
 def check_push(target):
     try:
-        with manager.registry() as db:
-            row = _linked(db, target)
+        with manager.registry() as db, _linked_requests(db, target) as row:
             if not row["authorized"]:
                 return False
             _client(db, row, operation="push")
@@ -658,8 +705,7 @@ def check_push(target):
 
 def update_allowed(target, n, head, branch):
     try:
-        with manager.registry() as db:
-            row = _linked(db, target)
+        with manager.registry() as db, _linked_requests(db, target) as row:
             api = _client(db, row)
             base, policy, _ = _trusted(db, row, api, {})
             pr = downstream.open_pr(
@@ -670,12 +716,24 @@ def update_allowed(target, n, head, branch):
         return False
 
 
-def permit(target, action, paths, lines, *, base, binding=None):
+def _recheck_issue():
+    # Host assessment can take many network calls after the issue reservation.
+    # Recheck the original issue, not just the PR, before dispatch.
+    guard = _issue_guard.get()
+    if guard is not None:
+        try:
+            if guard() is not True:
+                raise _ChangedPR("Issue authorization changed")
+        except ValueError as exc:
+            raise _ChangedPR("Issue authorization unavailable") from exc
+
+
+def permit(target, action, paths, lines, *, base, binding=None, issue_guard=None):
     _permission.set(None)
+    _issue_guard.set(issue_guard)
     _binding.set(binding)
     try:
-        with manager.registry() as db:
-            row = _linked(db, target)
+        with manager.registry() as db, _linked_requests(db, target) as row:
             proof = {}
             _, policy, setting = _trusted(db, row, _client(db, row), proof)
             if (
@@ -733,7 +791,11 @@ def _dispatch(db, row, action, api):
         )
         _check_body(pr)
         grant = store.active(db, row, proof["controls"])
+    _recheck_issue()
     manager_control.check_active()
+    grant = store.active(db, row, proof["controls"])
+    if grant["id"] != expected[2]:
+        raise ValueError("Changed standing authority")
     store.verify_scope(grant, "managed", action, *expected[5:])
     with db:
         store.history(
@@ -754,22 +816,23 @@ def linked_api(endpoint, payload, host, method):
             return None
         if host != "github.com":
             raise ValueError("Wrong host")
-        row = _linked(db, row["target"])
-        write = payload is not None and endpoint != "graphql"
-        action = _operation.get() if write else "issue-read"
-        if write and action not in ("prepare", "push", "create"):
-            raise ValueError("Not an authorized issue action")
-        api = _client(db, row, operation=action)
-        if not write:
-            return (api.request(endpoint, payload, method=method),)
-        with _lease(row):
-            _dispatch(db, row, action, api)
-            return (api.request(endpoint, payload, method=method),)
+        with _linked_requests(db, row["target"]) as row:
+            write = payload is not None and endpoint != "graphql"
+            action = _operation.get() if write else "issue-read"
+            if write and action not in ("prepare", "push", "create"):
+                raise ValueError("Not an authorized issue action")
+            api = _client(db, row, operation=action)
+            if not write:
+                return (api.request(endpoint, payload, method=method),)
+            with _lease(row):
+                _dispatch(db, row, action, api)
+                return (api.request(endpoint, payload, method=method),)
 
 
 def remote_git(root, p, action, option, refspec):
-    with manager.registry() as db:
-        row = _linked(db, p.target)
+    with manager.registry() as db, _linked_requests(db, p.target) as row:
+        # Git mints its own installation token instead of using _client.
+        _check_quota(db, row)
         if action == "fetch":
             return _authenticated(
                 db, row, host_github.remote_git, root, p, action, option, refspec
@@ -810,8 +873,7 @@ def confirmed(target, n, head, base, branch, tree, landed):
 
 
 def managed_ready(target, n, head, base, branch, tree):
-    with manager.registry() as db:
-        row = _linked(db, target)
+    with manager.registry() as db, _linked_requests(db, target) as row:
         proof = _proof(row, n)
         try:
             _trusted(
@@ -832,8 +894,7 @@ def managed_ready(target, n, head, base, branch, tree):
 
 def managed_merge(target, n, head, base, branch, tree):
     try:
-        with manager.registry() as db:
-            row = _linked(db, target)
+        with manager.registry() as db, _linked_requests(db, target) as row:
             with _lease(row):
                 proof = _proof(row, n)
                 api = _client(db, row)

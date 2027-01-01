@@ -176,7 +176,7 @@ factory manager schedule --issues 600 --open-pr 300 --pending-ci 90 --idle 1800
 factory manager status --json
 ```
 
-`settings.interval` controls issue cycles. `settings.pr_schedule` overrides the PR interval after each cycle. Pending CI takes priority over other open PRs. An empty queue uses the idle interval. PR cycles add up to 10% jitter. The manager checks one listing page and revisits one PR per cycle. Multiple open PRs therefore increase the time between assessments. A conditional listing response does not replace fresh evidence. A later `manager configure` resets PR intervals to its `--interval`. Neither command moves existing deadlines or changes maintenance criteria.
+`settings.interval` controls issue cycles. `settings.pr_schedule` overrides the PR interval after each cycle. Pending CI takes priority over other open PRs. An empty queue uses the idle interval. PR cycles add up to 10% jitter. The manager checks one listing page and revisits at most one PR per cycle. Queue turns survive restart. After a turn in a queue of N, at most one new page can pass that revisit. Allow up to N + 100 successful discovery cycles. This is not a deadline for discovery, CI, failed reads or backoff. A conditional listing response does not replace fresh evidence. A later `manager configure` resets PR intervals to its `--interval`. Neither command moves existing deadlines or changes maintenance criteria.
 
 To request one earlier cycle, choose the registration type:
 
@@ -193,7 +193,7 @@ Status reports the supervisor lock, pauses, reserved slots, cycle outcomes, time
 
 ### User service and recovery
 
-Review [the user unit](../scripts/factorylight-manager.service) before installation. Confirm that `%h/.local/bin/factory` is the reviewed executable. Check the service PATH, GitHub and provider credential access, Docker permissions and the XDG state root. The unit uses `UMask=0022` so isolated verification can read staged files. Keep the enclosing state directories private (0700). Do not put credentials in the unit. Check `loginctl show-user "$USER" -p Linger`. Boot and logout coverage require `Linger=yes`.
+Review [the user unit](../scripts/factorylight-manager.service) before installation. Check `ExecStart` in the installed copy. Replace `%h/.local/bin/factory` with the absolute path to the reviewed executable if necessary. Check the service PATH, GitHub and provider credential access, Docker permissions and the XDG state root. The unit uses `UMask=0022` so isolated verification can read staged files. Keep the enclosing state directories private (0700). Do not put credentials in the unit. Check `loginctl show-user "$USER" -p Linger`. Boot and logout coverage require `Linger=yes`.
 
 Only after separate activation approval, install the unit under `~/.config/systemd/user/`. Run `systemctl --user daemon-reload` and `systemctl --user enable --now factorylight-manager.service`. Check `systemctl --user status factorylight-manager.service`. The unit restarts on failure. `factory manager serve` is the foreground alternative. Do not run both.
 
@@ -229,14 +229,46 @@ factory manager register-pr --help
 
 Use the absolute `factory` path from this environment in the user unit. Ordinary monitoring needs no Docker engine, checkout or model login.
 
+| State | What to verify |
+| --- | --- |
+| Installed | The reviewed CLI lists `register-pr`. Installation starts no polls and grants no access. |
+| Enabled for polling | One [user service](#user-service-and-recovery) serves all targets. Check `Linger=yes`, service status, `settings.running`, both pauses and advancing `finished` times. Enabling the unit alone does not resume a target. |
+| Authorized | Check `grant`, its scope and expiry, both remote switches and current PR evidence. Report-only monitoring needs no grant. |
+| Qualified | Record the [live pilot](downstream-pilot.md#host-pilot) for the actual installation and repositories. Local tests and a successful report do not qualify writes, restart or recovery. |
+
+### Minimal ordinary PR example
+
+Use one disposable repository and one existing file. No issue registration is needed.
+
+1. Follow [App preflight](#preflight-and-registration) for A only. At step 5, complete the [downstream setup](downstream.md#prepare-a-host-only-controller) for `sample/guide`. Keep both switches at `report`.
+2. Register A with the ordinary policy. Substitute real values for `TARGET`, `PIN`, IDs, controller, slug and key path.
+3. Have the owner open a test PR from a normal branch. Change one line in `src/shipping.py` without changing behavior. Keep all existing review requirements.
+4. Run the following commands as the service user. No running supervisor is necessary.
+
+```sh
+factory manager report-pr "$TARGET"
+factory manager review --target "$TARGET" --owner all --json
+factory manager status --target "$TARGET" --json
+```
+
+Match the PR number and head. Repeat the report until the manager assesses that PR. Expect `would_merge` only after all gates pass.
+For **human review only**, keep the App read-only, both switches at `report` and `grant` null. Humans review and merge through GitHub under existing protections.
+A required approval in B is a separate GitHub gate. It does not permanently reserve integration for a human if you later authorize merges.
+
+Stop here and [remove the paused registration](#revoke-and-transfer-ownership), or obtain approval for continuous reports.
+Install and start the [single user service](#user-service-and-recovery). Check every target with `factory manager status --json` first.
+Run `factory manager resume --target "$TARGET"`. Only if all enabled targets may run, clear a global pause with `factory manager resume`.
+Check the [polling intervals](#capacity-and-status) and confirm another completed cycle. Repeat registration, not service installation, for each additional repository.
+
 ### Documentation reports with GitHub CLI
 
 For ordinary PR reports only, use an existing `gh` login instead of creating an App. No checkout or SSH key is required. SSH authenticates Git operations, not REST or GraphQL. The CLI account may have wider access than the registered repository. This option limits client operations, not the underlying credential. Do not use it for unattended writes.
 
-Check the stored GitHub.com login and numeric user ID under the service user. Do not print the token. Confirm the account can read protections, workflows, checks and repository variables. Repeat registration separately for each approved repository.
+Check the active stored GitHub.com login and numeric user ID in the service user's session. Use the same home and keyring session as the unit. The manager uses `/usr/bin/gh`, not a PATH lookup. It ignores exported tokens and alternate config directories. Do not print the token. Confirm the account can read protections, workflows, checks and repository variables. Repeat registration separately for each approved repository.
 
 ```sh
-gh api --hostname github.com user --jq '[.login,.id]'
+env -i HOME="$HOME" DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS-}" \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR-}" /usr/bin/gh api --hostname github.com user --jq '[.login,.id]'
 factory manager register-pr sample/guide --repository-id 31001 --base main \
   --gh-login guide-reader --gh-user-id 71001 --controller guide-host \
   --pin 1f3f2636f5f88925c73e2a7e299c860ba6990323
@@ -244,7 +276,7 @@ factory manager report-pr sample/guide
 factory manager review --target sample/guide --owner all --json
 ```
 
-In the [ordinary example](../examples/host/ordinary.toml), replace `app_id` and `installation_id` with `gh_login = "guide-reader"` and `gh_user_id = 71001`. Replace `auto_paths` with exact existing Markdown files under `docs/` or `README.md`. Keep `actions_app_id` for check attribution. Set the real controller, workflow identities and digests. Confirm exclusive ownership before setting `ownership_confirmed = true`. Use a reviewed change on the protected base. Require `mode = "report"`, `sources = ["ordinary"]` and `FACTORYLIGHT_MODE=report`.
+In the [ordinary example](../examples/host/ordinary.toml), replace `app_id` and `installation_id` with `gh_login = "guide-reader"` and `gh_user_id = 71001`. Replace `auto_paths` with exact existing Markdown files under `docs/` or `README.md`. Apply the [host path exclusions](downstream.md#prepare-a-host-only-controller) to every entry. Keep `actions_app_id` for check attribution. Set the real controller, workflow identities and digests. Confirm exclusive ownership before setting `ownership_confirmed = true`. Use a reviewed change on the protected base. Require `mode = "report"`, `sources = ["ordinary"]` and `FACTORYLIGHT_MODE=report`.
 
 The first command does not register anything. Registration starts paused. `would_merge` describes evidence only. Neither `authorize` nor `--managed` is available with this credential. Account changes require a new registration. Pause and remove the registration to stop monitoring. The App instructions below apply only to App registrations.
 
@@ -252,7 +284,7 @@ The first command does not register anything. Registration starts paused. `would
 
 For supervised delivery, add `--gh-merge` to the initial `register-pr` command. Existing registrations stay read-only. To replace one, pause it, reconcile any pending attempt and remove it first. Use an account permitted to merge without bypass. Never grant standing access to this credential.
 
-After qualifying reports, separately review the protected policy change to `mode = "merge"` and set `FACTORYLIGHT_MODE=merge`. Keep the same ordinary Markdown scope and protections. Neither switch grants local permission. Run `report-pr` until the target PR appears in `review --owner all`. Independently inspect the diff, repository, PR number, head, current base and report controls. Only the operator runs `approve-pr`. Substitute those reviewed values below.
+After qualifying reports, separately review the protected policy change to `mode = "merge"` and set `FACTORYLIGHT_MODE=merge`. Keep the same ordinary Markdown scope and protections. Neither switch grants local permission. At approval, the commissioning report and the exact PR observation must each be at most 900 seconds old. A new report for another PR does not refresh this observation. Repeat `report-pr` until `review --owner all` shows fresh evidence for this PR. Independently inspect the diff, repository, PR number, head, current base and report controls. Only the operator runs `approve-pr`. Substitute those reviewed values below.
 
 ```sh
 factory manager approve-pr sample/guide --pr 7 --head "$HEAD_SHA" --base "$BASE_SHA" --controls "$CONTROLS"
@@ -261,6 +293,8 @@ factory manager status --target sample/guide --json
 ```
 
 Check the global pause separately before resuming any other target. The running manager waits for eligible evidence for up to 15 minutes after approval. It submits one conditional merge, not native auto-merge enrollment. The reservation consumes approval before transmission. Inspect the receipt with `review --owner all --json` or private history. Use `reconcile sample/guide` after an unknown result. Never retry an uncertain merge. Use `revoke sample/guide` to cancel an unused grant before another report. A changed head or base requires a new review. The same account can also merge manually. Actor identity cannot distinguish two clients using that account.
+
+After a lost reply, App confirmation requires the merge commit at the branch tip. Only exact GitHub CLI recovery can also accept a later tip. GitHub must prove that the stable tip descends from the merge commit with a complete comparison. All other receipt checks still apply.
 
 ### Preflight and registration
 
@@ -272,11 +306,14 @@ Check the global pause separately before resuming any other target. The running 
    Never use restored grants or a stale database to retry writes.
 3. Create a **different GitHub App, selected single-repository installation and key per repository**. Never give bypass rights.
    Start with read access to Actions, Administration, Checks, Contents, Metadata, Pull requests, Commit statuses and Variables (`actions_variables`).
-   Linked issue reads also need Issues read. Only approved object, branch or merge writes need Contents write.
-   PR creation needs Pull requests write. The client rejects unrelated permissions. Test actual token scope in the pilot.
+   This is the minimum for ordinary reports. Ordinary merging adds Contents write, not Pull requests write.
+   Linked issue reads add Issues read. Object preparation, branch writes and merging require Contents write.
+   PR creation requests Pull requests write. Linked validation and publication also probe a `push` token with Contents write, even for a `create` grant.
+   The probe does not push or authorize a push. The client rejects unrelated permissions. Test actual token scope in the pilot.
    Each authentication first requests metadata read without a repository filter. It lists the installation's repositories and requires exactly the registered one.
    This adds two requests. The separate operation token requests only the registered repository and the permissions for that operation.
-   Observed trust drift invalidates the authorization. Restore reviewed controls, repeat commissioning and renew the grant.
+   A changed controls digest invalidates authorization. Restore reviewed controls, repeat commissioning and renew the grant.
+   Changing only the repository variable is [not revocation](#revoke-and-transfer-ownership).
 4. Store each operator-owned private key at an absolute path in a private directory outside Git, manager state and issue paths.
    Use a regular file with one link, mode `0400` or `0600`, at most 65,536 bytes. Avoid symlinks.
    Registration pins its bytes. Do not put tokens or keys in a unit, task, log or workflow.
@@ -290,6 +327,11 @@ factory manager register-pr "$TARGET" --repository-id 31001 --base main \
   --app-id 41001 --installation-id 51001 --app-slug guide-bot \
   --controller guide-host --pin "$PIN" --key "$HOME/private/guide.pem"
 factory manager status --target "$TARGET" --json
+```
+
+Optional second repository B, with its own key and independent review requirement:
+
+```sh
 factory manager register-pr sample/review --repository-id 31002 --base main \
   --app-id 41002 --installation-id 51002 --app-slug review-bot \
   --controller review-host --pin "$PIN" --key "$HOME/private/review.pem"
@@ -297,7 +339,7 @@ factory manager register-pr sample/review --repository-id 31002 --base main \
 
 Use the [A policy](../examples/host/ordinary.toml) and [B policy](../examples/host/review.toml) with separate protected inputs.
 Both cover an existing `src/shipping.py`. Require an independent approving review in B's branch protection.
-For A use only protections that already permit unattended delivery. Never lower a review requirement.
+For unattended delivery in A, use only protections that already permit it. Never lower a review requirement.
 Replace all placeholders. Set `ownership_confirmed` only after retiring competing writers.
 
 Registration is local, paused and report-only. Confirm the numeric repository ID and exact name independently.
@@ -306,10 +348,10 @@ Registration is local, paused and report-only. Confirm the numeric repository ID
 
 ```sh
 factory manager report-pr "$TARGET"
-factory manager report-pr sample/review
 factory manager review --target "$TARGET" --owner all --json
 ```
 
+If you registered B, run `factory manager report-pr sample/review` and inspect its decisions separately.
 `report-pr` contacts GitHub even while paused. It records local evidence but sends no repository write.
 Inspect `commissioning.controls` in its JSON. A successful report checks authority, **not** write access or every PR.
 It reads one discovery page and considers at most one queued PR. Repeat to inspect the queue.
@@ -339,12 +381,27 @@ Authorization replaces the whole grant. It does not resume work. [Limits and exi
 
 Use `factory manager onboard --repo "$CHECKOUT" --policy "$POLICY" --grants "$GRANTS"` first.
 Keep the [private JSON scope](reference.md#manager-action-grants), trusted checks and independent acceptance.
-Pin each issue revision explicitly in the private issue policy's `approvals`. A maintainer label alone cannot authorize standing delivery.
+By default, pin each issue revision explicitly in the private issue policy's `approvals`. A maintainer label alone cannot authorize standing delivery in this mode.
 Review `execute`, `publish`, `merge`, refresh permissions and model budgets separately. No host grant enables them.
 With that exact issue registration paused and idle, add `--managed` to `register-pr` for the same repository name and ID.
 GitHub must already return a lowercase owner and repository name. Changing the spelling locally fails commissioning.
-Managed source delivery requires independent approval of the latest push and complete REST bypass evidence. The GraphQL fallback only covers documentation. A standing grant removes repeated operator action prompts, not the GitHub review. Do not use this path for unattended source merges without an independent reviewer.
+The default managed source path requires independent approval of the latest push and complete REST bypass evidence. Its GraphQL fallback only covers documentation. Keep these defaults for mandatory review.
 Use the [linked example](../examples/host/linked.toml) with its own identities. Pause, resume and removal now affect both registrations.
+
+**Optional autonomous intake, downstream only.** For a repository that permits standing actions, add these top-level fields to its private issue TOML before onboarding. Replace the example login with an operator-trusted GitHub user. Never enable this in a repository that requires per-action consent.
+
+```toml
+autonomous = true
+maintainers = ["sample-maintainer"]
+authorization_label = "factory-ready"
+```
+
+The default label is `factory`. Use a lowercase label of 1–50 characters, starting with a letter or digit. Other allowed characters are `_`, `.`, `:` and `-`. Never use `hold` or `factory-hold` as authorization.
+A named maintainer must apply the label after material edits. Issue content, author status and label presence alone never suffice. Reapply after edits or lifecycle changes. An explicit revision pin still applies. Keep `allowed_paths`, independent verification, role separation, execution limits and budgets in force. Pause and inspect existing reservations before renewed work. Do not delete old receipts to force a retry.
+
+Only the linked App can use this mode. Its protected policy must allow `managed` and the exact paths. Allow zero human reviews only where effective GitHub rules explicitly require zero, without code-owner or last-push approval. The ordinary host checks still apply, including current CI and acceptance, review history and resolved threads. A positive review requirement still needs a human. The engineering review is separate. The worker rechecks the issue before dispatch, but GitHub cannot atomically bind an issue revision to a PR write.
+
+Keep `refresh_stale = false` for a zero-review repository. The stale-branch refresh path still requires positive human review and stale dismissal. A base advance stops that delivery. Inspect the hold and authorize fresh work against the current base. Do not reuse the previous verification.
 
 Linked writes use the host grant instead of rotating `approval` in the JSON file. They do not fall back to single-use consent.
 Only the linked worker may deliver its own recorded PRs. A branch name or App author alone is insufficient.
@@ -358,7 +415,15 @@ factory manager authorize sample/widget --controls "$WIDGET_CONTROLS" --source m
 For an approved publication sequence, repeat `--action` for each required permission in one replacement grant.
 Neither `push` nor `create` implies `update` or `merge`. Review existing receipts before changing a grant during delivery.
 
+For `pending` with “Wait for matching host merge evidence”, wait for a fresh assessment. The worker can archive an unused receipt without reserving a merge.
+For `held` with “Managed merge not submitted”, inspect `factory manager review --target "$TARGET" --owner all --json` for the linked target before intervening.
+For `merge_uncertain`, pause and reconcile the host attempt and the [issue record](#pause-and-recovery). Never retry the write.
+
 ### Revoke and transfer ownership
+
+**Emergency:** pause globally with `factory manager pause` if the scope is unclear. Suspend a compromised App installation immediately.
+Set `FACTORYLIGHT_MODE=report` to inhibit writes remotely. The variable is outside the controls digest.
+Restoring `merge` can reactivate the same unexpired grant. For durable withdrawal, run these commands for each affected target:
 
 ```sh
 factory manager pause --target "$TARGET"
@@ -367,13 +432,22 @@ factory manager status --target "$TARGET" --json
 factory manager reconcile "$TARGET"
 ```
 
-Revoke removes local standing permission, not a pending attempt or an in-flight request.
-Return the repository variable to `report`. For suspected compromise, suspend the installation immediately and rotate the key.
+Confirm `paused: true` and `grant: null` for the target in `pull_requests[]`. Revoke clears standing or exact permission, not a pending attempt or an in-flight request.
+If recovery returns `uncertain`, keep the pause and investigate. Rotate compromised keys.
 Preserve evidence. Restore approved read access for [lost-reply recovery](downstream-pilot.md#host-pilot). Never resubmit an uncertain write.
 After all receipts agree with GitHub, stop the supervisor and verify no worker remains active.
 Use `factory manager remove "$TARGET"` only when paused, idle and reconciled. Removal does not undo remote changes.
 For identity or key changes, register again and commission from report mode. For handoff, retire the old credentials before another owner starts.
 Do not enable the Actions controller beside a host registration. Preserve existing CI and required checks throughout rollback.
+
+### Troubleshoot host polling
+
+| Symptom | Check and recovery |
+| --- | --- |
+| No new decisions | Check `settings.running`, global and target pauses, `due`, `finished` and `failures` in `factory manager status --json`. Inspect the user service journal. Wait for backoff or quota recovery. Confirm `finished` advances. |
+| PR missing from review | Use `--owner all` with `factory manager review`. Check the queue and registration. Allow several cycles for discovery and reassessment. A stale entry is not current evidence. |
+| Report refused | Check `pending` first. Reconcile an outstanding attempt. Wait for an active poll or delivery to finish. For missing commissioning, check identity, protected inputs and required check providers. Repeat `report-pr` and verify `commissioning.controls`. |
+| Unexpected hold or no merge | Compare the reported head, CI, independent approvals, both switches and grant scope. Resolve missing evidence with the responsible owner. Do not weaken protection or renew an uncertain write. |
 
 ## One-time setup
 
@@ -825,6 +899,9 @@ explicit zero approval count and both code-owner and last-push approval
 requirements disabled. A positive requirement needs an approved decision.
 A pending check waits. Failed checks, a return to draft or a required human
 decision leave the PR open. Inspect the hold before taking further action.
+
+Manager issue workers, linked or unlinked, can wait when GitHub reports a mergeable but `blocked` PR or recalculates the test merge.
+Wait for the next delivery cycle and check protections and reviews if the block persists. Do not submit a second merge.
 
 ## Pause and recovery
 

@@ -264,10 +264,13 @@ def authorize(
     continuation=False,
 ):
     """Record an exact request, then reserve before dispatch. Never retry a reservation."""
+    from .issue_delivery import Pending, external, ordinary_paths, require
+
     standing = managed_grants.enrolled(p.target)
+    if getattr(p, "autonomous", False):
+        require(standing and managed(), "Autonomous delivery requires a linked App")
     if not managed():
         return
-    from .issue_delivery import Pending, external, ordinary_paths, require
     from .manager import private
 
     check_active()
@@ -405,21 +408,30 @@ def authorize(
     private(path)
     require(github.read_private(path) == raw, "Manager policy changed during dispatch")
     receipt = run.path / f"manager-{action}.json"
+
+    def reserve_receipt():
+        with receipt.open("x") as stream:
+            stream.write(canonical(approval.model_dump()))
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    # A standing merge can still be waiting for permission on its second check.
+    # Never remove a reservation that could belong to an earlier dispatch.
+    defer_receipt = standing and action == "merge"
     if continuation:
         require(
             action == "prepare"
             and receipt.read_text() == canonical(approval.model_dump()),
             "Upload approval changed",
         )
-    else:
-        with receipt.open("x") as stream:
-            stream.write(canonical(approval.model_dump()))
-            stream.flush()
-            os.fsync(stream.fileno())
+    elif not defer_receipt:
+        reserve_receipt()
     check_active()
     require(standing == managed_grants.enrolled(p.target), "Host authority changed")
     if standing:
         require(
             managed_grants.reserve(p, request) == approval, "Standing grant changed"
         )
+    if defer_receipt:
+        reserve_receipt()
     return standing

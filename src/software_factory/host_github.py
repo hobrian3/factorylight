@@ -52,8 +52,27 @@ class Error(ValueError):
         self.retry_after = retry_after
 
 
+class AccessDenied(Error):
+    """Authentication or permission failure without a quota signal."""
+
+
 class InvalidIdentity(Error):
     """Invalid identity or scope evidence, unlike a transient HTTP error."""
+
+
+def _has_hashed_ca(directory):
+    # OpenSSL loads capath entries lazily. Probe separately so only OpenSSL's
+    # hash lookup can select a directory certificate during the handshake.
+    for entry in Path(directory).iterdir():
+        if re.fullmatch(r"[0-9a-f]{8}\.0", entry.name) and entry.is_file():
+            probe = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            try:
+                probe.load_verify_locations(cafile=entry)
+            except OSError:
+                continue
+            if probe.cert_store_stats()["x509_ca"]:
+                return True
+    return False
 
 
 def _require(ok):
@@ -115,11 +134,24 @@ def _rate_limit(response):
     reset = response.getheader("X-RateLimit-Reset", "")
     if re.fullmatch(r"[0-9]{1,10}", delay):
         return max(1, int(delay))
-    if response.getheader("X-RateLimit-Remaining") == "0" and re.fullmatch(
-        r"[0-9]{1,12}", reset
+    if response.getheader("X-RateLimit-Remaining") == "0":
+        if re.fullmatch(r"[0-9]{1,12}", reset):
+            return max(1, int(reset) - int(time.time()))
+        return 60
+    if response.status == 429:
+        return 60
+    # A secondary limit can lack retry headers. Ordinary 403s must still alert.
+    try:
+        body = json.loads(response.read(8192))
+    except (ValueError, RecursionError):
+        return None
+    message = body.get("message") if isinstance(body, dict) else None
+    if isinstance(message, str) and any(
+        marker in message.lower()
+        for marker in ("secondary rate limit", "rate limit exceeded", "abuse detection")
     ):
-        return max(1, int(reset) - int(time.time()))
-    return 60
+        return 60
+    return None
 
 
 def _etag(value):
@@ -305,9 +337,22 @@ class Client(downstream.GitHub):
     @cached_property
     def _tls(self):
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        # Use compiled system paths, never SSL_CERT_FILE or SSL_CERT_DIR.
         paths = ssl.get_default_verify_paths()
-        tls.load_verify_locations(paths.openssl_cafile, paths.openssl_capath)
-        return tls
+        cafile, capath = paths.openssl_cafile, paths.openssl_capath
+        try:
+            if cafile and os.path.isabs(cafile) and os.path.isfile(cafile):
+                tls.load_verify_locations(cafile=cafile)
+            has_dir = capath and os.path.isabs(capath) and os.path.isdir(capath)
+            if has_dir:
+                tls.load_verify_locations(capath=capath)
+            if tls.cert_store_stats()["x509_ca"] or (
+                has_dir and _has_hashed_ca(capath)
+            ):
+                return tls
+        except OSError:
+            pass
+        raise Error("GitHub TLS: check the system CA bundle or hashed CA directory")
 
     def _send(self, token, method, path, payload=None, etag=None):
         if updates.offline():
@@ -335,10 +380,11 @@ class Client(downstream.GitHub):
             try:
                 conn.request(method, "/" + path, body, headers)
                 response = conn.getresponse()
-                if response.status in (403, 429):
-                    raise Error(
-                        "GitHub access denied or rate limited", _rate_limit(response)
-                    )
+                if response.status in (401, 403, 429):
+                    delay = None if response.status == 401 else _rate_limit(response)
+                    if delay is None:
+                        raise AccessDenied("GitHub access denied")
+                    raise Error("GitHub rate limited", delay)
                 if response.status == 304 and etag is not None:
                     return None, _etag(response.getheader("ETag", etag))
                 if response.status not in (200, 201):
@@ -352,6 +398,11 @@ class Client(downstream.GitHub):
                 conn.close()
         except Error:
             raise
+        except ssl.SSLCertVerificationError:
+            raise Error(
+                "GitHub TLS certificate verification failed: check the system CA "
+                "trust, certificate chain and clock"
+            ) from None
         except (
             OSError,
             http.client.HTTPException,

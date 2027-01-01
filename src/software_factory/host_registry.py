@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS pr_targets(
 CREATE TABLE IF NOT EXISTS pr_queue(
  registration TEXT, number INTEGER, turn INTEGER DEFAULT 0,
  observed REAL, decision TEXT, stale INTEGER DEFAULT 0, PRIMARY KEY(registration,number));
+CREATE INDEX IF NOT EXISTS pr_rotation ON pr_queue(registration,turn,number);
 CREATE TABLE IF NOT EXISTS pr_history(
  id INTEGER PRIMARY KEY, registration TEXT, at REAL, event TEXT, details TEXT);
 CREATE TABLE IF NOT EXISTS pr_backoff(registration TEXT PRIMARY KEY, until REAL NOT NULL);

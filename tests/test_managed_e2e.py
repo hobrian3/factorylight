@@ -59,7 +59,8 @@ def app_transport(monkeypatch, remote):
         return original, policy, "merge"
 
     def assess(api, n, proof, *, managed):
-        assert managed and n == 101 and remote.approved and remote.green
+        assert managed and n == 101 and remote.green
+        assert remote.approved or getattr(remote, "zero_reviews", False)
         authority(api, proof)
         branch = remote.pr["head"]["ref"]
         proof.update(
@@ -152,6 +153,9 @@ def app_transport(monkeypatch, remote):
     [
         True,
         False,
+        "autonomous",
+        "edited",
+        "late_edit",
         "body_drift",
         "pending_ci",
         "blocked",
@@ -170,10 +174,30 @@ def test_managed_source_standing(
     _, policy = planning_policy
     remote = ProtectedRemote(shutil.copytree(repo, tmp_path / "remote"))
     remote.writes = []
+    autonomous = upfront in ("autonomous", "edited", "late_edit")
+    if autonomous:
+        api = remote.api
+
+        def no_reviews(endpoint, payload=None, **kwargs):
+            result = api(endpoint, payload, **kwargs)
+            if endpoint.endswith("/protection"):
+                result["required_pull_request_reviews"].update(
+                    required_approving_review_count=0,
+                    require_code_owner_reviews=False,
+                    require_last_push_approval=False,
+                )
+            if endpoint == "graphql" and "reviewDecision" in payload["query"]:
+                result["data"]["repository"]["pullRequest"]["reviewDecision"] = None
+            if "/reviews?" in endpoint:
+                return []
+            return result
+
+        remote.api = no_reviews
+        remote.zero_reviews = True
     revision, _ = delivery.issue_intake.approval("github.com", TARGET, remote.issue)
     policy.write_text(
         'publish=true\nmerge=true\nchecks=["verify"]\n'
-        + f'approvals={{"81"="{revision}"}}\n'
+        + ("autonomous=true\n" if autonomous else f'approvals={{"81"="{revision}"}}\n')
         + policy.read_text().split("[agents]")[0]
     )
     (tmp_path / "test.py").write_text(
@@ -280,8 +304,14 @@ def test_managed_source_standing(
     item = poll("git/trees", "git/commits", "git/refs", "pulls")
     assert item["reason"] == "CI pending", item
     remote.green = True
-    assert poll()["reason"] == "Waiting for required review"
-    remote.approved = True
+    if upfront == "edited":
+        remote.issue["title"] += " changed"
+        assert poll()["phase"] == "held"
+        assert not remote.merges
+        return
+    if not autonomous:
+        assert poll()["reason"] == "Waiting for required review"
+        remote.approved = True
     from software_factory import host_pr, host_registry
 
     with manager.registry() as db, host_pr._lease(host_registry.get(db, TARGET)):
@@ -381,11 +411,15 @@ def test_managed_source_standing(
                 "not_submitted" if upfront == "no_budget" else "pending"
             )
         return
-    if upfront == "body_drift":
+    if upfront in ("body_drift", "late_edit"):
         original_read = host_pr.downstream.open_pr
 
         def drift(*args, **kwargs):
-            return dict(original_read(*args, **kwargs), body="Closes #999")
+            result = original_read(*args, **kwargs)
+            if upfront == "late_edit":
+                remote.issue["title"] += " changed during writer preflight"
+                return result
+            return dict(result, body="Closes #999")
 
         monkeypatch.setattr(host_pr.downstream, "open_pr", drift)
         held = poll()

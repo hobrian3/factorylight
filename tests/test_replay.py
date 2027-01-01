@@ -403,6 +403,7 @@ def test_repeated_earlier_patch_does_not_reuse_other_manifest(
         ("0.21.2", "0.22.0"),
         ("0.22.0", "0.23.0"),
         ("0.23.0", "0.24.0"),
+        ("0.23.0", "0.25.0"),
         ("0.24.0", "0.25.0"),
     ],
 )
@@ -613,10 +614,15 @@ def test_replay_pairs_are_explicit_and_directional():
     assert {s for s, t in replay._VERIFIED_FORWARD_PAIRS if t == "0.23.0"} == {"0.22.0"}
     assert not replay.compatible(record("0.22.0"), record("0.24.0"))
     assert {s for s, t in replay._VERIFIED_FORWARD_PAIRS if t == "0.24.0"} == {"0.23.0"}
-    assert not replay.compatible(record("0.23.0"), record("0.25.0"))
+    assert not replay.compatible(record("0.22.0"), record("0.25.0"))
+    assert not replay.compatible(record("0.23.1"), record("0.25.0"))
+    assert not replay.compatible(record("0.23.0"), record("0.25.1"))
     assert not replay.compatible(record("0.24.1"), record("0.25.0"))
     assert not replay.compatible(record("0.24.0"), record("0.25.1"))
-    assert {s for s, t in replay._VERIFIED_FORWARD_PAIRS if t == "0.25.0"} == {"0.24.0"}
+    assert {s for s, t in replay._VERIFIED_FORWARD_PAIRS if t == "0.25.0"} == {
+        "0.23.0",
+        "0.24.0",
+    }
     for source, target in replay._VERIFIED_FORWARD_PAIRS:
         if target == "0.22.0":
             assert source == "0.21.2"
@@ -638,6 +644,7 @@ def test_replay_pairs_are_explicit_and_directional():
         ("0.21.2", "0.22.0"),
         ("0.22.0", "0.23.0"),
         ("0.23.0", "0.24.0"),
+        ("0.23.0", "0.25.0"),
         ("0.24.0", "0.25.0"),
     ],
 )

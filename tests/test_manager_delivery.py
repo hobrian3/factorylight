@@ -600,6 +600,18 @@ def test_managed_manual_monitor(delivery_case, monkeypatch, merge):
     assert "ci" not in monitored(c)
 
 
+def test_dirty_delivery_requires_author_attention(delivery_case):
+    c = delivery_case
+    c.pr.update(mergeable=False, mergeable_state="dirty")
+    c.cycle()
+    for action in ("prepare", "push", "create"):
+        c.approve(action)
+        c.cycle()
+    assert c.cycle()["phase"] == "held"
+    assert monitored(c)["next_action"] == "resolve_conflict"
+    assert "pulls/3/merge" not in c.writes
+
+
 def test_review_pending_can_resume_without_refresh(delivery_case):
     c = delivery_case
     c.review["reviewDecision"] = "REVIEW_REQUIRED"

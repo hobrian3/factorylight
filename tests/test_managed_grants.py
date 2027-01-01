@@ -10,6 +10,7 @@ import test_manager_delivery
 from test_manager_delivery import delivery_case as delivery_case
 
 import software_factory
+from software_factory import host_github
 from software_factory import issue_delivery as delivery
 from software_factory import manager_delivery as gate
 from software_factory.issue_delivery import validate
@@ -39,7 +40,8 @@ def linked(delivery_case, monkeypatch):
 
     from contextlib import nullcontext
 
-    def permit(target, action, paths, lines, *, base, binding):
+    def permit(target, action, paths, lines, *, base, binding, issue_guard):
+        assert issue_guard is None
         assert bool(binding) == (action in ("update", "merge"))
         assert base
         assert (target, paths, lines) == (c.p.target, ["src/view.py"], 2)
@@ -143,7 +145,7 @@ def test_enrolled_git_fetch_never_uses_gh(linked, monkeypatch):
 
 
 def test_refresh_fetch_binds_only_the_published_branch(linked, monkeypatch):
-    from software_factory import host_github, issue_refresh
+    from software_factory import issue_refresh
 
     c = linked
     c.p.maintenance_sha256 = None
@@ -225,18 +227,168 @@ def test_no_authority_fallback(linked, failure):
     assert not c.landings
 
 
-def test_failed_merge_never_uses_second_writer(linked):
+@pytest.mark.parametrize("error", [ValueError, host_github.Error])
+def test_failed_merge_never_uses_second_writer(linked, error):
     c = linked
     c.permitted = {"prepare", "push", "create", "merge"}
 
     def uncertain(*args):
         c.landings.append(args)
-        raise ValueError("unknown")
+        raise error("unknown")
 
     c.host.managed_merge = uncertain
     assert c.cycle()["phase"] == "merge_uncertain"
     c.cycle()
     assert len(c.landings) == 1 and "pulls/3/merge" not in c.writes
+
+
+@pytest.mark.parametrize("option", ["refresh_stale", "revalidate_stale"])
+def test_linked_base_read_outage(linked, monkeypatch, option):
+    c = linked
+    c.permitted = {"prepare", "push", "create"}
+    assert c.cycle()["phase"] == "pending"
+    c.permitted.add("merge")
+    setattr(c.p, option, True)
+
+    def outage(*args):
+        raise host_github.Error("GitHub request failed")
+
+    monkeypatch.setattr(delivery, "head", outage)
+    assert c.cycle()["phase"] == "pending"
+    assert not c.landings
+    monkeypatch.setattr(delivery, "head", lambda p: c.old)
+    assert c.cycle()["phase"] == "merged"
+    assert len(c.landings) == 1
+
+
+@pytest.mark.parametrize("read", ["commit", "pr", "latest"])
+def test_linked_read_outage_after_publication(linked, monkeypatch, read):
+    c = linked
+    c.permitted = {"prepare", "push", "create", "merge"}
+    route = f"git/commits/{c.head}" if read == "commit" else "pulls/3"
+    remaining = 2 if read == "latest" else 1
+
+    def unavailable(endpoint, *args, **kwargs):
+        nonlocal remaining
+        if "pulls" in c.writes and endpoint.endswith("/" + route):
+            remaining -= 1
+            if not remaining:
+                raise host_github.Error("GitHub request failed")
+        return c.api(endpoint, *args, **kwargs)
+
+    monkeypatch.setattr(delivery.github, "api", unavailable)
+    state = c.cycle()
+    assert state["phase"] == "pending" and state["pr"] == 3
+    assert not c.landings
+    assert c.cycle()["phase"] == "merged"
+    assert c.writes == ["git/trees", "git/commits", "git/refs", "pulls"]
+    assert len(c.landings) == 1
+
+
+@pytest.mark.parametrize(
+    "phase", ["held", "merge_uncertain", "merged", "refresh_uncertain"]
+)
+def test_read_outage_does_not_reopen_concurrent_decision(linked, monkeypatch, phase):
+    c = linked
+    c.permitted = {"prepare", "push", "create", "merge"}
+
+    def unavailable(endpoint, *args, **kwargs):
+        if endpoint.endswith("/pulls/3"):
+            delivery.save(c.db, c.key, phase, "Concurrent decision")
+            raise host_github.Error("GitHub request failed")
+        return c.api(endpoint, *args, **kwargs)
+
+    monkeypatch.setattr(delivery.github, "api", unavailable)
+    state = c.cycle()
+    assert state["phase"] == phase and state["reason"] == "Concurrent decision"
+    assert not c.landings
+
+
+def test_linked_access_denied_requires_attention(linked, monkeypatch):
+    c = linked
+    c.permitted = {"prepare", "push", "create", "merge"}
+
+    def denied(endpoint, *args, **kwargs):
+        if endpoint.endswith("/pulls/3"):
+            raise host_github.AccessDenied("GitHub access denied")
+        return c.api(endpoint, *args, **kwargs)
+
+    monkeypatch.setattr(delivery.github, "api", denied)
+    assert c.cycle()["phase"] == "held"
+    assert not c.landings
+
+
+def test_invalid_linked_identity_still_holds(linked, monkeypatch):
+    c = linked
+    c.permitted = {"prepare", "push", "create", "merge"}
+
+    def invalid(endpoint, *args, **kwargs):
+        if endpoint.endswith("/pulls/3"):
+            raise host_github.InvalidIdentity("Invalid scope")
+        return c.api(endpoint, *args, **kwargs)
+
+    monkeypatch.setattr(delivery.github, "api", invalid)
+    assert c.cycle()["phase"] == "held"
+    assert not c.landings
+
+
+def test_second_merge_check_can_wait_without_consuming_receipt(linked):
+    c = linked
+    c.permitted = {"prepare", "push", "create", "merge"}
+    permit = c.host.permit
+    checks = 0
+
+    def unavailable(target, action, *args, **kwargs):
+        nonlocal checks
+        if action == "merge":
+            checks += 1
+            if checks == 2:
+                raise ValueError("Permission unavailable")
+        return permit(target, action, *args, **kwargs)
+
+    c.host.permit = unavailable
+    assert c.cycle()["phase"] == "pending"
+    assert not c.landings
+    assert not (c.run_dir / "manager-merge.json").exists()
+    assert c.cycle()["phase"] == "merged"
+    assert checks == 4 and len(c.landings) == 1
+
+
+def test_second_merge_check_cannot_release_concurrent_receipt(linked):
+    c = linked
+    c.permitted = {"prepare", "push", "create", "merge"}
+    permit = c.host.permit
+    receipt = c.run_dir / "manager-merge.json"
+    checks = 0
+
+    def concurrent(target, action, *args, **kwargs):
+        nonlocal checks
+        if action == "merge":
+            checks += 1
+            if checks == 2:
+                with receipt.open("x") as stream:
+                    stream.write("concurrent reservation")
+                delivery.save(c.db, c.key, "merge_uncertain")
+                raise ValueError("Permission unavailable")
+        return permit(target, action, *args, **kwargs)
+
+    c.host.permit = concurrent
+    assert c.cycle()["phase"] == "merge_uncertain"
+    assert c.cycle()["phase"] == "merge_uncertain"
+    assert receipt.read_text() == "concurrent reservation"
+    assert not c.landings
+
+
+def test_existing_merge_reservation_is_never_reused(linked):
+    c = linked
+    c.permitted = {"prepare", "push", "create"}
+    assert c.cycle()["phase"] == "pending"
+    receipt = c.run_dir / "manager-merge.json"
+    receipt.write_text("reserved before restart")
+    c.permitted.add("merge")
+    assert c.cycle()["phase"] == "held"
+    assert receipt.read_text() == "reserved before restart"
+    assert not c.landings
 
 
 def test_creation_evidence_required(linked):

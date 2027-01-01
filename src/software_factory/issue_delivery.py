@@ -104,6 +104,10 @@ class Grant(Model):
     maintenance_review: str | None = None
     maintenance_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     maintainers: list[Text] = []
+    autonomous: bool = False
+    authorization_label: str = Field(
+        default=issue_intake.LABEL, pattern=r"^[a-z0-9][a-z0-9_.:-]{0,49}$"
+    )
     approvals: dict[str, str] = {}
     execute: bool = False
     publish: bool = False
@@ -166,6 +170,21 @@ class Grant(Model):
 
     @model_validator(mode="after")
     def exclusive_model(self):
+        if self.autonomous:
+            if (
+                self.host != "github.com"
+                or not self.maintainers
+                or any(
+                    not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", login)
+                    for login in self.maintainers
+                )
+                or self.authorization_label in {"hold", "factory-hold"}
+            ):
+                raise ValueError(
+                    "Autonomous intake requires trusted GitHub users and a non-hold label"
+                )
+        elif self.authorization_label != issue_intake.LABEL:
+            raise ValueError("Custom authorization labels require autonomous intake")
         if (self.default_template is None) == (self.verification is None):
             raise ValueError("Select exactly one of verification or default_template")
         if self.default_template is not None and (
@@ -609,7 +628,57 @@ def same_grant(repo, path, out, p, d):
     return current == p and digest == d["grant_hash"]
 
 
+def linked_app(p):
+    from . import host_pr, host_registry, manager
+
+    require(
+        p.host == "github.com"
+        and os.getenv("FACTORY_MANAGER_ID") == f"github.com:{p.repository_id}"
+        and os.getenv("FACTORY_MANAGER_DB") == str(manager.database()),
+        "Autonomous intake requires the linked manager",
+    )
+    with manager.registry() as db:
+        row = host_pr._linked(db, p.target)
+        app = host_registry.context(row)
+        require(
+            not row["paused"]
+            and not app.gh_login
+            and app.app_id > 0
+            and app.installation_id > 0
+            and app.repo == p.target
+            and app.repository_id == p.repository_id
+            and app.ref == f"refs/heads/{p.base}",
+            "Autonomous intake requires an active linked App",
+        )
+        return manager.lookup(db, p.target)
+
+
+def autonomous_issue(p, request) -> bool:
+    """Recheck the registered policy and current issue before a standing write."""
+    if not p.autonomous:
+        return False
+    registration = linked_app(p)
+    validate(
+        Path(registration["repo"]),
+        Path(registration["policy"]),
+        Path(registration["state"]),
+        p,
+        dict(
+            issue=request["issue_id"],
+            number=request["issue_number"],
+            revision=request["revision"],
+            grant_hash=request["grant_sha256"],
+            base=request["base"],
+        ),
+        writing=True,
+    )
+    return True
+
+
 def validate(repo, path, out, p, d, *, writing=False):
+    autonomous = getattr(p, "autonomous", False)
+    if autonomous:
+        linked_app(p)
     require(
         not updates.offline() and same_grant(repo, path, out, p, d),
         "Policy or verification changed",
@@ -647,13 +716,19 @@ def validate(repo, path, out, p, d, *, writing=False):
         "Issue changed or closed. Renew approval",
     )
     labels = {v["name"].lower() for v in issue["labels"]}
+    label = p.authorization_label if autonomous else issue_intake.LABEL
     require(
-        "factory" in labels and not labels.intersection({"hold", "factory-hold"}),
+        label in labels and not labels.intersection({"hold", "factory-hold"}),
         "Issue on hold",
     )
     require(head(p) == d["base"], "Base advanced. Human revalidation required")
     try:
-        revision, maintainer = issue_intake.approval(p.host, p.target, issue)
+        if autonomous:
+            revision, maintainer = issue_intake.approval(
+                p.host, p.target, issue, label=label, autonomous=True
+            )
+        else:
+            revision, maintainer = issue_intake.approval(p.host, p.target, issue)
     except issue_intake.ApprovalError as exc:
         raise Hold(str(exc)) from exc
     require(revision == d["revision"], "Issue approval changed. Renew approval")
@@ -661,9 +736,9 @@ def validate(repo, path, out, p, d, *, writing=False):
         require(
             p.approvals[str(d["issue"])] == revision, "Renew explicit issue approval"
         )
-    else:
+    if autonomous or str(d["issue"]) not in p.approvals:
         require(
-            maintainer in p.maintainers, "Maintainer must reapply factory after edits"
+            maintainer in p.maintainers, f"Maintainer must reapply {label} after edits"
         )
     require(same_grant(repo, path, out, p, d), "Policy changed during validation")
     return dict(title=issue["title"], body=(issue.get("body") or "")[:12000])
@@ -783,6 +858,8 @@ def recheck(run):
         "execute",
         path=Path(guard["path"]),
     )
+    if getattr(current, "autonomous", False):
+        validate(Path(guard["repo"]), Path(guard["path"]), run.path.parent, current, d)
     if roles.uses_piccolo:
         require(
             r.get("piccolo_runtime") == approved_piccolo(current),
@@ -971,6 +1048,7 @@ def checks(p, d, pr, *, refreshed=None):
     from .manager_control import managed
 
     solo = False
+    require(not getattr(p, "autonomous", False) or managed(), "Use the linked manager")
     if managed():
         from .issue_refresh import protection as strict_protection
         from .manager_delivery import documentation_rule, read_policy, solo_protection
@@ -981,7 +1059,23 @@ def checks(p, d, pr, *, refreshed=None):
         )
         policy = read_policy()[2]
         solo = policy.solo_rule is not None
-        if solo:
+        if getattr(p, "autonomous", False):
+            from . import downstream_checks, managed_grants
+
+            require(
+                not solo and managed_grants.enrolled(p.target),
+                "Autonomous review requires a linked App",
+            )
+            # The linked App repeats the ordinary protected checks against the
+            # live head, base and test merge both before reservation and PUT.
+            protection = protection_policy(p)
+            try:
+                downstream_checks._review_count(
+                    protection["required_pull_request_reviews"]
+                )
+            except (KeyError, TypeError, downstream_checks.Hold) as exc:
+                raise Hold("Require explicit protected review settings") from exc
+        elif solo:
             protection = solo_protection(p, pr["base"], policy)
         else:
             protection = strict_protection(p)
@@ -1102,6 +1196,7 @@ def review_checks(p, d, pr, review, protection, solo, get):
         )
     ):
         raise Pending("Waiting for GitHub mergeability")
+    require(pr["mergeable_state"] != "dirty", "PR merge conflict")
     require(
         pr["mergeable"] is True and pr["mergeable_state"] == "clean",
         "GitHub merge requirements pending",
@@ -1117,13 +1212,19 @@ def review_checks(p, d, pr, review, protection, solo, get):
             "Solo documentation requires no outstanding or conflicting reviews",
         )
         return protection
-    if review["reviewDecision"] == "APPROVED":
+    if review["reviewDecision"] == "APPROVED" or (
+        managed() and getattr(p, "autonomous", False)
+    ):
         return protection
 
 
 def merge_checks(p, d, pr, *, refreshed=None):
     protection = checks(p, d, pr, refreshed=refreshed)
-    if protection is not None and "manager_solo_rule" not in protection:
+    if (
+        protection is not None
+        and "manager_solo_rule" not in protection
+        and not getattr(p, "autonomous", False)
+    ):
         from .issue_refresh import approvals
 
         approvals(p, d, pr, protection)
@@ -1221,7 +1322,7 @@ def integrate(db, out, repo, path, p, key):
 
 
 def _integrate(db, out, repo, path, p, key):
-    from . import host_pr, managed_grants, manager_delivery
+    from . import host_github, host_pr, managed_grants, manager_delivery
     from .manager_control import managed
 
     d = status(db, key)
@@ -1260,6 +1361,20 @@ def _integrate(db, out, repo, path, p, key):
             prerequisite(db, out, repo, p, d, "create", path=path, run=run)
         return issue
 
+    def record_failure(phase, reason):
+        # A stale read or authorization must not reopen a concurrent reservation.
+        with db:
+            db.execute(
+                "UPDATE issue_deliveries SET phase=?, reason=? "
+                "WHERE host=? AND repository=? AND issue=? AND run=? "
+                "AND phase=coalesce(?,phase) "
+                "AND phase NOT IN ('held','merge_uncertain','merged','failed')",
+                (phase, reason, *key, d["run"], preflight_phase),
+            )
+
+    # Refresh and revalidation may read the new base before ordinary preflight.
+    # Only the original phase may wait. Never reopen a later reservation.
+    preflight_phase = d["phase"] if d["pr"] and managed() else None
     try:
         require(
             r["base_commit"] == d["base"] and r["intake"] == list(key),
@@ -1334,6 +1449,8 @@ def _integrate(db, out, repo, path, p, key):
                 candidate=request["candidate"],
             )
             d = status(db, key)
+        if managed():
+            preflight_phase = d["phase"]
         commit = github.api(f"repos/{p.target}/git/commits/{d['head']}", host=p.host)
         require(
             commit["tree"]["sha"] == (refreshed or request)["tree"]
@@ -1480,13 +1597,26 @@ def _integrate(db, out, repo, path, p, key):
         ):
             save(db, key, "merged", merged=result["sha"])
     except Hold as exc:
-        if d["phase"] != "merge_uncertain":
-            save(db, key, "pending" if isinstance(exc, Pending) else "held", str(exc))
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        if status(db, key)["phase"] != "merge_uncertain":
-            save(
-                db,
-                key,
+        record_failure("pending" if isinstance(exc, Pending) else "held", str(exc))
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        subprocess.SubprocessError,
+    ) as exc:
+        if preflight_phase in ("pending", "published") and isinstance(
+            exc, host_github.AccessDenied
+        ):
+            record_failure("held", "GitHub access denied")
+        elif (
+            preflight_phase in ("pending", "published")
+            and isinstance(exc, host_github.Error)
+            and not isinstance(exc, host_github.InvalidIdentity)
+        ):
+            record_failure("pending", "Waiting for GitHub evidence")
+        else:
+            record_failure(
                 "publication_uncertain"
                 if (run.path / "issue-publication.json").exists() and not d["pr"]
                 else "held",
@@ -1502,6 +1632,8 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
     out = observations.home().resolve()
     path = path.absolute()
     p, initial_signature, *_ = load(repo, path, out)
+    if p.autonomous:
+        linked_app(p)
     if slots is not None:
         manager_control.check_active()
     require(not updates.offline(), "Online eligibility required")
@@ -1528,7 +1660,10 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
             == (p.repository_id, p.base),
             "Renew repository approval",
         )
-        issue_intake.sync_inbox(db, p.host, p.target)
+        if p.autonomous:
+            issue_intake.sync_inbox(db, p.host, p.target, label=p.authorization_label)
+        else:
+            issue_intake.sync_inbox(db, p.host, p.target)
         base = head(p)
         items = issue_intake.read(repo)
         if not dry and p.execute:
@@ -1645,6 +1780,11 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
                 manager_control.check_active()
                 if not manager_control.available():
                     continue
+            if p.autonomous:
+                try:
+                    validate(repo, path, out, p, claim)
+                except Hold:
+                    continue
             with db:
                 reservation = db.execute(
                     """INSERT OR IGNORE INTO issue_deliveries
@@ -1675,6 +1815,8 @@ def cycle(repo, path, dry=False, installation_lock=None, *, watch=False, slots=N
                             paths=supplied.paths,
                         )
                     else:
+                        if p.autonomous:
+                            issue = validate(repo, path, out, p, d)
                         proposed = plan(
                             p,
                             issue | {"id": key[2]},

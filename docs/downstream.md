@@ -131,6 +131,10 @@ GitHub Actions still verifies the proposed merge. One Linux manager polls GitHub
 No local checkout, issue worker, model or Docker daemon is necessary for ordinary PR polling.
 Do not combine controllers. Keep the host App key off GitHub Actions and out of the repository.
 
+For a [minimal ordinary PR](github-delivery.md#minimal-ordinary-pr-example), prepare one repository at a time. Reuse the same persistent Linux service, not its credentials.
+For human review only, use read-only App permissions and no local grant. Keep both remote switches at `report`.
+If you need only the acceptance check, stop after [read-only verification](#start-with-read-only-verification). You need no manager or host policy.
+
 1. Obtain owner approval for the [host pilot](downstream-pilot.md#host-pilot). Inventory existing writers and required checks first.
 2. Follow [read-only verification](#start-with-read-only-verification) **before** installing a policy. Use the reviewed verifier pin, not a local version number.
    Generate only `.github/workflows/factorylight-pr.yml`. Omit `--controller` from `factory onboard`.
@@ -142,8 +146,9 @@ Do not combine controllers. Keep the host App key off GitHub Actions and out of 
    Require the acceptance check **and at least one native CI check** on the head. Bind each unique context to its provider App.
    Permit merge commits. Prohibit bypass, force pushes and branch deletion.
    Stop for unsupported rulesets or merge queues. Do not relax protection.
-4. Adapt [ordinary.toml](../examples/host/ordinary.toml) or [linked.toml](../examples/host/linked.toml) as `.factory/merge.toml` on the protected default branch.
-   Both are synthetic, inactive schema 2 examples. Replace every identity, path, reservation and digest.
+4. Adapt [ordinary.toml](../examples/host/ordinary.toml), [review.toml](../examples/host/review.toml) or [linked.toml](../examples/host/linked.toml) as `.factory/merge.toml` on the protected default branch.
+   These are synthetic, inactive schema 2 examples. Replace every identity, path, reservation and digest.
+   Use the [App minimum](github-delivery.md#preflight-and-registration) for each repository. For the review example, require independent approval in branch protection, not just in the policy.
    Match `controller` to the local registration. Use the dedicated App and installation IDs, not the Actions provider ID.
    Permit `ordinary` for normal PRs and `managed` only for [linked issue delivery](github-delivery.md#link-issue-delivery).
 5. List **every** other workflow under `native_workflows` (up to 16). Quote each exact path.
@@ -161,6 +166,9 @@ git show HEAD:.github/workflows/native.yml | sha256sum
    A digest does not make CI required or prove its behavior. Keep its unique required contexts bound to their Apps.
    Missing, extra, changed or competing workflows block commissioning. The scan also rejects FactoryLight references and detected contents writes in native files.
 6. Set `auto_paths` to unique exact paths, not globs. Only edits to existing regular `100644` files qualify.
+   Commissioning checks **every** entry, even if the PR does not touch it. Use only `.md`, `.py`, `.js`, `.jsx`, `.ts`, `.tsx`, `.css`, `.html`, `.go`, `.rs` or `.java`.
+   The [host scope rule](../src/software_factory/host_policy.py) also rejects sensitive names anywhere in the path, including `auth`, `secret` and `worker`, regardless of case.
+   For example, neither `src/math.rb` nor `docs/auth.md` qualifies. Remove ineligible entries from the proposed scope, not from the repository.
    Use small limits on file count and additions plus deletions. Manual exclusions and protected paths always win.
    Keep sensitive behavior manual even in allowed files. Reserve externally owned PR numbers in `reserved_prs`.
    The ordinary lane excludes `factory/` branches, delivery markers and PRs from the registered App. Holds and native auto-merge prevent adoption.

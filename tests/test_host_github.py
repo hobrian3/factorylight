@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import ssl
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -154,6 +155,105 @@ def test_tls_trust_store_loaded_once_per_client(api, ctx):
     assert len(set(api.contexts)) == 1 and first.isdisjoint(api.contexts)
 
 
+@pytest.fixture
+def corporate_ca(tmp_path, ctx):
+    cert = tmp_path / "corporate.pem"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-new",
+            "-x509",
+            "-key",
+            ctx.key,
+            "-out",
+            str(cert),
+            "-subj",
+            "/CN=Corporate proxy",
+            "-addext",
+            "basicConstraints=CA:TRUE",
+            "-addext",
+            "subjectAltName=DNS:api.github.com",
+        ],
+        check=True,
+    )
+    directory = tmp_path / "certs"
+    directory.mkdir()
+    (directory / cert.name).symlink_to(cert)
+    subprocess.run(["openssl", "rehash", directory], check=True)
+    return cert, directory
+
+
+def _handshake(tls, cert, key, hostname):
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, key)
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    client = tls.wrap_bio(incoming, outgoing, server_hostname=hostname)
+    peer = server.wrap_bio(outgoing, incoming, server_side=True)
+    for _ in range(5):
+        for endpoint in (client, peer):
+            try:
+                endpoint.do_handshake()
+            except ssl.SSLWantReadError:
+                continue
+            if endpoint is client:
+                return
+    pytest.fail("TLS handshake did not complete")
+
+
+@pytest.mark.parametrize("store", ["file", "directory"])
+def test_system_ca_sources(api, ctx, monkeypatch, corporate_ca, tmp_path, store):
+    cert, directory = corporate_ca
+    missing = tmp_path / "missing"
+    monkeypatch.setenv("SSL_CERT_FILE", str(missing))
+    monkeypatch.setenv("SSL_CERT_DIR", str(missing))
+    paths = ssl.get_default_verify_paths()._replace(
+        openssl_cafile=str(cert if store == "file" else missing),
+        openssl_capath=str(directory if store == "directory" else missing),
+    )
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: paths)
+    tls = host.Client(ctx)._tls
+    assert tls.check_hostname and tls.verify_mode == ssl.CERT_REQUIRED
+    _handshake(tls, cert, ctx.key, "api.github.com")
+    with pytest.raises(ssl.SSLCertVerificationError):
+        _handshake(tls, cert, ctx.key, "wrong.example")
+
+
+@pytest.mark.parametrize(
+    "store", ["missing", "empty", "unhashed", "bad_hash", "bad_file"]
+)
+def test_no_system_ca_rejects_environment_trust(
+    api, ctx, monkeypatch, corporate_ca, tmp_path, store
+):
+    cert, directory = corporate_ca
+    monkeypatch.setenv("SSL_CERT_FILE", str(cert))
+    monkeypatch.setenv("SSL_CERT_DIR", str(directory))
+    bundle, hashes = tmp_path / "bundle", tmp_path / "hashes"
+    if store != "missing":
+        hashes.mkdir()
+    if store == "unhashed":
+        (hashes / cert.name).symlink_to(cert)
+    if store == "bad_hash":
+        (hashes / "01234567.0").write_text("not a certificate")
+    if store == "bad_file":
+        bundle.write_text("not a certificate")
+    paths = ssl.get_default_verify_paths()._replace(
+        openssl_cafile=str(bundle), openssl_capath=str(hashes)
+    )
+    monkeypatch.setattr(ssl, "get_default_verify_paths", lambda: paths)
+    with pytest.raises(host.Error, match="system CA"):
+        host.Client(ctx)
+    assert not api.calls
+
+
+def test_certificate_failure_diagnostic(api, ctx):
+    client = host.Client(ctx)
+    api.responses.append(Response(ssl.SSLCertVerificationError("private details")))
+    with pytest.raises(host.Error, match="TLS certificate verification") as exc:
+        client.list_page(1)
+    assert "private details" not in str(exc.value)
+
+
 def test_verified_jwt_and_scope(api, ctx, tmp_path):
     client = host.Client(ctx)
     assert client.calls == 6
@@ -285,6 +385,35 @@ def test_conditional_list(ctx, api):
         with pytest.raises(host.Error):
             client.list_page(page, etag)
     assert len(api.calls) == 10
+
+
+def test_repeated_access_denial_does_not_signal_quota(ctx, api):
+    client = host.Client(ctx)
+    for headers in ({}, {"X-RateLimit-Remaining": "12"}, {}):
+        api.responses.append(Response({"message": TOKEN}, 403, **headers))
+        with pytest.raises(host.AccessDenied) as exc:
+            client.get("")
+        assert TOKEN not in str(exc.value)
+        assert exc.value.retry_after is None
+
+
+@pytest.mark.parametrize(
+    "response,delay",
+    [
+        (Response({}, 429), 60),
+        (Response({}, 403, **{"Retry-After": "17"}), 17),
+        (Response({}, 403, **{"X-RateLimit-Remaining": "0"}), 60),
+        (Response({"message": "You have exceeded a secondary rate limit."}, 403), 60),
+        (Response({"message": "API rate limit exceeded"}, 403), 60),
+        (Response({"message": "Triggered an abuse detection mechanism."}, 403), 60),
+    ],
+)
+def test_quota_and_secondary_limit_backoff(ctx, api, response, delay):
+    client = host.Client(ctx)
+    api.responses.append(response)
+    with pytest.raises(host.Error) as exc:
+        client.get("")
+    assert exc.value.retry_after == delay
 
 
 def test_budget_and_no_retry_or_redirect(ctx, api, monkeypatch):
