@@ -69,18 +69,21 @@ def _record(db, row, n, proof, code, owner="none", action=None):
     data = json.dumps(item, sort_keys=True)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if not db.execute(
-            "SELECT 1 FROM pr_targets WHERE registration=?", (key,)
-        ).fetchone():
+        current = db.execute(
+            "SELECT scans FROM pr_targets WHERE registration=?", (key,)
+        ).fetchone()
+        if current is None:
             return
         old = db.execute(
             "SELECT decision FROM pr_queue WHERE registration=? AND number=?", (key, n)
         ).fetchone()
         prev = json.loads(old[0]) if old and old[0] else {}
+        # Linked assessments can precede discovery. Admit them after existing
+        # revisits using the locked scan count, never the worker's stale row.
         db.execute(
-            """INSERT INTO pr_queue(registration,number,decision,observed) VALUES(?,?,?,?)
+            """INSERT INTO pr_queue(registration,number,decision,observed,turn) VALUES(?,?,?,?,?)
                       ON CONFLICT(registration,number) DO UPDATE SET decision=excluded.decision,observed=excluded.observed,stale=0""",
-            (key, n, data, now),
+            (key, n, data, now, 2 * (current[0] + 1)),
         )
         changed = attention_key(prev) != attention_key(item)
         if prev != item:

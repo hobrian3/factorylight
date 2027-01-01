@@ -108,6 +108,23 @@ def test_large_pages_restart_and_backoff(fleet, monkeypatch):
         assert pages[-1] == 3
 
 
+def test_linked_holds_cannot_overtake_revisits(fleet):
+    remote = fleet()
+    api = SimpleNamespace(list_page=lambda page, tag: ([{"number": 1}], None))
+    with manager.registry() as db:
+        original = store.get(db, remote.target)
+        assert host_pr._discover(db, original, api) == 1
+    turns = []
+    for n in range(2, 105):
+        with manager.registry() as db:
+            # The issue worker can retain an old row across concurrent polls.
+            host_pr._hold(db, original, n, {}, host_pr.Hold("waiting", "CI"))
+            turns.append(host_pr._discover(db, store.get(db, remote.target), api))
+    assert 1 in turns[:101]
+    assert turns[0] == 1
+    assert 2 in turns and 3 in turns
+
+
 def test_full_pages_cannot_starve_revisits(fleet):
     remote = fleet()
 
