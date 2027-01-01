@@ -81,8 +81,11 @@ def api(monkeypatch):
         scope=dict(total_count=1, repositories=[repo]),
     )
 
+    mock.contexts = []
+
     class Connection:
         def __init__(self, domain, timeout, context):
+            mock.contexts.append(context)
             assert (
                 domain == "api.github.com"
                 and 0 < timeout <= 30
@@ -140,6 +143,15 @@ def test_offline_blocks_new_and_existing_clients(api, ctx, monkeypatch, flag):
     with pytest.raises(host.Error, match="offline"):
         host.Client(ctx)
     assert len(api.calls) == 6
+
+
+def test_tls_trust_store_loaded_once_per_client(api, ctx):
+    host.Client(ctx)
+    first = set(api.contexts)
+    assert len(api.contexts) > 1 and len(first) == 1
+    api.contexts.clear()
+    host.Client(ctx)
+    assert len(set(api.contexts)) == 1 and first.isdisjoint(api.contexts)
 
 
 def test_verified_jwt_and_scope(api, ctx, tmp_path):

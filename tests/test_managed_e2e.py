@@ -147,7 +147,23 @@ def app_transport(monkeypatch, remote):
 
 
 @pytest.mark.docker
-@pytest.mark.parametrize("upfront", [True, False, "body_drift"])
+@pytest.mark.parametrize(
+    "upfront",
+    [
+        True,
+        False,
+        "body_drift",
+        "pending_ci",
+        "blocked",
+        "last_read",
+        "writer_sha",
+        "final_sha",
+        "no_budget",
+        "preflight",
+        "uncertain",
+        "throttled",
+    ],
+)
 def test_managed_source_standing(
     factory, repo, tmp_path, monkeypatch, planning_policy, upfront
 ):
@@ -277,6 +293,94 @@ def test_managed_source_standing(
         factory("manager", "revoke", TARGET)
         assert poll()["phase"] == "pending"
         merge = authorize("merge")
+    if upfront == "preflight":
+        with monkeypatch.context() as patch:
+            check = delivery.merge_checks
+
+            def recalculate(*args, **kwargs):
+                result = check(*args, **kwargs)
+                remote.pr = dict(remote.pr, mergeable=None, mergeable_state="unknown")
+                return result
+
+            patch.setattr(delivery, "merge_checks", recalculate)
+            assert poll()["phase"] == "pending"
+        remote.pr.update(mergeable=True, mergeable_state="clean")
+    if upfront == "blocked":
+        remote.pr["mergeable_state"] = "blocked"
+        assert poll()["phase"] == "pending"
+        remote.pr["mergeable_state"] = "clean"
+    if upfront in ("pending_ci", "last_read", "writer_sha", "final_sha"):
+        with monkeypatch.context() as patch:
+            if upfront in ("pending_ci", "writer_sha"):
+                assess = host_policy.assess
+                reads = 0
+
+                def pending(api, n, proof, *, managed):
+                    nonlocal reads
+                    result = assess(api, n, proof, managed=managed)
+                    reads += 1
+                    if upfront == "writer_sha" and reads % 3 == 0:
+                        proof["test_merge"] = "9" * 40
+                    if upfront == "pending_ci" and reads % 2 == 0:
+                        raise host_pr.Hold("waiting", "Wait for CI")
+                    return result
+
+                patch.setattr(host_policy, "assess", pending)
+            else:
+                original_read = host_pr.downstream.open_pr
+
+                def blocked(*args, **kwargs):
+                    pr = original_read(*args, **kwargs)
+                    if upfront == "final_sha":
+                        return dict(pr, merge_commit_sha="9" * 40)
+                    return dict(pr, mergeable_state="blocked")
+
+                patch.setattr(host_pr.downstream, "open_pr", blocked)
+            for _ in range(2):
+                waiting = poll()
+                assert waiting["phase"] == "pending", waiting
+            with manager.registry() as db:
+                assert not db.execute("SELECT 1 FROM pr_attempts").fetchall()
+        unused = list((state / item["run"]).glob("manager-merge-unused-*.json"))
+        assert len(unused) == 2
+        assert all(json.loads(path.read_text())["grant_id"] == merge for path in unused)
+    if upfront in ("no_budget", "uncertain", "throttled"):
+        attempts = []
+
+        def interrupted(client, n, head):
+            attempts.append((n, head))
+            if upfront == "no_budget":
+                raise host_pr.Hold("blocked", "No budget")
+            if upfront == "throttled":
+                raise host_github.Error("rate limit", 900)
+            raise OSError("Lost response")
+
+        monkeypatch.setattr(host_github.Client, "merge", interrupted)
+        phase = "held" if upfront == "no_budget" else "merge_uncertain"
+        assert poll()["phase"] == phase
+        if upfront != "throttled":
+            assert poll()["phase"] == phase
+        assert attempts == [(101, remote.commit)]
+        with manager.registry() as db:
+            if upfront == "throttled":
+                import time
+
+                from software_factory import manager_service
+
+                assert manager_service.reserve(db, time.time() + 60) is None
+                row = host_registry.get(db, TARGET)
+                assert row["due"] > time.time() + 800
+                monkeypatch.setattr(
+                    host_github,
+                    "Client",
+                    lambda *a, **kw: pytest.fail("early recovery"),
+                )
+                assert host_pr.recover(db, row) == "uncertain"
+            (attempt,) = db.execute("SELECT * FROM pr_attempts").fetchall()
+            assert attempt["outcome"] == (
+                "not_submitted" if upfront == "no_budget" else "pending"
+            )
+        return
     if upfront == "body_drift":
         original_read = host_pr.downstream.open_pr
 

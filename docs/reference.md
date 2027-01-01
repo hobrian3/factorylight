@@ -1339,7 +1339,9 @@ Commands below follow `factory manager`. No controller starts by default.
 | --- | --- |
 | `register-pr TARGET --repository-id N --base BRANCH --gh-login LOGIN --gh-user-id N --controller NAME --pin SHA` | [Documentation reports](github-delivery.md#documentation-reports-with-github-cli). Pin both stored account identifiers. Optional `--gh-merge` permits exact approvals only. No App flags, linked worker or standing grants. |
 | `approve-pr TARGET --pr N --head SHA --base SHA --controls DIGEST` | [One approved documentation revision](github-delivery.md#one-approved-documentation-revision). Requires explicit gh opt-in, both merge switches, fresh report and matching observation. Expires in 900 seconds. No immediate network write. |
-| `register-pr TARGET --repository-id N --base BRANCH --app-id N --installation-id N --app-slug SLUG --controller NAME --pin SHA --key PATH [--managed]` | Local paused registration. Use positive numeric IDs, a full lowercase verifier commit and a private absolute key path. `--managed` links an existing paused idle issue worker. |
+| `register-pr TARGET --repository-id N --base BRANCH --app-id N --installation-id N --app-slug SLUG --controller NAME --pin SHA --key PATH [--managed]` | Local paused registration. Use positive numeric IDs, a full lowercase verifier commit and a private absolute key path. `--managed` links an existing paused idle issue worker. GitHub must already return a lowercase owner and repository for linked delivery. |
+| `schedule --issues N --open-pr N --pending-ci N --idle N` | [Set separate intervals](github-delivery.md) in seconds, 1–86400. Preserve deadlines and budgets. `configure` resets PR overrides. |
+| `poll-now TARGET [--issues]` | Mark a PR or issue cycle due. This uses normal permissions, not dry-run mode. The existing supervisor dispatches it. Pause, active work and recovery backoff block the request. |
 | `report-pr TARGET` | One GitHub read cycle and local JSON snapshot, even while paused. Exit 1 without commissioning evidence. `write_permission` remains `unverified`. Observed trust drift invalidates the current grant. |
 | `authorize TARGET --controls DIGEST --source SOURCE --action ACTION --path PATH --files N --lines N --hours N` | Replace the entire standing grant and print its ID. Use `commissioning.controls` from a successful report no more than 3,600 seconds old. The grant consumes that proof. |
 | `review [--target TARGET] [--owner reviewer\|author\|operator\|all] [--json]` | Local decisions, default `reviewer`. `all` includes holds. Stale includes invalidated observations, failed polls and age over 300 seconds. |
@@ -1560,7 +1562,7 @@ evidence evaluate readiness inspect replay
 decision check replay
 improvements list inspect analyze dismiss reopen confirm propose approve reproduce implement resolve export issue metrics
 issues sync list draft watch run setup retry reconcile
-manager onboard remove pause resume configure list inspect status serve register-pr report-pr approve-pr authorize revoke reconcile review
+manager onboard remove pause resume configure schedule poll-now list inspect status serve register-pr report-pr approve-pr authorize revoke reconcile review
 eval list run compare review
 bundle create inspect verify
 maintenance check assess status cleanup release compare

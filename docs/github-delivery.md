@@ -169,6 +169,24 @@ Registration is local. It checks the checkout and remote but does not authentica
 
 Both daily limits default to zero. A provider session needs capacity in both counters. Planning, implementation, review and each retry consume separate sessions before launch. Optional scheduled model reviews also require their existing private grant and count against both limits. Failed and uncertain calls remain charged. Totals reset at UTC midnight. Removal does not refund calls. A CLI session can make several model requests. Use provider controls for monetary limits. Leave room for review and recovery before authorizing execution.
 
+To change polling without changing budgets, use seconds (1–86400):
+
+```sh
+factory manager schedule --issues 600 --open-pr 300 --pending-ci 90 --idle 1800
+factory manager status --json
+```
+
+`settings.interval` controls issue cycles. `settings.pr_schedule` overrides the PR interval after each cycle. Pending CI takes priority over other open PRs. An empty queue uses the idle interval. PR cycles add up to 10% jitter. The manager checks one listing page and revisits one PR per cycle. Multiple open PRs therefore increase the time between assessments. A conditional listing response does not replace fresh evidence. A later `manager configure` resets PR intervals to its `--interval`. Neither command moves existing deadlines or changes maintenance criteria.
+
+To request one earlier cycle, choose the registration type:
+
+```sh
+factory manager poll-now example/shop
+factory manager poll-now example/shop --issues
+```
+
+The first command requests PR monitoring. The second requests issue delivery. **These are normal cycles, not dry runs.** Authorized jobs may use provider sessions or deliver changes. Use `report-pr` for read-only commissioning. The request marks the target due for the existing supervisor, even if it is currently offline. Requests coalesce until dispatch. Paused, active or recovering targets reject the request. Check `manager status --json` for completion. Use `manager reconcile` for an uncertain PR write instead.
+
 The scheduler reserves up to the policy job count per cycle, subject to global capacity. It rotates targets and permits up to four extra polling processes. A poll without slots still syncs issues and assesses due maintenance. A waiting target can receive a full cycle when capacity returns. The normal interval starts after completion. Failures double the delay up to 32 intervals. A slow target never overlaps its own cycle.
 
 Status reports the supervisor lock, pauses, reserved slots, cycle outcomes, timestamps in Unix seconds, UTC session counts and worker snapshots. `active` means a reserved cycle, not necessarily a running implementation. Snapshots include job and issue counts, up to ten recent entries per list, available usage samples and maintenance checkpoints. `missing` or `unavailable` is not evidence of an empty queue. The registry and rotating per-target JSON lines logs are under `$XDG_STATE_HOME/factorylight-manager` (default `~/.local/state/factorylight-manager`). Logs use a hash of the host and numeric repository key as the filename. They exclude raw subprocess output and issue text.
@@ -324,6 +342,8 @@ Keep the [private JSON scope](reference.md#manager-action-grants), trusted check
 Pin each issue revision explicitly in the private issue policy's `approvals`. A maintainer label alone cannot authorize standing delivery.
 Review `execute`, `publish`, `merge`, refresh permissions and model budgets separately. No host grant enables them.
 With that exact issue registration paused and idle, add `--managed` to `register-pr` for the same repository name and ID.
+GitHub must already return a lowercase owner and repository name. Changing the spelling locally fails commissioning.
+Managed source delivery requires independent approval of the latest push and complete REST bypass evidence. The GraphQL fallback only covers documentation. A standing grant removes repeated operator action prompts, not the GitHub review. Do not use this path for unattended source merges without an independent reviewer.
 Use the [linked example](../examples/host/linked.toml) with its own identities. Pause, resume and removal now affect both registrations.
 
 Linked writes use the host grant instead of rotating `approval` in the JSON file. They do not fall back to single-use consent.

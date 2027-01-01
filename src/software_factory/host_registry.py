@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS pr_queue(
  observed REAL, decision TEXT, stale INTEGER DEFAULT 0, PRIMARY KEY(registration,number));
 CREATE TABLE IF NOT EXISTS pr_history(
  id INTEGER PRIMARY KEY, registration TEXT, at REAL, event TEXT, details TEXT);
+CREATE TABLE IF NOT EXISTS pr_backoff(registration TEXT PRIMARY KEY, until REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS pr_attempts(
  attempt TEXT PRIMARY KEY, registration TEXT, number INTEGER, decision TEXT,
  outcome TEXT, created REAL, receipt TEXT);
@@ -204,6 +205,11 @@ def register(app):
                         "Use both gh identity flags without App credentials or --managed"
                     )
             else:
+                if managed and target != target.lower():
+                    raise typer.BadParameter(
+                        "Mixed-case repository names are unsupported with --managed. "
+                        "Do not lowercase the GitHub name to bypass this check."
+                    )
                 if (
                     not key
                     or not app_id

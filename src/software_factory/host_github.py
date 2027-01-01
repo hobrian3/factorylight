@@ -12,6 +12,7 @@ import subprocess
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -301,6 +302,13 @@ class Client(downstream.GitHub):
         _repo(scope["repositories"], c)
         return token
 
+    @cached_property
+    def _tls(self):
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        paths = ssl.get_default_verify_paths()
+        tls.load_verify_locations(paths.openssl_cafile, paths.openssl_capath)
+        return tls
+
     def _send(self, token, method, path, payload=None, etag=None):
         if updates.offline():
             raise Error("GitHub access disabled in offline mode")
@@ -321,11 +329,8 @@ class Client(downstream.GitHub):
             if payload is not None:
                 headers["Content-Type"] = "application/json"
                 body = json.dumps(payload, allow_nan=False).encode()
-            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            paths = ssl.get_default_verify_paths()
-            tls.load_verify_locations(paths.openssl_cafile, paths.openssl_capath)
             conn = http.client.HTTPSConnection(
-                "api.github.com", timeout=min(30, remaining), context=tls
+                "api.github.com", timeout=min(30, remaining), context=self._tls
             )
             try:
                 conn.request(method, "/" + path, body, headers)

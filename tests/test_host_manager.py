@@ -223,6 +223,62 @@ def test_final_drift(fleet, change):
     assert not remote.writes
 
 
+def test_pending_fence_and_recovery_throttle(fleet, monkeypatch):
+    remote = fleet()
+    arm(remote)
+    remote.loss = "before"
+    poll(remote)
+    cli("poll-now", remote.target, ok=False)
+    original = host_pr._client
+
+    def throttled(*args, **kwargs):
+        client = original(*args, **kwargs)
+
+        def limited(*args, **kwargs):
+            raise host_github.Error("throttled", 600)
+
+        client.get = limited
+        return client
+
+    monkeypatch.setattr(host_pr, "_client", throttled)
+    poll(remote)
+    with manager.registry() as db:
+        row = store.get(db, remote.target)
+        assert row["due"] >= row["finished"] + 600 and store.pending(db, row)
+    assert len(remote.writes) == 1
+
+
+def test_busy_recovery_never_authenticates(fleet, monkeypatch):
+    remote = fleet()
+    arm(remote)
+    remote.loss = "before"
+    poll(remote)
+    with manager.registry() as db:
+        row = store.get(db, remote.target)
+        with host_pr._lease(row):
+            monkeypatch.setattr(
+                host_github,
+                "Client",
+                lambda *a, **kw: pytest.fail("credential used before lease"),
+            )
+            poll(remote)
+        assert store.pending(db, row) and store.get(db, remote.target)["requests"] == 0
+    assert len(remote.writes) == 1
+
+
+def test_recovery_cycle_accounts_for_read_requests(fleet):
+    remote = fleet()
+    arm(remote)
+    remote.loss = "before"
+    poll(remote)
+    remote.pr.update(state="closed", merged_at=None)
+    poll(remote)
+    with manager.registry() as db:
+        row = store.get(db, remote.target)
+        assert row["result"] == "reconciled" and row["requests"] > 0
+    assert len(remote.writes) == 1
+
+
 @pytest.mark.parametrize("loss", ["before", "after", "cancel"])
 def test_restart_pending_never_retries(fleet, loss):
     remote = fleet()
@@ -355,6 +411,50 @@ def test_failed_and_pending_checks_change_owner(fleet):
     assert a.merges == [1] and not review("author")
 
 
+def test_activity_schedule_and_coalesced_request(fleet):
+    a = fleet()
+    cli(
+        "schedule",
+        "--issues",
+        "600",
+        "--open-pr",
+        "300",
+        "--pending-ci",
+        "90",
+        "--idle",
+        "1800",
+    )
+    cli("poll-now", a.target, ok=False)
+    cli("resume", "--target", a.target)
+    cli("poll-now", a.target, ok=False)
+    cli("resume")
+
+    def delay():
+        poll(a)
+        with manager.registry() as db:
+            r = store.get(db, a.target)
+            assert not r["failures"]
+            return r["due"] - r["finished"]
+
+    assert 300 <= delay() <= 330
+    runs = a.routes[f"commits/{HEAD}/check-runs?filter=all"]["check_runs"]
+    runs[0].update(status="queued", conclusion=None)
+    assert 90 <= delay() <= 99 and not review("reviewer")
+    for _ in range(2):
+        cli("poll-now", a.target)
+    with manager.registry() as db:
+        row = store.get(db, a.target)
+        assert row["due"] == 0 and row["scans"] == 2 and not row["authorized"]
+        with manager_service.lock(
+            manager_service.location("poll:" + row["registration"]).with_suffix(".lock")
+        ):
+            cli("poll-now", a.target, ok=False)
+    a.pr["state"] = "closed"
+    assert 1800 <= delay() <= 1980
+    cli("configure", "--jobs", "1", "--daily-calls", "0", "--interval", "50")
+    assert 50 <= delay() <= 55 and not a.writes
+
+
 def test_throttle_isolated_and_prior_review_survives(fleet):
     a, b = fleet(), fleet(74)
     arm(a)
@@ -367,6 +467,7 @@ def test_throttle_isolated_and_prior_review_survives(fleet):
 
     b.listing = throttle
     poll(b)
+    cli("poll-now", b.target, ok=False)
     poll(a)
     assert review("reviewer")[0]["stale"] and not review("operator")
     assert a.merges == [1] and not b.writes

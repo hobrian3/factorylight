@@ -24,6 +24,23 @@ def db():
         yield db
 
 
+def test_supervisor_preserves_gh_keyring_not_tokens(db, monkeypatch):
+    for name in (
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_RUNTIME_DIR",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "GH_CONFIG_DIR",
+    ):
+        monkeypatch.setenv(name, "synthetic")
+    launch = Mock()
+    monkeypatch.setattr(service.subprocess, "Popen", launch)
+    service.pr_tick(db, {})
+    env = launch.call_args.kwargs["env"]
+    assert env["DBUS_SESSION_BUS_ADDRESS"] == env["XDG_RUNTIME_DIR"] == "synthetic"
+    assert not {"GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR"} & env.keys()
+
+
 def test_restart_counts_inherited_lanes(db, monkeypatch):
     popen = subprocess.Popen
     processes = []

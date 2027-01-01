@@ -242,6 +242,25 @@ def test_managed_documentation_grant(tmp_path, repo, monkeypatch):
         load()
 
 
+def test_requested_issue_cycle_uses_existing_capacity(factory, tmp_path, repo):
+    from software_factory.manager_service import finish, reserve
+
+    factory(*setup(repo, tmp_path / "first"))
+    factory("manager", "resume", "--target", "sample/one")
+    factory("manager", "resume")
+    with manager.registry() as db:
+        first = reserve(db, 10)
+        finish(db, first, "complete", 12)
+        assert not reserve(db, 13)
+        for _ in range(2):
+            factory("manager", "poll-now", "sample/one", "--issues")
+        row = reserve(db, 14)
+        assert row["slots"] == 1 and not reserve(db, 15)
+        factory("manager", "poll-now", "sample/one", "--issues", code=2)
+        finish(db, row, "complete", 16)
+        assert not reserve(db, 17)
+
+
 def test_registry(factory, tmp_path, repo):
     second = shutil.copytree(repo, tmp_path / "other")
     args = setup(repo, tmp_path / "first")

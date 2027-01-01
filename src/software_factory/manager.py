@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import time
 import tomllib
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -59,6 +60,8 @@ def registry():
         CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, paused INTEGER,
             daily_calls INTEGER, jobs INTEGER, interval INTEGER);
         INSERT OR IGNORE INTO settings VALUES(1,1,0,1,60);
+        CREATE TABLE IF NOT EXISTS pr_schedule(id INTEGER PRIMARY KEY, open_pr INTEGER,
+            pending_ci INTEGER, idle INTEGER);
         CREATE TABLE IF NOT EXISTS repos(key TEXT PRIMARY KEY, target TEXT UNIQUE,
             checkout TEXT UNIQUE, repo TEXT, state TEXT, policy TEXT, pin TEXT,
             paths TEXT, verification TEXT, grants TEXT, paused INTEGER DEFAULT 1, daily_calls INTEGER,
@@ -279,12 +282,74 @@ def configure(
     daily_calls: int = typer.Option(..., min=0),
     interval: int = typer.Option(60, min=1, max=86400),
 ):
-    """Set global implementation capacity, daily calls and poll seconds."""
+    """Set capacity, daily calls and base poll seconds. Reset PR overrides."""
     with command() as db:
         db.execute(
             "UPDATE settings SET jobs=?,daily_calls=?,interval=?",
             (jobs, daily_calls, interval),
         )
+        db.execute("DELETE FROM pr_schedule")
+
+
+@app.command()
+def schedule(
+    issues: int = typer.Option(..., min=1, max=86400),
+    open_pr: int = typer.Option(..., min=1, max=86400),
+    pending_ci: int = typer.Option(..., min=1, max=86400),
+    idle: int = typer.Option(..., min=1, max=86400),
+):
+    """Set polling seconds without changing budgets, grants or existing deadlines."""
+    with command() as db:
+        db.execute("UPDATE settings SET interval=?", (issues,))
+        db.execute(
+            "INSERT OR REPLACE INTO pr_schedule VALUES(1,?,?,?)",
+            (open_pr, pending_ci, idle),
+        )
+
+
+def pr_schedule(db):
+    row = db.execute("SELECT open_pr,pending_ci,idle FROM pr_schedule").fetchone()
+    if row:
+        return dict(row)
+    return dict.fromkeys(
+        ("open_pr", "pending_ci", "idle"),
+        db.execute("SELECT interval FROM settings").fetchone()[0],
+    )
+
+
+@app.command()
+def poll_now(target: str, issues: bool = False):
+    """Request one normal PR cycle, or an authorized issue cycle with --issues."""
+    from .manager_service import location, lock
+
+    with command() as db:
+        row = lookup(db, target) if issues else host_registry.cli_target(db, target)
+        if row["paused"] or db.execute("SELECT paused FROM settings").fetchone()[0]:
+            raise typer.BadParameter("Polling is paused")
+        if (
+            row["failures"]
+            or db.execute(
+                "SELECT 1 FROM pr_targets JOIN pr_backoff USING(registration) WHERE target=? AND until>?",
+                (target, time.time()),
+            ).fetchone()
+        ):
+            raise typer.BadParameter("Respect the scheduled recovery cycle")
+        if issues:
+            if row["token"]:
+                raise typer.BadParameter("Issue cycle already running")
+            db.execute("UPDATE repos SET due=0 WHERE target=?", (target,))
+        else:
+            if host_registry.pending(db, row):
+                raise typer.BadParameter("Reconcile the outstanding attempt first")
+            try:
+                with lock(location("poll:" + row["registration"]).with_suffix(".lock")):
+                    db.execute(
+                        "UPDATE pr_targets SET due=0 WHERE registration=?",
+                        (row["registration"],),
+                    )
+            except BlockingIOError as exc:
+                raise typer.BadParameter("PR cycle already running") from exc
+    typer.echo("Due on the next supervisor tick. Check manager status for completion.")
 
 
 def switches(row):
@@ -313,6 +378,8 @@ def report(target, details, as_json):
     with registry() as db:
         settings = dict(db.execute("SELECT * FROM settings").fetchone())
         settings["calls"] = usage(db)
+        if db.execute("SELECT 1 FROM pr_schedule").fetchone():
+            settings["pr_schedule"] = pr_schedule(db)
         from .manager_service import running
 
         settings["running"] = running()

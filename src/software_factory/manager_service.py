@@ -110,8 +110,11 @@ def reserve(db, now):
             return
         row = db.execute(
             """SELECT * FROM repos WHERE paused=0 AND token IS NULL
-            AND (due<=? OR (waiting AND ?>0)) ORDER BY turn,target LIMIT 1""",
-            (now, free),
+            AND (due<=? OR (waiting AND ?>0))
+            AND NOT EXISTS (SELECT 1 FROM pr_targets t JOIN pr_backoff b USING(registration)
+              WHERE t.managed AND t.target=repos.target AND b.until>?)
+            ORDER BY turn,target LIMIT 1""",
+            (now, free, now),
         ).fetchone()
         if not row:
             return
@@ -345,8 +348,10 @@ def pr_tick(db, children, installation=None, stopping=None):
     if stopping is not None or len(children) >= 2:
         return
     for row in db.execute(
-        "SELECT * FROM pr_targets WHERE paused=0 AND (SELECT paused FROM settings)=0 AND due<=? ORDER BY turn,target",
-        (now,),
+        """SELECT * FROM pr_targets WHERE paused=0 AND (SELECT paused FROM settings)=0 AND due<=?
+        AND NOT EXISTS (SELECT 1 FROM pr_backoff b WHERE b.registration=pr_targets.registration AND b.until>?)
+        ORDER BY turn,target""",
+        (now, now),
     ).fetchall():
         key = row["registration"]
         if key in children:
@@ -382,6 +387,8 @@ def pr_tick(db, children, installation=None, stopping=None):
                         in (
                             "HOME",
                             "XDG_STATE_HOME",
+                            "DBUS_SESSION_BUS_ADDRESS",
+                            "XDG_RUNTIME_DIR",
                             "PATH",
                             "FACTORY_OFFLINE",
                             "UV_OFFLINE",

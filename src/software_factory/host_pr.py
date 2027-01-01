@@ -191,7 +191,8 @@ def _confirm(db, row, client, attempt, record, reply=None):
     proof = dict(record)
     try:
         downstream.confirm(client, proof["pr"], proof, proof["tree"], reply)
-    except _ERRORS:
+    except _ERRORS as exc:
+        client.retry_after = _backoff(db, row, exc)
         _record(
             db,
             row,
@@ -206,7 +207,8 @@ def _confirm(db, row, client, attempt, record, reply=None):
     return proof["landed"]
 
 
-def recover(db, row):
+def recover(db, row, *, stats=None):
+    api = None
     try:
         with _lease(row):
             pending = store.pending(db, row)
@@ -241,8 +243,16 @@ def recover(db, row):
                         )
                         return "external_merge"
             return _confirm(db, row, api, pending["attempt"], record)
-    except _ERRORS:
+    except _ERRORS as exc:
+        retry = _backoff(db, row, exc)
+        if stats is not None:
+            stats["retry"] = retry or 0
         return "uncertain"
+    finally:
+        if stats is not None and api is not None:
+            stats["calls"] = api.calls
+            if getattr(api, "retry_after", None):
+                stats["retry"] = api.retry_after
 
 
 def _authenticated(db, row, fn, *args, **kwargs):
@@ -253,7 +263,31 @@ def _authenticated(db, row, fn, *args, **kwargs):
         raise
 
 
+def _backoff(db, row, error):
+    # The linked worker and PR scheduler share an installation quota. A
+    # pause, revoke or restart may reset due, but not the server deadline.
+    delay = getattr(error, "retry_after", None)
+    if delay:
+        until = time.time() + delay
+        with db:
+            db.execute(
+                "INSERT INTO pr_backoff VALUES(?,?) ON CONFLICT(registration) DO UPDATE SET until=max(until,excluded.until)",
+                (row["registration"], until),
+            )
+            db.execute(
+                "UPDATE pr_targets SET due=max(due,?) WHERE registration=?",
+                (until, row["registration"]),
+            )
+    return delay
+
+
 def _client(db, row, **kwargs):
+    limit = db.execute(
+        "SELECT until FROM pr_backoff WHERE registration=?", (row["registration"],)
+    ).fetchone()
+    remaining = limit[0] - time.time() if limit else 0
+    if remaining > 0:
+        raise host_github.Error("Wait for the installation quota", remaining)
     return _authenticated(db, row, host_github.Client, **kwargs)
 
 
@@ -289,12 +323,32 @@ def _merge(db, row, api, n, record, *, managed=False):
         db, row, writer, fresh, n=n, managed=managed, expected=record["controls"]
     )
     if (
+        managed
+        and fresh != record
+        and fresh == dict(record, test_merge=fresh["test_merge"])
+    ):
+        raise Hold("waiting", "Wait for refreshed test merge evidence")
+    if (
         fresh != record
         or downstream.tip(writer, policy.base) != record["base"]
         or downstream.remote_mode(writer) != "merge"
     ):
         raise Hold("stale", "Reassess changed evidence")
     latest = downstream.open_pr(writer, n, policy, record["base"], {}, managed=managed)
+    if managed:
+        _check_body(latest)
+        if (
+            latest["head"]["sha"] == fresh["head"]
+            and latest["head"]["ref"] == branch
+            and (
+                latest["mergeable_state"] in ("blocked", "unknown", "unstable")
+                or (
+                    latest["mergeable_state"] == "clean"
+                    and latest["merge_commit_sha"] != fresh["test_merge"]
+                )
+            )
+        ):
+            raise Hold("waiting", "Wait for GitHub mergeability")
     if (
         latest["head"]["sha"] != fresh["head"]
         or latest["head"]["ref"] != branch
@@ -303,7 +357,6 @@ def _merge(db, row, api, n, record, *, managed=False):
     ):
         raise Hold("stale", "Reassess changed PR")
     if managed:
-        _check_body(latest)
         manager_control.check_active()
     attempt = uuid.uuid4().hex
     record.update(grant=grant["id"], generation=grant["generation"], attempt_id=attempt)
@@ -331,11 +384,23 @@ def _merge(db, row, api, n, record, *, managed=False):
             # GitHub.merge checks the remaining budget before transport.
             _finish(db, row, attempt, "not_submitted", record)
             return "not_submitted"
-        except _ERRORS:
+        except _ERRORS as exc:
+            if _backoff(db, row, exc):
+                _record(
+                    db,
+                    row,
+                    n,
+                    record,
+                    "uncertain",
+                    "operator",
+                    "Reconcile after the GitHub rate limit resets.",
+                )
+                raise
             reply = None
         return _confirm(db, row, writer, attempt, record, reply)
     finally:
         api.calls += writer.calls
+        api.retry_after = getattr(writer, "retry_after", None)
 
 
 def _one(db, row, api, n, report, controls):
@@ -461,6 +526,7 @@ def cycle(db, row, *, report=False):
     """One discovery page, one decision. A commissioning call cannot reach PUT."""
     api = None
     retry = 0
+    recovery = {}
     proof = {}
     result = "complete"
     success = False
@@ -482,7 +548,7 @@ def cycle(db, row, *, report=False):
             )
     try:
         if store.pending(db, row):
-            if recover(db, row) == "uncertain":
+            if recover(db, row, stats=recovery) == "uncertain":
                 raise Hold("blocked", "Reconcile the pending attempt", "uncertain")
             result = "reconciled"
         else:
@@ -520,11 +586,21 @@ def cycle(db, row, *, report=False):
         with db:
             db.execute("DELETE FROM pr_queue WHERE registration=? AND number=0", (key,))
     except _ERRORS as exc:
-        retry = getattr(exc, "retry_after", 0) or 0
+        retry = _backoff(db, row, exc) or 0
         result = exc.code if isinstance(exc, Hold) else "unavailable"
         if not retry or row["failures"] >= 2:
             _record(db, row, 0, proof, result, "operator")
-    interval = db.execute("SELECT interval FROM settings").fetchone()[0]
+    retry = max(retry, recovery.get("retry", 0), getattr(api, "retry_after", None) or 0)
+    schedule = manager.pr_schedule(db)
+    activity = "idle"
+    for (decision,) in db.execute(
+        "SELECT decision FROM pr_queue WHERE registration=? AND number>0", (key,)
+    ):
+        activity = "open_pr"
+        if decision and json.loads(decision)["code"] == "pending":
+            activity = "pending_ci"
+            break
+    interval = schedule[activity]
     failures = 0 if success else row["failures"] + 1
     delay = max(retry, interval * (2 ** min(failures, 5))) + random.uniform(
         0, interval * 0.1
@@ -533,7 +609,14 @@ def cycle(db, row, *, report=False):
     with db:
         db.execute(
             "UPDATE pr_targets SET finished=?,result=?,failures=?,due=?,requests=? WHERE registration=?",
-            (now, result, failures, now + delay, api.calls if api else 0, key),
+            (
+                now,
+                result,
+                failures,
+                now + delay,
+                api.calls if api else recovery.get("calls", 0),
+                key,
+            ),
         )
 
 
@@ -754,28 +837,38 @@ def managed_merge(target, n, head, base, branch, tree):
             with _lease(row):
                 proof = _proof(row, n)
                 api = _client(db, row)
-                _trusted(db, row, api, proof, n=n, managed=True)
-                if (head, base, branch, tree) != (
-                    proof["head"],
-                    proof["base"],
-                    proof["branch"],
-                    proof["tree"],
-                ):
-                    raise ValueError("Managed proof mismatch")
-                grant = store.active(db, row, proof["controls"])
-                if _permission.get() != (
-                    target,
-                    "merge",
-                    grant["id"],
-                    row["epoch"],
-                    base,
-                    tuple(proof["paths"]),
-                    proof["lines"],
-                ):
-                    raise ValueError("Missing matching issue reservation")
+                permission = _permission.get()
                 _permission.set(None)
                 try:
-                    return downstream.sha(_merge(db, row, api, n, proof, managed=True))
+                    _trusted(db, row, api, proof, n=n, managed=True)
+                    if (head, base, branch, tree) != (
+                        proof["head"],
+                        proof["base"],
+                        proof["branch"],
+                        proof["tree"],
+                    ):
+                        raise ValueError("Managed proof mismatch")
+                    grant = store.active(db, row, proof["controls"])
+                    if permission != (
+                        target,
+                        "merge",
+                        grant["id"],
+                        row["epoch"],
+                        base,
+                        tuple(proof["paths"]),
+                        proof["lines"],
+                    ):
+                        raise ValueError("Missing matching issue reservation")
+                    result = _merge(db, row, api, n, proof, managed=True)
+                    if result in ("not_submitted", "uncertain"):
+                        return result
+                    return downstream.sha(result)
+                except Hold as error:
+                    # _merge sets attempt_id before reserving or submitting a PUT.
+                    if error.outcome != "waiting" or "attempt_id" in proof:
+                        raise
+                    _hold(db, row, n, proof, error)
+                    return "waiting"
                 except _ChangedPR:
                     _record(
                         db,

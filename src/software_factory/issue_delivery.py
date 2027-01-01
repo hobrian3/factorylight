@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tomllib
+import uuid
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1093,7 +1094,13 @@ def review_checks(p, d, pr, review, protection, solo, get):
         and all(t["isResolved"] is True for t in threads["nodes"]),
         "Unresolved review threads",
     )
-    if pr["mergeable"] is None or pr["mergeable_state"] in ("unknown", "unstable"):
+    if (
+        pr["mergeable"] is None
+        or pr["mergeable_state"] in ("unknown", "unstable")
+        or (
+            managed() and pr["mergeable"] is True and pr["mergeable_state"] == "blocked"
+        )
+    ):
         raise Pending("Waiting for GitHub mergeability")
     require(
         pr["mergeable"] is True and pr["mergeable_state"] == "clean",
@@ -1381,6 +1388,17 @@ def _integrate(db, out, repo, path, p, key):
         )
         authorize()
         latest = github.api(prefix + str(d["pr"]), host=p.host)
+        if managed() and latest != pr:
+            # A new GitHub test merge needs a full check on the next poll.
+            volatile = ("mergeable", "mergeable_state", "merge_commit_sha")
+            if latest == dict(pr, **{k: latest[k] for k in volatile if k in latest}):
+                if latest["mergeable"] is not False and latest["mergeable_state"] in (
+                    "clean",
+                    "blocked",
+                    "unknown",
+                    "unstable",
+                ):
+                    raise Pending("Waiting for GitHub mergeability")
         require(latest == pr, "PR changed during preflight")
         if refreshed or managed():
             merge_checks(
@@ -1438,8 +1456,16 @@ def _integrate(db, out, repo, path, p, key):
                 request["branch"],
                 (refreshed or request)["tree"],
             )
-            if landed == "not_submitted":
-                save(db, key, "held", "Managed PR changed. Merge not submitted")
+            if landed == "waiting":
+                # No host attempt exists. Preserve the unused receipt and require
+                # fresh authorization before a later poll can reserve a merge.
+                receipt = run.path / "manager-merge.json"
+                archive = run.path / f"manager-merge-unused-{uuid.uuid4().hex}.json"
+                os.link(receipt, archive)
+                receipt.unlink()
+                save(db, key, "pending", "Wait for matching host merge evidence")
+            elif landed == "not_submitted":
+                save(db, key, "held", "Managed merge not submitted. Inspect host PR")
             elif re.fullmatch("[0-9a-f]{40}", landed):
                 save(db, key, "merged", merged=landed)
             return
