@@ -22,11 +22,16 @@ def enrolled(target):
 
 def publication_access(target, metadata):
     """A read-scoped App response cannot attest to a separate write mint."""
-    from . import host_pr
+    from . import host_github, host_pr
+    from .issue_delivery import Hold
 
     if not enrolled(target):
         return metadata
-    if host_pr.check_push(target) is not True:
+    try:
+        permitted = host_pr.check_push(target)
+    except (host_github.AccessDenied, host_github.InvalidIdentity) as exc:
+        raise Hold("GitHub access denied") from exc
+    if permitted is not True:
         raise Pending("Missing repository write permission for the registered App")
     return dict(metadata, permissions={"push": True})
 

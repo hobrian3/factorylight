@@ -298,7 +298,7 @@ After a lost reply, App confirmation requires the merge commit at the branch tip
 
 ### Preflight and registration
 
-1. Confirm the reviewed CLI lists `factory manager register-pr --help`. Check `/usr/bin/openssl`, system CA trust, clock and GitHub connectivity.
+1. Confirm the reviewed CLI lists `factory manager register-pr --help`. Check `/usr/bin/openssl`, system CA trust, clock and GitHub connectivity. The App client uses OpenSSL's compiled system CA file or hashed CA directory. Install approved corporate roots in that system store. Repository settings and `SSL_CERT_FILE` or `SSL_CERT_DIR` overrides cannot select trust roots. Never disable hostname or certificate verification.
    Linked refresh also needs `/usr/bin/git`. Check the same installation and state root under the [user service](#user-service-and-recovery).
 2. Pause and drain any previous owner. Reconcile all outstanding writes before handoff. Stop the service before copying state or upgrading.
    Back up the entire private manager directory, issue state, policies, trusted inputs and receipts. Protect keys separately.
@@ -308,7 +308,7 @@ After a lost reply, App confirmation requires the merge commit at the branch tip
    Start with read access to Actions, Administration, Checks, Contents, Metadata, Pull requests, Commit statuses and Variables (`actions_variables`).
    This is the minimum for ordinary reports. Ordinary merging adds Contents write, not Pull requests write.
    Linked issue reads add Issues read. Object preparation, branch writes and merging require Contents write.
-   PR creation requests Pull requests write. Linked validation and publication also probe a `push` token with Contents write, even for a `create` grant.
+   PR creation requests Pull requests write. Linked validation and publication also probe a `push` token with Contents write, even for a `create` grant. A denied token or invalid identity requires an operator to check installation permissions. A quota deadline requires waiting.
    The probe does not push or authorize a push. The client rejects unrelated permissions. Test actual token scope in the pilot.
    Each authentication first requests metadata read without a repository filter. It lists the installation's repositories and requires exactly the registered one.
    This adds two requests. The separate operation token requests only the registered repository and the permissions for that operation.

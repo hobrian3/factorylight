@@ -59,6 +59,32 @@ def test_linked_deadline_survives_new_connections(fleet, monkeypatch, stage):
     assert calls == [*sent, "authentication"]
 
 
+@pytest.mark.parametrize("quota", [False, True])
+def test_publication_probe_distinguishes_denial_from_quota(fleet, monkeypatch, quota):
+    from software_factory import issue_delivery, managed_grants
+
+    remote = fleet()
+    with manager.registry() as db, db:
+        db.execute("UPDATE pr_targets SET managed=1, authorized='{}'")
+    monkeypatch.setenv("FACTORY_MANAGER_ID", "github.com:73")
+    monkeypatch.setenv("FACTORY_MANAGER_DB", str(manager.database()))
+    monkeypatch.setattr(manager_control, "check_active", lambda: None)
+    monkeypatch.setattr(managed_grants, "managed", lambda: True)
+
+    def mint(context, *, operation):
+        assert operation == "push"
+        if quota:
+            raise host_github.Error("quota", 600)
+        raise host_github.AccessDenied("GitHub access denied")
+
+    monkeypatch.setattr(host_github, "Client", mint)
+    with pytest.raises(issue_delivery.Hold) as exc:
+        managed_grants.publication_access(remote.target, {})
+    assert isinstance(exc.value, issue_delivery.Pending) is quota
+    if not quota:
+        assert str(exc.value) == "GitHub access denied"
+
+
 def test_failed_check_advises_new_reviewed_head(fleet):
     remote = fleet()
     cli("resume", "--target", remote.target)

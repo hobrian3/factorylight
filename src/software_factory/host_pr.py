@@ -699,6 +699,8 @@ def check_push(target):
                 return False
             _client(db, row, operation="push")
             return True
+    except (host_github.AccessDenied, host_github.InvalidIdentity):
+        raise
     except _ERRORS:
         return False
 
