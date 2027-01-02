@@ -56,7 +56,7 @@ If CI changes, review the new bytes and hashes before updating the policy. Never
 Duplicate checks need [proof across attempts](downstream-pilot.md#built-in-token-compatibility). A newer green check alone cannot resolve a duplicate.
 
 **Keep report mode. Automatic merging is NO GO.** On personal GitHub.com repositories, version 3 can verify [one exact branch ruleset or exact classic protection](downstream-pilot.md#built-in-token-compatibility).
-Keep existing protections. A strict ruleset must qualify independently. Version 3 targets enforcement on the individual request, not proof that nobody can bypass the rules.
+Keep existing protections. A strict ruleset must qualify independently. If REST omits the merge-commit setting, the job checks `mergeCommitAllowed` through GraphQL with the same token. Missing evidence, an identity mismatch or an explicit denial blocks delivery. Version 3 targets enforcement on the individual request, not proof that nobody can bypass the rules.
 Do not activate if a required follow-up depends on a token-generated push or PR event. GitHub can suppress that event.
 
 Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. A reviewed `mode = "merge"` asserts exclusive merge ownership and compatible post-merge behavior.

@@ -29,7 +29,27 @@ class Client(host_github.Client):
         if path == f"branches/{branch}/protection":
             require(self.rule is not None, "Missing effective rule")
             return self.rule
-        return super().get(path)
+        item = super().get(path)
+        if path == "" and "allow_merge_commit" not in item:
+            # Read-only repository metadata can omit the REST merge settings.
+            owner, name = self.context.repo.split("/")
+            reply = self.request(
+                "graphql",
+                dict(
+                    query="query($owner:String!,$name:String!){repository(owner:$owner,name:$name){databaseId nameWithOwner mergeCommitAllowed}}",
+                    variables=dict(owner=owner, name=name),
+                ),
+            )
+            repo = (reply.get("data") or {}).get("repository") or {}
+            require(
+                "errors" not in reply
+                and repo.get("databaseId") == self.context.repository_id
+                and repo.get("nameWithOwner") == self.context.repo
+                and repo.get("mergeCommitAllowed") is True,
+                "Cannot confirm merge commits are enabled for this repository",
+            )
+            return dict(item, allow_merge_commit=repo["mergeCommitAllowed"])
+        return item
 
     def _authorize(self, method, route, payload):
         require(
@@ -531,6 +551,7 @@ def trigger(api, event, payload):
 def main():
     env = os.environ
     recovered = False
+    stage = "protected workflow and job identity"
     try:
         context = d.Context.runner(env, builtin=True)
         token = env.pop("FACTORYLIGHT_JOB_TOKEN")
@@ -542,6 +563,7 @@ def main():
         api = Client(context, token, int(env["GITHUB_RUN_ID"]))
         event = env["GITHUB_EVENT_NAME"]
         resetting = context.mode == "report" and event == "workflow_dispatch"
+        stage = "controller run and recovery evidence"
         try:
             recovery(api, event)
         except Hold as exc:
@@ -555,12 +577,15 @@ def main():
             priority = trigger(
                 api, event, json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
             )
+            stage = "attempt history"
             rows = recover_operations(api)
             if not rows:
+                stage = "open pull request evidence"
                 rows = sweep(api, priority)
         if resetting:
             # PR-level stale decisions can precede any protected control reads.
             # Require independent current authority even for an empty sweep.
+            stage = "protected repository and policy evidence"
             actions_policy.authority(api, {})
             recovered = all(
                 row["outcome"] not in ("blocked", "uncertain")
@@ -575,7 +600,7 @@ def main():
     except host_github.Error:
         rows = [result({}, "waiting", "Retry GitHub reads on the next sweep")]
     except (OSError, *_INVALID):
-        rows = [result({}, "blocked", "Check protected workflow and job identity")]
+        rows = [result({}, "blocked", f"Check {stage}")]
     print(json.dumps(rows, sort_keys=True))
     with Path(env["GITHUB_STEP_SUMMARY"]).open("a") as out:
         print("### FactoryLight decisions", file=out)

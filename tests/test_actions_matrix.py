@@ -95,11 +95,18 @@ class ActionsRemote(Remote):
         self.responses = []
         self.competing_attempt = False
         self.journal = []
+        self.merge_setting = dict(
+            databaseId=self.context.repository_id,
+            nameWithOwner=self.context.repo,
+            mergeCommitAllowed=True,
+        )
 
     def send(
         self, token, method, endpoint, payload=None, etag=None, *, with_status=False
     ):
         assert token == "ghs_fixture"
+        if endpoint == "graphql" and "mergeCommitAllowed" in payload["query"]:
+            return dict(data=dict(repository=self.merge_setting)), None
         if endpoint.startswith(f"{self.prefix}/compare/"):
             return self.routes[endpoint[len(self.prefix) + 1 :]], None
         if endpoint.startswith(f"{self.prefix}/commits?sha="):
@@ -169,6 +176,30 @@ def remote(monkeypatch, request):
         actions_rules, "protection", lambda api, branch, base: deepcopy(server.rule)
     )
     return server
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {},
+        {"mergeCommitAllowed": False},
+        {"mergeCommitAllowed": None},
+        {"databaseId": -1},
+        {"nameWithOwner": "other/project"},
+    ],
+)
+def test_job_repository_visibility(remote, change):
+    del remote.routes[""]["allow_merge_commit"]
+    remote.merge_setting.update(change)
+    row = remote.run()
+    assert row["outcome"] == ("blocked" if change else "merged"), row
+    assert len(remote.writes) == int(not change)
+
+
+def test_explicit_merge_denial_is_final(remote):
+    remote.routes[""]["allow_merge_commit"] = False
+    assert remote.run()["outcome"] == "blocked"
+    assert not remote.writes
 
 
 def test_exact_landing(remote):
