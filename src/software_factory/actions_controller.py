@@ -33,7 +33,8 @@ class Client(host_github.Client):
         if (
             path == ""
             and isinstance(item, dict)
-            and item.get("id") == self.context.repository_id
+            and "id" in item
+            and item["id"] == self.context.repository_id
             and item.get("full_name") == self.context.repo
             and "allow_merge_commit" not in item
         ):
