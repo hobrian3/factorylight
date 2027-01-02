@@ -211,6 +211,8 @@ cases = "custom.json"
     cases.write_bytes(b'[{"input": 1, "expected": 2}]'.ljust(65_537))
     assert "65536" in onboard(*ARGS, "--check", code=2)
     cases.write_bytes(cases.read_bytes()[:-1])
+    (repo / "docs").mkdir(exist_ok=True)
+    (repo / "docs/guide.md").touch()
     policy = repo / POLICY
     policy.write_text(
         policy.read_text()
@@ -247,9 +249,7 @@ def test_actions_requires_reviewed_native_workflow(repo, onboard, body):
     ] == [".github/workflows/native.yaml"]
 
 
-@pytest.mark.parametrize(
-    "trigger", ["pull_request", "[push, pull_request]", "\n  pull_request:"]
-)
+@pytest.mark.parametrize("trigger", ["pull_request", "\n  pull_request:"])
 def test_actions_infers_static_checks_only_for_new_policy(repo, onboard, trigger):
     path = ".github/workflows/ci.yaml"
     native = repo / path
@@ -330,16 +330,93 @@ jobs:
     assert tomllib.loads(policy)["native_checks"] == {"Application CI": path}
 
 
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        "[push, pull_request]",
+        "['pull_request', 'push']",
+        "{push: {branches: [main]}, pull_request: {}}",
+        "\n  push:\n  pull_request:",
+        "\n  - push\n  - pull_request",
+        "\n- push\n- pull_request",
+        "\n  pull_request:\n  push:\n    branches: [main]",
+        "\n  push:\n    paths:\n      - 'src/**'\n  pull_request:",
+    ],
+)
+def test_actions_flags_mixed_triggers(repo, onboard, monkeypatch, trigger):
+    monkeypatch.setattr(downstream_onboard, "profile_error", lambda read: None)
+    path = ".github/workflows/ci.yml"
+    native = repo / path
+    native.parent.mkdir(parents=True)
+    original = f"on: {trigger}\njobs:\n  unit:\n    runs-on: ubuntu-latest\n"
+    native.write_text(original)
+    preview = json.loads(onboard(*ARGS))
+    warnings = preview["native_check_warnings"]
+    assert len(warnings) == 1
+    assert all(word in warnings[0] for word in (path, "push", "pull_request", "unique"))
+    assert tomllib.loads(preview["preview"][POLICY])["native_checks"] == {}
+    onboard(*ARGS, "--write")
+    assert json.loads(onboard(*ARGS, "--check"))["local_ok"]
+    policy = repo / POLICY
+    policy.write_text(
+        policy.read_text().replace(
+            "native_checks = {}", f'native_checks = {{ unit = "{path}" }}'
+        )
+    )
+    result = json.loads(onboard(*ARGS, "--check", code=2))
+    assert not result["local_ok"] and result["native_check_warnings"] == warnings
+    assert native.read_text() == original
+
+
 @pytest.mark.parametrize("second", ["unit", "Unit"])
-def test_actions_omits_duplicate_check_contexts(repo, onboard, second):
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+def test_actions_omits_duplicate_check_contexts(
+    repo, onboard, monkeypatch, second, event
+):
+    monkeypatch.setattr(downstream_onboard, "profile_error", lambda read: None)
     workflows = repo / ".github/workflows"
     workflows.mkdir(parents=True)
-    for filename, name in (("one.yml", "unit"), ("two.yaml", second)):
+    for filename, name, trigger in (
+        ("one.yml", "unit", "pull_request"),
+        ("two.yaml", second, event),
+    ):
         (workflows / filename).write_text(
-            f"on: pull_request\njobs:\n  {name}:\n    runs-on: ubuntu-latest\n"
+            f"on: {trigger}\njobs:\n  {name}:\n    runs-on: ubuntu-latest\n"
         )
+    warnings = json.loads(onboard(*ARGS))["native_check_warnings"]
+    assert all(word in warnings[0] for word in ("Duplicate", "one.yml", "two.yaml"))
     onboard(*ARGS, "--write")
-    assert tomllib.loads((repo / POLICY).read_text())["native_checks"] == {}
+    policy = repo / POLICY
+    assert tomllib.loads(policy.read_text())["native_checks"] == {}
+    assert json.loads(onboard(*ARGS, "--check"))["local_ok"]
+    policy.write_text(
+        policy.read_text().replace(
+            "native_checks = {}",
+            'native_checks = { unit = ".github/workflows/one.yml" }',
+        )
+    )
+    result = json.loads(onboard(*ARGS, "--check", code=2))
+    assert not result["local_ok"] and result["native_check_warnings"] == warnings
+
+
+def test_actions_keeps_unique_job_beside_duplicate_names(repo, onboard):
+    path = ".github/workflows/native.yml"
+    native = repo / path
+    native.parent.mkdir(parents=True)
+    native.write_text("""on: pull_request # push is not an event here
+jobs:
+  first:
+    name: Build
+    runs-on: ubuntu-latest
+  second:
+    name: build
+    runs-on: ubuntu-latest
+  lint:
+    runs-on: ubuntu-latest
+""")
+    result = json.loads(onboard(*ARGS))
+    assert tomllib.loads(result["preview"][POLICY])["native_checks"] == {"lint": path}
+    assert "Duplicate" in result["native_check_warnings"][0]
 
 
 def test_actions_never_infers_acceptance_as_native(repo, onboard):
@@ -368,6 +445,44 @@ def test_actions_rejects_uninventoried_check_path(repo, onboard):
     result = json.loads(onboard(*ARGS, "--check", code=2))
     assert result["files"][POLICY] == "conflict"
     onboard(*ARGS, "--write", code=2)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/notes.txt",
+        "src/auth.py",
+        "tests/demo.py",
+        "missing.md",
+        "run.py",
+        "link.md",
+    ],
+)
+def test_check_rejects_unsupported_automatic_path(repo, onboard, path):
+    onboard(*ARGS, "--write")
+    item = repo / path
+    item.parent.mkdir(exist_ok=True)
+    if path == "link.md":
+        item.symlink_to(POLICY)
+    elif path != "missing.md":
+        item.touch()
+        if path == "run.py":
+            item.chmod(0o755)
+    policy = repo / POLICY
+    policy.write_text(
+        policy.read_text().replace("auto_paths = []", f'auto_paths = ["{path}"]')
+    )
+    result = json.loads(onboard(*ARGS, "--check", code=2))
+    assert result["files"][POLICY] == "conflict"
+    assert path in result["policy_error"] and "auto_paths" in result["policy_error"]
+
+
+def test_check_names_invalid_setting(repo, onboard):
+    onboard(*ARGS, "--write")
+    policy = repo / POLICY
+    policy.write_text(policy.read_text().replace("max_files = 4", "max_files = 0"))
+    error = json.loads(onboard(*ARGS, "--check", code=2))["policy_error"]
+    assert "max_files" in error and "greater than or equal to 1" in error
 
 
 @pytest.mark.parametrize("change", ["edit", "remove", "add"])

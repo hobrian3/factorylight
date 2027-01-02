@@ -82,7 +82,8 @@ factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRA
 
 See the [ordinary PR tutorial](downstream.md#start-with-read-only-verification) for a complete example. Without a valid packaged pin, `--automerge` requires `--factorylight-sha` even for preview.
 Review `preview`, `diff` and `native_workflows`. Caller bytes must match. Any missing, changed or extra native workflow requires review.
-For new policies, the CLI suggests `native_checks` for simple PR workflows with unique static job names or IDs. Compare them with observed required contexts. Resolve matrices, expressions, duplicates and unsupported syntax manually. A local match does not prove that a workflow produced a GitHub check.
+For new policies, the CLI suggests `native_checks` for simple PR workflows with unique static job names or IDs. Compare them with observed required contexts. Inspect `native_check_warnings` for mixed push and PR triggers or duplicate job names. Give PR jobs distinct names. The CLI omits conflicting suggestions and rejects conflicting mappings during `--check`. Review matrices, expressions and unsupported syntax manually.
+`policy_error` identifies invalid settings or `auto_paths` rejected by the hosted scope rules. Choose existing non-executable regular files. Commit them with the setup before relying on hosted checks. A local match does not prove that a workflow produced a GitHub check.
 
 The [historical verifier and App procedure](downstream.md#historical-read-only-installation-and-legacy-app) uses [older published pins](downstream-pilot.md#verify-the-published-pin). Do not use them with `--automerge`.
 

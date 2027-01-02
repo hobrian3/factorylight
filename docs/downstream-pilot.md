@@ -49,6 +49,9 @@ For either path:
 - Require unique GitHub Actions-bound contexts, including `verify / FactoryLight acceptance` and at least one reviewed native check. Confirm the actual workflow producing each context.
 - Reject unsupported or overlapping rulesets, merge queues, wildcard rules, organizations and missing or contradictory evidence. Keep reports if any requirement fails. Do not substitute another token.
 
+### Advanced maintainer qualification
+
+These experiments are separate from [developer onboarding](downstream.md#start-with-read-only-verification).
 Observe an intentional failure, a pass and a held PR. Test stale heads, changed bases, duplicate checks, pending reviews and unavailable rule evidence.
 For duplicate checks, inspect `actions/runs/{id}/jobs?filter=all`. Match each check URL to one job per attempt in the same suite, run and head.
 Only completed earlier attempts of the same run can be excluded. Version 3 verifies every separate suite on the same head.

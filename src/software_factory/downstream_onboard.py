@@ -302,12 +302,8 @@ def competing_actions(data):
     )
 
 
-def _pr_checks(data):
+def _pr_checks(text):
     """Recognize only simple block jobs and unfiltered PR triggers, not general YAML."""
-    try:
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return []
     if "\t" in text or "${{" in text or re.search(r"(?:^|\s)[&*!]", text):
         return []
     roots = {}
@@ -388,15 +384,32 @@ def _pr_checks(data):
     return checks
 
 
+def _push_triggers(text):
+    # Filters and dynamic jobs may prevent job inference but still produce conflicts.
+    header = re.search(r"(?m)^['\"]?on['\"]? *:.*(?:\n(?:[ #-].*|$))*", text)
+    if not header:
+        return None, False
+    body = re.sub(r"(?m)#.*", "", header.group().split(":", 1)[1]).strip()
+    pattern = (
+        r"(?:^|[{,\n])\s*['\"]?(push|pull_request)['\"]?\s*:"
+        if ":" in body
+        else r"(?:^|[\[,\n])\s*(?:- +)?['\"]?(push|pull_request)['\"]?\s*(?=[,\]\n]|$)"
+    )
+    events = re.findall(pattern, body)
+    return header if "push" in events else None, "pull_request" in events
+
+
 def _other_workflows(repo, automerge):
     parent = Path(VERIFY).parent
     try:
         with _directory(repo, parent) as directory:
             names = os.listdir(directory)
     except FileNotFoundError:
-        return {}, [], {}
+        return {}, [], {}, {}, {}
     workflows = {}
     checks = {}
+    mixed = {}
+    duplicates = {}
     possible = []
     for name in sorted(names):
         path = parent / name
@@ -417,11 +430,37 @@ def _other_workflows(repo, automerge):
         ):
             possible.append(str(path))
         elif automerge:
-            for context in _pr_checks(data):
+            try:
+                text = data.decode("utf-8-sig").replace("\r\n", "\n")
+            except UnicodeDecodeError:
+                continue
+            header, pr = _push_triggers(text)
+            if header:
+                if pr:
+                    mixed[str(path)] = (
+                        f"{path}: push and pull_request can produce the same check. "
+                        "Keep CI in separate workflows with distinct job names. "
+                        "Map only the unique pull_request check in native_checks."
+                    )
+                # Count static push names for collisions, never for suggestions.
+                text = (
+                    text[: header.start()] + "on: pull_request" + text[header.end() :]
+                )
+            for context in _pr_checks(text):
                 key = context.casefold()
-                checks[key] = None if key in checks else (context, str(path))
-    unique = dict(filter(None, checks.values()))
-    return workflows, possible, unique if len(unique) <= 64 else {}
+                if key in checks:
+                    duplicates[key] = (
+                        f"Duplicate native check {context!r} in {checks[key][1]} and {path}. "
+                        "Give each job a unique name before mapping native_checks."
+                    )
+                else:
+                    checks[key] = (context, str(path), bool(header))
+    unique = {
+        context: path
+        for key, (context, path, push) in checks.items()
+        if not push and key not in duplicates
+    }
+    return workflows, possible, unique if len(unique) <= 64 else {}, mixed, duplicates
 
 
 def profile_error(read):
@@ -477,6 +516,39 @@ def profile_error(read):
     return None
 
 
+def _local_actions_policy(repo, raw):
+    from pydantic import ValidationError
+
+    from .actions_policy import ActionsPolicy, scope
+    from .downstream_policy import Hold
+
+    # _read already enforces the hosted size limit. Keep field diagnostics local.
+    try:
+        policy = ActionsPolicy.model_validate(tomllib.loads(raw.decode()))
+    except ValidationError as exc:
+        error = exc.errors(include_input=False)[0]
+        field = ".".join(map(str, error["loc"])) or "policy"
+        raise ValueError(f"Correct {field}: {error['msg']}") from None
+    except (ValueError, RecursionError):
+        raise ValueError("Correct the UTF-8 TOML syntax") from None
+    for name in policy.auto_paths:
+        path = Path(name)
+        try:
+            scope(policy, [name], 1)
+            with _directory(repo, path.parent) as directory:
+                mode = os.stat(
+                    path.name, dir_fd=directory, follow_symlinks=False
+                ).st_mode
+            if not stat.S_ISREG(mode) or mode & 0o111:
+                raise ValueError("Expected a regular non-executable file")
+        except (Hold, OSError, ValueError) as exc:
+            raise ValueError(
+                f"Remove {name} from auto_paths or choose an existing low-risk "
+                f"source or Markdown file: {exc}"
+            ) from None
+    return policy
+
+
 def onboard_ci(
     repo: Path,
     pin: str | None,
@@ -505,7 +577,8 @@ def onboard_ci(
             raise ValueError(
                 "Supply a nonzero 40-character lowercase hexadecimal --factorylight-sha"
             ) from None
-    workflows, ambiguous, checks = _other_workflows(repo, automerge)
+    workflows, ambiguous, checks, mixed, duplicates = _other_workflows(repo, automerge)
+    incompatible = False
     other_workflows = sorted(set(workflows) | set(ambiguous))
     templates = _templates(
         pin or "<REVIEWED_FACTORYLIGHT_SHA>",
@@ -537,6 +610,7 @@ def onboard_ci(
     config_present = _read(repo, Path(".factory/config.toml")) is not None
     files = {}
     rollout = {}
+    policy_error = None
     for name, data in templates.items():
         existing = _read(repo, Path(name), automerge=automerge)
         if existing is None:
@@ -547,15 +621,18 @@ def onboard_ci(
             else:
                 files[name] = "matches" if existing == data else "conflict"
         else:
-            if automerge:
-                from .actions_policy import parse_policy
-            else:
-                from .downstream_policy import parse_policy
+            from .downstream_policy import parse_policy
 
             try:
-                policy = parse_policy(existing)
-            except ValueError:
+                policy = (
+                    _local_actions_policy(repo, existing)
+                    if automerge
+                    else parse_policy(existing)
+                )
+            except ValueError as exc:
                 files[name] = "conflict"
+                if automerge:
+                    policy_error = f"{POLICY}: {exc}"
             else:
                 if pin is None:
                     files[name] = "unconfirmed pin"
@@ -566,7 +643,13 @@ def onboard_ci(
                         else "conflict"
                     )
                 if automerge:
+                    if files[name] == "conflict":
+                        policy_error = f"{POLICY}: match base and factorylight_sha to the reviewed branch and pin"
                     rollout = {"mode": policy.mode}
+                    incompatible = any(
+                        path in mixed or context.casefold() in duplicates
+                        for context, path in policy.native_checks.items()
+                    )
                     drift = {
                         path
                         for path in workflows.keys() | policy.native_workflows.keys()
@@ -617,6 +700,7 @@ def onboard_ci(
             rollout.update(workflow_id=0, ownership_confirmed=False)
     local_ok = (
         not ambiguous
+        and not incompatible
         and error is None
         and all(state in ("matches", "created") for state in files.values())
     )
@@ -625,13 +709,21 @@ def onboard_ci(
         "base": base,
         "cached_origin_default": cached_base,
         "other_workflows": other_workflows,
-        **({"native_workflows": workflows} if automerge else {}),
+        **(
+            {
+                "native_workflows": workflows,
+                "native_check_warnings": [*mixed.values(), *duplicates.values()],
+            }
+            if automerge
+            else {}
+        ),
         "development_config_present": config_present,
         "factorylight_sha": pin,
         "controller": controller,
         **({"automerge": True} if automerge else {}),
         "files": files,
         "profile": error or "parsed locally, acceptance not executed",
+        **({"policy_error": policy_error} if policy_error else {}),
         "possible_ambiguous_workflows": ambiguous,
         "local_ok": local_ok,
         "rollout": rollout,
