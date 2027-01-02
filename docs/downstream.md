@@ -1,8 +1,7 @@
 # Verify ordinary pull requests
 
 Keep your existing GitHub Actions CI. Add an independent check for a shipping rule, then see which PRs qualify for merging.
-**Start in report mode.** The v0.25.0 source is unreleased. [Hosted qualification](downstream-pilot.md#built-in-token-pilot) is incomplete.
-The results below are expectations, not evidence of unattended operation.
+**Start in report mode.** The v0.25.0 source is unreleased. [Pilot A #18](downstream-pilot.md#built-in-token-pilot) demonstrated unattended merging in a personal repository. Check your own repository before enabling writes.
 
 ## Start with read-only verification
 

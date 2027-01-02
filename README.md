@@ -32,7 +32,7 @@ An independent case at `$49.99` catches the missing `$5` fee.
 GitHub Actions uses its built-in `GITHUB_TOKEN` for reports. You need no separate App, worker or model account. Actions usage can incur costs.
 
 **Automatic merging is off by default**, even with `--automerge`. Keep the unpublished v0.25.0 candidate in report mode outside approved trials.
-One [operator-dispatched pilot](docs/downstream-pilot.md#built-in-token-pilot) merged a PR. Unattended operation and live recovery remain unverified.
+In [Pilot A #18](docs/downstream-pilot.md#built-in-token-pilot), GitHub Actions merged a verified source change without a manual trigger or extra credentials.
 
 <a id="run-the-demo"></a>
 

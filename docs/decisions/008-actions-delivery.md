@@ -44,7 +44,7 @@ Keep the legacy App procedure separate. Do not substitute a personal token, gran
 
 ## Verification
 
-The [pilot](../downstream-pilot.md#built-in-token-pilot) recorded one operator-dispatched merge and a hold on stale evidence. Event-triggered delivery, server rejection of stale requests and interrupted polling still need live verification.
+The [pilot](../downstream-pilot.md#built-in-token-pilot) recorded a dispatched merge, a hold on stale evidence and an unattended `workflow_run` merge. Server rejection of stale requests and interrupted polling still need live verification.
 
 ## Compatibility and rollback
 
@@ -53,4 +53,4 @@ Preserve version 1 callers and policies. Disable and reconcile the previous owne
 ## Limitations
 
 The supported merge target is a personal GitHub.com repository. GitHub conditions the request on the head, not the base, labels or administrator settings.
-Final reads cannot eliminate that race. A hold after submission cannot cancel the request. Token merges can suppress subsequent workflows. Live unattended delivery remains unproven.
+Final reads cannot eliminate that race. A hold after submission cannot cancel the request. Token merges can suppress subsequent workflows.

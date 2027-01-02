@@ -13,6 +13,16 @@ not just the local decision logic.
 
 **Keep report mode outside approved trials.** Pilot A's [job token](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection. The trial retained it and added an exact branch ruleset.
 
+### Unattended merge at `e894d9280a47dc7c265a381865ce4b1ab5d5383a`
+
+After the [setup report](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311124504), the owner enabled merge mode before opening [Pilot A #18](https://github.com/hobrian3/factorylight-pilot-a/pull/18). No one dispatched a workflow or intervened after opening it.
+
+1. [Application CI](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311438827) and [independent acceptance](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311439384) passed.
+2. [Reconciliation](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311475958) started on `workflow_run`, attempt 1. It used only `GITHUB_TOKEN`. The job and head status recorded UUID `63178fe1-1f80-4a2e-9fc8-f8bd38bc0e06`.
+3. The job confirmed [the merge](https://github.com/hobrian3/factorylight-pilot-a/commit/df301f4c4de75ef6e415409f47801bea0c936642) by `github-actions[bot]`. Its ordered parents were base `553fc9aa6c3a6f61be14ed327c4f779e91c7fdfe` and head `b9b5bcd2e16a199250b6a053eb5a3a6e89768f33`. The tree matched `a9eb1c880bc4886950d99a9d19b8c017d95cad84`.
+
+The switch returned to `report`. Both recorded operations were terminal. Six unrelated PRs remained open at unchanged heads.
+
 ### Live evidence at `ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3`
 
 - [Pilot A report](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53276618426) found [#16](https://github.com/hobrian3/factorylight-pilot-a/pull/16) eligible. The operator authorized a temporary window and dispatched [run 10](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53277270259). No PR enrollment or manual merge occurred.
@@ -21,7 +31,7 @@ not just the local decision logic.
 - [#14](https://github.com/hobrian3/factorylight-pilot-a/pull/14) passed native CI but [failed acceptance](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53273863477). [Run 9](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53277118184) rejected stale controls including #13. The controller did not submit a stale request to GitHub.
 - [Pilot B #3](https://github.com/hobrian3/factorylight-pilot-b/pull/3) had two green checks and `REVIEW_REQUIRED`. This blocked setup, not a live controller attempt.
 
-No required post-merge workflow existed on A. No run appeared for the landing. This does not qualify repositories that depend on push events. Server rejection of a stale submission, event-triggered delivery and live interruption recovery remain unverified.
+No required post-merge workflow existed on A. No run appeared for the landing. This does not qualify repositories that depend on push events. Server rejection of a stale submission and live interruption recovery remain unverified.
 
 Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
 Record the original settings, branches, caller revisions, checks and recovery owner. Begin with [version 3 reports](downstream.md#report-with-the-built-in-token).
