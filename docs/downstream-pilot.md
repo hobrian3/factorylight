@@ -14,7 +14,7 @@ not just the local decision logic.
 
 ## Built-in token pilot
 
-**v0.25.0 is incomplete.** This is a plan, not live evidence. Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
+**v0.25.0 is incomplete.** The [protected main probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection. An empty applicable rules list does not prove protection. The following procedure is a plan, not a successful qualification. Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
 Record the original settings, branches, caller revisions, checks and recovery owner. Begin with [version 3 reports](downstream.md#report-with-the-built-in-token).
 
 ### Built-in token compatibility
@@ -27,7 +27,8 @@ Record the original settings, branches, caller revisions, checks and recovery ow
 
 Observe an intentional failure, a pass and a held PR. Test stale heads, changed bases, duplicate checks, pending reviews and unavailable rule evidence.
 For duplicate checks, inspect `actions/runs/{id}/jobs?filter=all`. Match each check URL to one job per attempt in the same suite, run and head.
-Only completed earlier attempts can be excluded. Competing runs, duplicate jobs within an attempt or missing evidence block acceptance.
+Only completed earlier attempts of the same run can be excluded. Version 3 verifies every separate suite on the same head.
+Require the same PR, base, head and reviewed workflow for every current run. Pending runs wait. Contradictions, duplicate jobs or missing proof cannot pass.
 The current attempt must still pass the exact workflow, job and verification marker checks. Recheck the run after reading the attempt jobs.
 
 Check that the report job cannot write. Confirm that a token merge will not suppress required follow-up automation.

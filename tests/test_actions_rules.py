@@ -89,6 +89,30 @@ def test_protection(case, count):
     assert digest(protection(case.api, BRANCH, SHA)) != digest(result)
 
 
+def test_active_strict_checks_do_not_establish_bypass_visibility(case):
+    case.api.pages.return_value = [
+        dict(
+            type="required_status_checks",
+            ruleset_id=12,
+            parameters=dict(
+                strict_required_status_checks_policy=True,
+                required_status_checks=[
+                    dict(context=ACCEPTANCE_JOB, integration_id=15368)
+                ],
+            ),
+        )
+    ]
+    with pytest.raises(Hold, match="bypass"):
+        protection(case.api, BRANCH, SHA)
+    case.api.request.assert_not_called()
+
+
+def test_classic_graphql_denial_is_not_an_empty_rule(case):
+    case.response.update(errors=[{"type": "FORBIDDEN"}])
+    with pytest.raises(Hold, match="classic.*strict.*bypass"):
+        protection(case.api, BRANCH, SHA)
+
+
 def test_every_rule_field_required(case):
     for field in list(case.rule):
         value = case.rule.pop(field)

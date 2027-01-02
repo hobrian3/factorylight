@@ -225,6 +225,112 @@ def test_actions_requires_reviewed_native_workflow(repo, onboard, body):
     ] == [".github/workflows/native.yaml"]
 
 
+@pytest.mark.parametrize(
+    "trigger", ["pull_request", "[push, pull_request]", "\n  pull_request:"]
+)
+def test_actions_infers_static_checks_only_for_new_policy(repo, onboard, trigger):
+    path = ".github/workflows/ci.yaml"
+    native = repo / path
+    native.parent.mkdir(parents=True)
+    native.write_text(f"""name: CI
+on: {trigger}
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Not a check
+        run: pytest
+  lint:
+    name: 'Python lint' # Display name
+    runs-on: ubuntu-latest
+    steps:
+      - run: ruff check
+""")
+    preview = json.loads(onboard(*ARGS))["preview"][POLICY]
+    policy = repo / POLICY
+    assert not policy.exists()
+    assert tomllib.loads(preview)["native_checks"] == {
+        "unit": path,
+        "Python lint": path,
+    }
+    onboard(*ARGS, "--write")
+    assert policy.read_text() == preview
+    reviewed = preview.replace('"Python lint"', '"Reviewed name"')
+    policy.write_text(reviewed)
+    onboard(*ARGS, "--write")
+    assert policy.read_text() == reviewed
+
+
+@pytest.mark.parametrize(
+    "trigger, extra",
+    [
+        ("push", ""),
+        ("pull_request_target", ""),
+        ("\n  pull_request:\n    paths: ['docs/**']", ""),
+        ("pull_request", "    name: ${{ matrix.os }}"),
+        ("pull_request", "    strategy:\n      matrix: {os: [linux, mac]}"),
+        ("pull_request", "    if: false"),
+        ("pull_request", "    name: one\n    name: two"),
+        ("pull_request", "    uses: owner/repo/.github/workflows/test.yml@main"),
+    ],
+)
+def test_actions_leaves_uncertain_checks_for_review(repo, onboard, trigger, extra):
+    native = repo / ".github/workflows/ci.yml"
+    native.parent.mkdir(parents=True)
+    native.write_text(
+        f"on: {trigger}\njobs:\n  unit:\n    runs-on: ubuntu-latest\n{extra}\n"
+    )
+    onboard(*ARGS, "--write")
+    assert tomllib.loads((repo / POLICY).read_text())["native_checks"] == {}
+
+
+def test_actions_infers_named_pilot_check(repo, onboard):
+    path = ".github/workflows/native.yml"
+    native = repo / path
+    native.parent.mkdir(parents=True)
+    native.write_text("""name: Shipping checks
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+permissions:
+  contents: read
+jobs:
+  shipping:
+    name: Application CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: python test_shipping.py
+""")
+    policy = json.loads(onboard(*ARGS))["preview"][POLICY]
+    assert tomllib.loads(policy)["native_checks"] == {"Application CI": path}
+
+
+@pytest.mark.parametrize("second", ["unit", "Unit"])
+def test_actions_omits_duplicate_check_contexts(repo, onboard, second):
+    workflows = repo / ".github/workflows"
+    workflows.mkdir(parents=True)
+    for filename, name in (("one.yml", "unit"), ("two.yaml", second)):
+        (workflows / filename).write_text(
+            f"on: pull_request\njobs:\n  {name}:\n    runs-on: ubuntu-latest\n"
+        )
+    onboard(*ARGS, "--write")
+    assert tomllib.loads((repo / POLICY).read_text())["native_checks"] == {}
+
+
+def test_actions_never_infers_acceptance_as_native(repo, onboard):
+    native = repo / ".github/workflows/native.yml"
+    native.parent.mkdir(parents=True)
+    native.write_text(
+        "on: pull_request\njobs:\n  verify:\n    name: verify / FactoryLight acceptance\n    runs-on: ubuntu-latest\n"
+    )
+    result = json.loads(onboard(*ARGS))
+    assert result["possible_ambiguous_workflows"] == [".github/workflows/native.yml"]
+    assert not tomllib.loads(result["preview"][POLICY])["native_checks"]
+
+
 def test_actions_rejects_uninventoried_check_path(repo, onboard):
     native = repo / ".github/workflows/ci.yml"
     native.parent.mkdir(parents=True)

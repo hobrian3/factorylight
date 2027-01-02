@@ -148,7 +148,7 @@ def render_actions(pin: str, base: str) -> dict[str, bytes]:
     return _templates(pin, base, native={})
 
 
-def _templates(pin: str, base: str, *, native=None) -> dict[str, bytes]:
+def _templates(pin: str, base: str, *, native=None, checks=None) -> dict[str, bytes]:
     if (
         not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}", base)
         or ".." in base
@@ -169,10 +169,14 @@ factorylight_sha = "{pin}"
         inventory = ", ".join(
             f'{json.dumps(path)} = "{digest}"' for path, digest in native.items()
         )
+        mappings = ", ".join(
+            f"{json.dumps(context)} = {json.dumps(path)}"
+            for context, path in sorted((checks or {}).items())
+        )
         policy += f"""auto_paths = [] # Exact approved paths only
 trusted_authors = [] # "@owner" or numeric GitHub user IDs
 native_workflows = {{{inventory}}} # Local SHA-256 inventory, not check approval
-native_checks = {{}} # Map each reviewed check context to its workflow path
+native_checks = {{{mappings}}} # Confirm inferred names against required checks
 """
     else:
         workflow = _CONTROLLER
@@ -322,14 +326,101 @@ def _competing_actions(data):
     )
 
 
+def _pr_checks(data):
+    """Recognize only simple block jobs and unfiltered PR triggers, not general YAML."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return []
+    if "\t" in text or "${{" in text or re.search(r"(?:^|\s)[&*!]", text):
+        return []
+    roots = {}
+    jobs = {}
+    events = []
+    section = job = field = None
+    for raw in text.splitlines():
+        line = re.sub(r"(?:^|\s)#.*", "", raw).rstrip()
+        if not line:
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if section == "jobs" and field == "steps" and indent >= 6:
+            continue
+        match = re.fullmatch(r" *([A-Za-z_][\w-]*):(?: +(.*))?", line, re.ASCII)
+        if not match:
+            return []
+        key, value = match.groups(default="")
+        if indent == 0:
+            if key in roots or key not in ("name", "on", "permissions", "jobs"):
+                return []
+            roots[key] = value
+            section = key
+            if key == "on" and value:
+                if value.startswith("[") and value.endswith("]"):
+                    events = [event.strip() for event in value[1:-1].split(",")]
+                else:
+                    events = [value]
+        elif section == "on" and indent == 2 and not roots["on"] and not value:
+            events.append(key)
+        elif (
+            section == "on"
+            and indent == 4
+            and events == ["pull_request"]
+            and key == "types"
+            and value.startswith("[")
+            and value.endswith("]")
+            and {item.strip() for item in value[1:-1].split(",")}
+            == {"opened", "synchronize", "reopened", "ready_for_review", "edited"}
+        ):
+            continue
+        elif section == "permissions" and indent == 2 and value in ("read", "none"):
+            continue
+        elif section == "jobs" and indent == 2 and not value:
+            if key in jobs:
+                return []
+            job, field = key, None
+            jobs[job] = {}
+        elif section == "jobs" and indent == 4 and job:
+            if key in jobs[job]:
+                return []
+            field = key
+            jobs[job][key] = value
+        else:
+            return []
+    if (
+        roots.get("jobs")
+        or "pull_request" not in events
+        or len(set(events)) != len(events)
+        or not all(re.fullmatch(r"[a-z_]+", event) for event in events)
+    ):
+        return []
+    checks = []
+    for job, fields in jobs.items():
+        if not fields.get("runs-on") or fields.keys() - {
+            "name",
+            "runs-on",
+            "steps",
+            "timeout-minutes",
+        }:
+            continue
+        name = fields.get("name", job)
+        if len(name) >= 2 and name[0] in "'\"" and name[-1] == name[0]:
+            name = name[1:-1]
+        elif name.lower() in {"true", "false", "null", "yes", "no", "on", "off"}:
+            continue
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_. ()/-]*", name) and name == name.strip():
+            checks.append(name)
+    return checks
+
+
 def _other_workflows(repo, automerge):
     parent = Path(VERIFY).parent
     try:
         with _directory(repo, parent) as directory:
             names = os.listdir(directory)
     except FileNotFoundError:
-        return {}, []
+        return {}, [], {}
     workflows = {}
+    checks = {}
     possible = []
     for name in sorted(names):
         path = parent / name
@@ -349,7 +440,12 @@ def _other_workflows(repo, automerge):
             else not _reviewed_workflow(str(path), data, None)
         ):
             possible.append(str(path))
-    return workflows, possible
+        elif automerge:
+            for context in _pr_checks(data):
+                key = context.casefold()
+                checks[key] = None if key in checks else (context, str(path))
+    unique = dict(filter(None, checks.values()))
+    return workflows, possible, unique if len(unique) <= 64 else {}
 
 
 def _profile(repo, automerge):
@@ -435,12 +531,13 @@ def onboard_ci(
     head = revision(repo, offline=True)
     if pin is not None:
         _validate_pin(pin)
-    workflows, ambiguous = _other_workflows(repo, automerge)
+    workflows, ambiguous, checks = _other_workflows(repo, automerge)
     other_workflows = sorted(set(workflows) | set(ambiguous))
     templates = _templates(
         pin or "<REVIEWED_FACTORYLIGHT_SHA>",
         base,
         native=workflows if automerge else None,
+        checks=checks,
     )
     if not (controller or automerge):
         templates = {VERIFY: templates[VERIFY]}
@@ -590,7 +687,7 @@ def onboard_ci(
         ),
         "next_step": (
             'Provide an independent data-only .factory/ci.toml with a digest-pinned Docker Official Image and local JSON cases under .factory/ (for example [{"input":1,"expected":2}]). '
-            "Review local native_workflows hashes. Map approved check contexts to workflow paths in native_checks. Discovery alone grants no trust. "
+            "Review local native_workflows hashes. Correct or complete inferred native_checks against observed required contexts and workflow paths. Discovery alone grants no trust. "
             'Set exact auto_paths and trusted_authors ("@owner" or numeric IDs). Review branch protection and report evidence before setting mode = "merge" and FACTORYLIGHT_MODE=merge in GitHub.'
             if automerge
             else "Review the pin and trusted .factory/ci.toml. Confirm GitHub permissions, unique workflow and required check, branch protection and report evidence before merge rollout."

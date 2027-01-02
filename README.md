@@ -28,12 +28,12 @@ An independent case at `$49.99` catches the missing `$5` fee.
 
 ## Check pull requests
 
-**v0.25.0 is incomplete. Automatic merging is off by default.** Live unattended merging remains unproven.
+**v0.25.0 is incomplete. Automatic merging is off by default.** Keep report mode. The [pilot job token](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not verify classic protection.
 With a matching release installation, start at the Git root:
 
 ```sh
 factory onboard --repo . --github-ci --automerge
-# Review the release pin, both callers and the local CI hashes.
+# Review the pin, both callers, CI hashes and inferred check names.
 factory onboard --repo . --github-ci --automerge --write
 # Supply the independent acceptance profile and JSON cases.
 factory onboard --repo . --github-ci --automerge --check

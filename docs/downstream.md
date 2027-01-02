@@ -46,7 +46,7 @@ No separate App or token fallback applies. Hosted Linux jobs need Docker and can
 | `hold_labels` | Keep explicit stop labels. Defaults: `hold`, `factory-hold`. |
 | `trusted_authors` | Start empty. Approve positive numeric GitHub user IDs or `"@owner"` for a personal repository. |
 | `native_workflows` | The CLI hashes existing workflow bytes locally with SHA-256. Review each file and its dependencies. Discovery does not establish trust. |
-| `native_checks` | Manually map every required native Actions context to its reviewed workflow path. For example, `native_checks = { "unit" = ".github/workflows/ci.yml" }`. Exclude FactoryLight acceptance. |
+| `native_checks` | New policies suggest unique static PR job names or job IDs. Confirm them against required checks. Correct missing or ambiguous mappings. For example, `native_checks = { "unit" = ".github/workflows/ci.yml" }`. Exclude FactoryLight acceptance. |
 
 Do not enter repository or workflow IDs. GitHub supplies identity evidence at runtime.
 `trusted_authors` checks the PR opener, not every contributor to its branch. Use zero required reviews only if you trust every branch writer.
@@ -54,6 +54,9 @@ Otherwise require independent approval of the current head and dismiss stale rev
 After owner approval, observe a pass and an intentional failure. Compare actual contexts with the policy. Keep every mandatory check.
 If CI changes, review the new bytes and hashes before updating the policy. Never remove controls to clear a hold.
 Duplicate checks need [proof across attempts](downstream-pilot.md#built-in-token-compatibility). A newer green check alone cannot resolve a duplicate.
+
+**Keep report mode while qualification is blocked.** The protected [pilot job](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection. An active rule list alone cannot establish absence of bypass actors.
+Do not activate if a required follow-up depends on a token-generated push or PR event. GitHub can suppress that event.
 
 Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. A reviewed `mode = "merge"` asserts exclusive merge ownership and compatible post-merge behavior.
 Only then may the owner set the repository Actions variable `FACTORYLIGHT_MODE=merge` to select the write job.

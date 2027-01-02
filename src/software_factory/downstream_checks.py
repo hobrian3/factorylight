@@ -7,10 +7,14 @@ from urllib.parse import quote
 
 from .downstream_policy import Hold, Policy
 from .downstream_proof import (
+    _job_id,
+    _listed_run,
     _number,
     _success,
+    _verify_listing,
     _verify_pull_request,
     current_check,
+    current_checks,
     verify_proof,
 )
 from .issue_refresh import approved_users
@@ -195,7 +199,7 @@ def _reviews(pr, result, rows, count, get):
     raise Hold("blocked", "Missing human review permission evidence")
 
 
-def _required_checks(pages, pr, policy, bindings, evidence=None):
+def _required_checks(pages, pr, policy, bindings, evidence, history):
     head, merge = pr["head"]["sha"], pr["merge_commit_sha"]
     names = {name.casefold() for name in bindings}
     # This proof format binds check runs to H and the final marker to B/H/M.
@@ -210,6 +214,7 @@ def _required_checks(pages, pr, policy, bindings, evidence=None):
         if check["name"].casefold() in names:
             raise Hold("blocked", "Resolve competing required checks on the test merge")
     candidates = {}
+    ids = set()
     for check in pages(f"commits/{head}/check-runs?filter=all", "check_runs"):
         name = check["name"]
         if name.casefold() not in names:
@@ -221,18 +226,28 @@ def _required_checks(pages, pr, policy, bindings, evidence=None):
         app = check["app"]["id"]
         if not _positive(app) or app != bindings[name]:
             raise Hold("blocked", "Unexpected GitHub App for a required check")
+        if policy.version == 3:
+            check_id = _number(check["id"], "check ID")
+            if check_id in ids:
+                raise Hold("blocked", "Resolve duplicate required check IDs")
+            ids.add(check_id)
         candidates.setdefault(name, []).append(check)
     selected = {}
     for name, checks in candidates.items():
         if len(checks) == 1:
-            selected[name] = checks[0]
-        elif name == policy.check_name or (
-            policy.version == 3 and name in policy.native_checks
+            selected[name] = checks
+        elif (
+            policy.version == 3
+            and (name == policy.check_name or name in policy.native_checks)
+            and bindings[name] == policy.actions_app_id
         ):
-            selected[name] = current_check(pages, pr, checks)
+            selected[name] = current_checks(pages, pr, checks, history)
+        elif name == policy.check_name:
+            selected[name] = [current_check(pages, pr, checks)]
         else:
             raise Hold("blocked", "Resolve duplicate required checks")
-    for check in selected.values():
+    current = [check for group in selected.values() for check in group]
+    for check in current:
         if check["status"] not in {
             "queued",
             "in_progress",
@@ -249,19 +264,18 @@ def _required_checks(pages, pr, policy, bindings, evidence=None):
                 )
             raise Hold("failed", "Inspect failed or inconclusive required checks")
     if len(selected) != len(bindings) or any(
-        check["status"] != "completed" for check in selected.values()
+        check["status"] != "completed" for check in current
     ):
         raise Hold("waiting", "Wait for all required checks on the current head")
     return selected
 
 
-def _native_run(get, pages, pr, check, path, workflow_id):
+def _native_run(get, pages, pr, check, path, workflow_id, history):
     """Bind one required Actions context to its approved PR workflow and current job."""
     suite = _number(check["check_suite"]["id"], "native check suite")
-    runs = pages(f"actions/runs?check_suite_id={suite}", "workflow_runs")
-    if len(runs) != 1 or runs[0]["check_suite_id"] != suite:
+    listed = _listed_run(pages, suite, history)
+    if _number(listed["check_suite_id"], "native suite") != suite:
         raise Hold("blocked", "Require one native run per check suite", "native_ci")
-    listed = runs[0]
     _success(listed, "native workflow run")
     run_id = _number(listed["id"], "native run ID")
     attempt = _number(listed["run_attempt"], "native run attempt")
@@ -297,13 +311,34 @@ def _native_run(get, pages, pr, check, path, workflow_id):
         raise Hold("blocked", "Check current native workflow and attempt", "native_ci")
     _success(run, "native workflow run")
     _verify_pull_request(run, pr)
+    _verify_listing(listed, run, pr)
     return dict(
         workflow_id=workflow_id,
         suite_id=suite,
         run_id=run_id,
         attempt=attempt,
-        job_id=_number(job["id"], "native job ID"),
+        job_id=_job_id(job, history),
     )
+
+
+def _record_runs(evidence, name, checks, runs, identities):
+    for check, run in zip(checks, runs, strict=True):
+        suite = check["check_suite"]["id"]
+        identity = (suite, run["run_id"], run["attempt"], run.get("workflow_id"))
+        # Different contexts may share one workflow run, but never a job.
+        for key in (("suite", suite), ("run", run["run_id"])):
+            if identities.setdefault(key, identity) != identity:
+                raise Hold("blocked", "Resolve conflicting workflow identities")
+        job = ("job", run["job_id"])
+        if job in identities:
+            raise Hold("blocked", "Resolve duplicate required job IDs")
+        identities[job] = identity
+    if len(runs) == 1:
+        return
+    evidence.setdefault("repeated_runs", {})[name] = [
+        dict(run, check_id=check["id"], suite_id=check["check_suite"]["id"])
+        for check, run in zip(checks, runs, strict=True)
+    ]
 
 
 def branch_controls(get, pages, policy, base, branch_rule):
@@ -373,7 +408,11 @@ def protected_checks(
         decision = review(number)
         rows = pages(f"pulls/{number}/reviews")
         _reviews(pr, decision, rows, count, get)
-        checks = _required_checks(pages, pr, policy, bindings, evidence)
+        history = {}
+        identities = {}
+        groups = _required_checks(pages, pr, policy, bindings, evidence, history)
+        # Keep the original scalar report fields stable, independent of API order.
+        checks = {name: group[0] for name, group in groups.items()}
         if evidence is not None:
             # Bind both protection evidence paths, including secondary CI and reviews.
             evidence.update(
@@ -390,21 +429,41 @@ def protected_checks(
                 raise Hold(
                     "blocked", "Missing Actions workflow identities", "native_ci"
                 )
-            evidence["native_runs"] = {
-                name: _native_run(
-                    get,
-                    pages,
-                    pr,
-                    checks[name],
-                    policy.native_checks[name],
-                    evidence["native_workflow_ids"][policy.native_checks[name]],
-                )
-                for name, app in bindings.items()
-                if name != policy.check_name and app == policy.actions_app_id
-            }
-        proof = verify_proof(
-            get, pages, policy, pr, checks[policy.check_name], pr["merge_commit_sha"]
-        )
+            evidence["native_runs"] = {}
+            for name, app in bindings.items():
+                if name == policy.check_name or app != policy.actions_app_id:
+                    continue
+                path = policy.native_checks[name]
+                runs = [
+                    _native_run(
+                        get,
+                        pages,
+                        pr,
+                        check,
+                        path,
+                        evidence["native_workflow_ids"][path],
+                        history.get(check["id"]),
+                    )
+                    for check in groups[name]
+                ]
+                evidence["native_runs"][name] = runs[0]
+                _record_runs(evidence, name, groups[name], runs, identities)
+        acceptance = groups[policy.check_name]
+        proofs = [
+            verify_proof(
+                get,
+                pages,
+                policy,
+                pr,
+                check,
+                pr["merge_commit_sha"],
+                history=history.get(check["id"]),
+            )
+            for check in acceptance
+        ]
+        if policy.version == 3:
+            _record_runs(evidence, policy.check_name, acceptance, proofs, identities)
+        proof = proofs[0]
         if rule_id is not None:
             # GitHub can change the effective settings without replacing the rule.
             return {

@@ -214,7 +214,7 @@ For rollback, stop workers and preserve evidence before you restore reviewed con
 Use the [eight automation levels](github-delivery.md#choose-an-automation-level)
 to choose the minimum authority for your goal.
 Start with local verification or read-only PR CI.
-The [GitHub qualification pilot](downstream-pilot.md) is a separate, unexecuted plan.
+The [GitHub qualification pilot](downstream-pilot.md) remains blocked on protection evidence. Keep automatic merging off.
 No example in this guide authorizes an external write or a paid model call.
 
 ## Finish or roll back the pilot

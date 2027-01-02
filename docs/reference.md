@@ -82,7 +82,7 @@ factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRA
 
 For [ordinary PRs](downstream.md#start-with-read-only-verification), preview `factory onboard --repo . --github-ci --automerge` first.
 Review `preview`, `diff` and `native_workflows`. Caller bytes must match. Any missing, changed or extra native workflow requires review.
-Supply `native_checks` from observed required contexts. A local match does not prove that a workflow produced a GitHub check.
+For new policies, the CLI suggests `native_checks` for simple PR workflows with unique static job names or IDs. Compare them with observed required contexts. Resolve matrices, expressions, duplicates and unsupported syntax manually. A local match does not prove that a workflow produced a GitHub check.
 
 **Historical verifier example:** the following explicit pin is not for `--automerge`.
 

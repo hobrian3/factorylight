@@ -29,11 +29,14 @@ def protection(api, branch: str, base_sha: str) -> dict:
         variables = dict(owner=owner, name=name, ref="refs/heads/" + branch)
         require(
             api.pages(f"rules/branches/{quote(branch, safe='')}") == [],
-            "Rulesets and merge queues require manual review",
+            "Active branch rules do not prove absence of bypass actors. Keep writes off",
             code="queue",
         )
         response = api.request("graphql", dict(query=_QUERY, variables=variables))
-        require("errors" not in response, "Branch rule evidence unavailable")
+        require(
+            "errors" not in response,
+            "Cannot verify classic protection: strict checks, reviews and bypass allowances",
+        )
         repo = response["data"]["repository"]
         require(
             number(repo["databaseId"]) == number(api.context.repository_id)
