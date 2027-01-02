@@ -104,15 +104,18 @@ def exact_rule(ref, base, settings):
     ):
         raise Hold("blocked", "Require a matching exact branch protection rule")
     for key in ("bypassPullRequestAllowances", "bypassForcePushAllowances"):
-        entries = rule[key]
-        if (
-            type(entries["totalCount"]) is not int
-            or entries["totalCount"] != 0
-            or entries["nodes"] != []
-            or entries["pageInfo"]["hasNextPage"] is not False
-        ):
-            raise Hold("blocked", "Require complete empty branch bypass lists")
+        empty_bypass(rule[key])
     return rule["id"]
+
+
+def empty_bypass(entries):
+    if (
+        type(entries["totalCount"]) is not int
+        or entries["totalCount"] != 0
+        or entries["nodes"] != []
+        or entries["pageInfo"]["hasNextPage"] is not False
+    ):
+        raise Hold("blocked", "Require complete empty branch bypass lists")
 
 
 def _review_count(settings):
@@ -341,10 +344,18 @@ def _record_runs(evidence, name, checks, runs, identities):
     ]
 
 
+class RulesetProtection(dict):
+    """Locally verified protection, never a marker accepted from a REST payload."""
+
+
 def branch_controls(get, pages, policy, base, branch_rule):
     branch = quote(policy.base, safe="")
     protection = get(f"branches/{branch}/protection")
-    if pages(f"rules/branches/{branch}") != []:
+    active = pages(f"rules/branches/{branch}")
+    if isinstance(protection, RulesetProtection):
+        if digest(active) != protection["active_rules_digest"]:
+            raise Hold("stale", "Effective rules changed during assessment")
+    elif active != []:
         raise Hold(
             "blocked", "Rulesets and merge queues require manual review", "queue"
         )

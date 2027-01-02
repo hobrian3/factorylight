@@ -14,16 +14,25 @@ not just the local decision logic.
 
 ## Built-in token pilot
 
-**v0.25.0 is incomplete.** The [protected main probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection. An empty applicable rules list does not prove protection. The following procedure is a plan, not a successful qualification. Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
+**v0.25.0 is incomplete. NO GO for merging. Keep report mode.** The [first probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection.
+[Pilot A on protected `main`](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53262705773) tested isolated controls. REST hid bypass actors. GraphQL returned `totalCount`/`nodeCount` of `0/0` without bypass and `1/1` with bypass. Both had `hasNextPage: false`.
+The probe failed because the actor entry did not match the expected shape. These controls do not prove live merging on `main`.
+
+Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
 Record the original settings, branches, caller revisions, checks and recovery owner. Begin with [version 3 reports](downstream.md#report-with-the-built-in-token).
 
 ### Built-in token compatibility
 
-- Read the effective classic rule through GraphQL with the actual job token. Match the personal repository, exact branch pattern and current tip.
-- Require enforced administrators, strict up-to-date checks, resolved conversations, no force pushes and no deletion. Both bypass lists must be complete and empty.
+Use the actual job token. Match the personal repository, exact branch and current tip. Keep all existing protections.
+
+- **Ruleset:** Require one active repository ruleset targeting only the exact base branch. REST active rules must match its detail. Require exactly `deletion`, `non_fast_forward`, `pull_request` with resolved threads and strict `required_status_checks` enforced on creation.
+- Require GraphQL bypass evidence for that ruleset: `totalCount: 0`, empty `nodes` and `hasNextPage: false`, even when REST hides bypass actors. Never use classic protection to fill gaps.
+- **Classic protection:** Optional with a qualifying ruleset. For the classic path, read the exact effective rule through GraphQL. Require enforced administrators, strict up-to-date checks, resolved conversations, no force pushes and no deletion. Both bypass lists must be complete and empty.
+
+For either path:
 - Require the PR review rule and an explicit count from 0 to 6. Positive counts require stale approval dismissal. Zero excludes required code-owner and last-push approval. Never reduce existing requirements.
 - Require unique GitHub Actions-bound contexts, including `verify / FactoryLight acceptance` and at least one reviewed native check. Confirm the actual workflow producing each context.
-- Reject active rulesets, merge queues, wildcard rules, organizations, incomplete evidence or inaccessible fields. Keep reports if any requirement fails. Do not substitute another token.
+- Reject unsupported or overlapping rulesets, merge queues, wildcard rules, organizations and missing or contradictory evidence. Keep reports if any requirement fails. Do not substitute another token.
 
 Observe an intentional failure, a pass and a held PR. Test stale heads, changed bases, duplicate checks, pending reviews and unavailable rule evidence.
 For duplicate checks, inspect `actions/runs/{id}/jobs?filter=all`. Match each check URL to one job per attempt in the same suite, run and head.

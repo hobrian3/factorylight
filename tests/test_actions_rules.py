@@ -1,5 +1,6 @@
-"""Effective classic protection for the built-in Actions token."""
+"""Effective branch protection for the built-in Actions token."""
 
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -64,6 +65,7 @@ def test_protection(case, count):
     )
     result = protection(case.api, BRANCH, SHA)
     case.api.pages.assert_called_once_with("rules/branches/stable%2F1")
+    case.api.get.assert_not_called()
     route, payload = case.api.request.call_args.args
     assert route == "graphql"
     assert payload["variables"] == dict(
@@ -87,6 +89,225 @@ def test_protection(case, count):
     assert reviews["require_code_owner_reviews"] is bool(count)
     case.rule["id"] = "rule-2"
     assert digest(protection(case.api, BRANCH, SHA)) != digest(result)
+
+
+@pytest.fixture
+def ruleset(case):
+    case.ref.pop("branchProtectionRule")
+    case.node = dict(
+        id="RS_12",
+        databaseId=12,
+        enforcement="ACTIVE",
+        bypassActors=dict(totalCount=0, nodes=[], pageInfo=dict(hasNextPage=False)),
+    )
+    case.response["data"]["node"] = case.node
+    case.detail = dict(
+        id=12,
+        node_id="RS_12",
+        target="branch",
+        source="user/repo",
+        source_type="Repository",
+        enforcement="active",
+        conditions=dict(ref_name=dict(include=["refs/heads/stable/1"], exclude=[])),
+        rules=[
+            dict(type="deletion"),
+            dict(type="non_fast_forward"),
+            dict(
+                type="pull_request",
+                parameters=dict(
+                    required_approving_review_count=0,
+                    dismiss_stale_reviews_on_push=False,
+                    require_code_owner_review=False,
+                    require_last_push_approval=False,
+                    required_review_thread_resolution=True,
+                ),
+            ),
+            dict(
+                type="required_status_checks",
+                parameters=dict(
+                    strict_required_status_checks_policy=True,
+                    do_not_enforce_on_create=False,
+                    required_status_checks=[
+                        dict(context=ACCEPTANCE_JOB, integration_id=15368),
+                        dict(context="CI", integration_id=17),
+                    ],
+                ),
+            ),
+        ],
+    )
+    case.active = deepcopy(case.detail["rules"])
+    for row in case.active:
+        row.update(
+            ruleset_id=12,
+            ruleset_source_type="Repository",
+            ruleset_source="user/repo",
+        )
+    case.api.pages.return_value = case.active
+    case.api.get.return_value = case.detail
+    return case
+
+
+@pytest.mark.parametrize("extra", [True, False, None, 1])
+def test_ruleset_extra_review_setting(ruleset, extra):
+    for rows in (ruleset.active, ruleset.detail["rules"]):
+        rows[2]["parameters"].update(
+            require_extra_approval_for_unattributed_changes=extra,
+            allowed_merge_methods=["merge", "squash", "rebase"],
+            required_reviewers=[],
+        )
+    if type(extra) is not bool:
+        with pytest.raises(Hold):
+            protection(ruleset.api, BRANCH, SHA)
+        return
+    result = protection(ruleset.api, BRANCH, SHA)
+    assert (
+        result["required_pull_request_reviews"]["required_approving_review_count"] == 0
+    )
+    ruleset.active[2]["parameters"][
+        "require_extra_approval_for_unattributed_changes"
+    ] = not extra
+    with pytest.raises(Hold):
+        protection(ruleset.api, BRANCH, SHA)
+
+
+def test_exact_repository_ruleset(ruleset):
+    api = ruleset.api
+    result = protection(api, BRANCH, SHA)
+    api.pages.assert_called_once_with("rules/branches/stable%2F1")
+    api.get.assert_called_once_with("rulesets/12")
+    route, payload = api.request.call_args.args
+    assert route == "graphql"
+    assert "RS_12" in payload["variables"].values()
+    assert "refs/heads/stable/1" in payload["variables"].values()
+    for field in ("bypassActors", "totalCount", "nodes", "hasNextPage", "enforcement"):
+        assert field in payload["query"]
+    checks = result["required_status_checks"]
+    assert checks["strict"] is True
+    assert {c["context"]: c["app_id"] for c in checks["checks"]} == {
+        ACCEPTANCE_JOB: 15368,
+        "CI": 17,
+    }
+    assert result["allow_force_pushes"]["enabled"] is False
+    assert result["allow_deletions"]["enabled"] is False
+    assert result["required_conversation_resolution"]["enabled"] is True
+    reviews = result["required_pull_request_reviews"]
+    assert reviews["required_approving_review_count"] == 0
+    assert reviews["bypass_pull_request_allowances"] == dict(
+        users=[], teams=[], apps=[]
+    )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda c: c.active.pop(),
+        lambda c: c.active.append(c.active[0].copy()),
+        lambda c: c.active[0].update(ruleset_id=13),
+        lambda c: c.active[0].update(ruleset_source="user/other"),
+        lambda c: c.active[0].update(ruleset_source_type="Organization"),
+        lambda c: c.active[0].pop("ruleset_id"),
+        lambda c: c.detail.update(id=13),
+        lambda c: c.detail.update(node_id="RS_13"),
+        lambda c: c.detail.update(source="user/other"),
+        lambda c: c.detail.update(source_type="Organization"),
+        lambda c: c.detail.update(target="tag"),
+        lambda c: c.detail.update(enforcement="evaluate"),
+        lambda c: c.detail.update(bypass_actors=[None]),
+        lambda c: c.detail.update(current_user_can_bypass="always"),
+        lambda c: c.detail.update(current_user_can_bypass="pull_requests_only"),
+        lambda c: c.detail.update(current_user_can_bypass=None),
+        lambda c: c.detail["conditions"]["ref_name"].update(include=["refs/heads/*"]),
+        lambda c: c.detail["conditions"]["ref_name"]["include"].append(
+            "refs/heads/dev"
+        ),
+        lambda c: c.detail["conditions"]["ref_name"]["exclude"].append(
+            "refs/heads/dev"
+        ),
+        lambda c: c.detail["rules"].pop(),
+        lambda c: c.detail["rules"][3]["parameters"]["required_status_checks"][
+            1
+        ].update(integration_id=18),
+        lambda c: c.response.update(errors=[{"type": "FORBIDDEN"}]),
+        lambda c: c.repo.update(databaseId=2),
+        lambda c: c.repo.update(owner={"__typename": "Organization"}),
+        lambda c: c.ref.update(name="other"),
+        lambda c: c.ref.update(prefix="refs/tags/"),
+        lambda c: c.node.update(id="RS_13"),
+        lambda c: c.node.update(databaseId=13),
+        lambda c: c.node.update(enforcement="DISABLED"),
+        lambda c: c.node.pop("bypassActors"),
+        lambda c: c.node["bypassActors"].pop("totalCount"),
+        lambda c: c.node["bypassActors"].pop("nodes"),
+        lambda c: c.node["bypassActors"].update(totalCount=False),
+        lambda c: c.node["bypassActors"].update(totalCount=1),
+        lambda c: c.node["bypassActors"].update(totalCount=1, nodes=[None]),
+        lambda c: c.node["bypassActors"].update(nodes=[None]),
+        lambda c: c.node["bypassActors"].update(pageInfo={}),
+        lambda c: c.node["bypassActors"]["pageInfo"].update(hasNextPage=True),
+    ],
+)
+def test_untrusted_ruleset_evidence(ruleset, change):
+    change(ruleset)
+    with pytest.raises(Hold) as exc:
+        protection(ruleset.api, BRANCH, SHA)
+    assert exc.value.outcome == "blocked"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda rows: rows.pop(0),
+        lambda rows: rows.append(rows[0].copy()),
+        lambda rows: rows.append(dict(rows[0], type="merge_queue")),
+        lambda rows: rows[2]["parameters"].update(unknown=True),
+        lambda rows: rows[3]["parameters"].pop("do_not_enforce_on_create"),
+        lambda rows: rows[3]["parameters"].update(do_not_enforce_on_create=True),
+        lambda rows: rows[2]["parameters"].update(
+            required_approving_review_count=False
+        ),
+        lambda rows: rows[2]["parameters"].update(required_review_thread_resolution=1),
+        lambda rows: rows[3]["parameters"].update(
+            strict_required_status_checks_policy=False
+        ),
+        lambda rows: rows[3]["parameters"]["required_status_checks"][0].update(
+            integration_id=99
+        ),
+    ],
+)
+def test_matching_rules_still_require_safe_controls(ruleset, change):
+    change(ruleset.active)
+    change(ruleset.detail["rules"])
+    with pytest.raises(Hold):
+        protection(ruleset.api, BRANCH, SHA)
+
+
+def test_ruleset_recheck_and_remote_marker_rejection(ruleset):
+    result = protection(ruleset.api, BRANCH, SHA)
+    policy = SimpleNamespace(
+        base=BRANCH, check_name=ACCEPTANCE_JOB, actions_app_id=15368
+    )
+
+    def check(value):
+        return branch_controls(
+            lambda path: value,
+            ruleset.api.pages,
+            policy,
+            dict(ref=BRANCH, sha=SHA),
+            None,
+        )
+
+    assert check(result)[2] == 0
+    with pytest.raises(Hold, match="manual review"):
+        check(dict(result))
+    ruleset.active.clear()
+    with pytest.raises(Hold, match="changed"):
+        check(result)
+
+
+def test_stale_ruleset_ref(ruleset):
+    with pytest.raises(Hold) as exc:
+        protection(ruleset.api, BRANCH, "b" * 40)
+    assert exc.value.outcome == "stale"
 
 
 def test_active_strict_checks_do_not_establish_bypass_visibility(case):

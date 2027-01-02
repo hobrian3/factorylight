@@ -28,7 +28,7 @@ An independent case at `$49.99` catches the missing `$5` fee.
 
 ## Check pull requests
 
-**v0.25.0 is incomplete. Automatic merging is off by default.** Keep report mode. The [pilot job token](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not verify classic protection.
+**v0.25.0 is incomplete. Automatic merging is off by default.** Keep report mode. The [ruleset probe](docs/downstream-pilot.md#built-in-token-pilot) did not qualify live merging.
 With a matching release installation, start at the Git root:
 
 ```sh

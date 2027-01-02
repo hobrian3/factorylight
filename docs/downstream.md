@@ -55,7 +55,8 @@ After owner approval, observe a pass and an intentional failure. Compare actual 
 If CI changes, review the new bytes and hashes before updating the policy. Never remove controls to clear a hold.
 Duplicate checks need [proof across attempts](downstream-pilot.md#built-in-token-compatibility). A newer green check alone cannot resolve a duplicate.
 
-**Keep report mode while qualification is blocked.** The protected [pilot job](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection. An active rule list alone cannot establish absence of bypass actors.
+**Keep report mode. Automatic merging is NO GO.** On personal GitHub.com repositories, version 3 can verify [one exact branch ruleset or exact classic protection](downstream-pilot.md#built-in-token-compatibility).
+Keep existing protections. A ruleset must qualify independently. REST alone cannot prove that no actor can bypass it.
 Do not activate if a required follow-up depends on a token-generated push or PR event. GitHub can suppress that event.
 
 Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. A reviewed `mode = "merge"` asserts exclusive merge ownership and compatible post-merge behavior.
