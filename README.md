@@ -30,9 +30,9 @@ An independent case at `$49.99` catches the missing `$5` fee.
 
 ## Choose your workflow
 
-**[GitHub Actions (default)](docs/downstream.md)** — Start here. Keep your tools and workflow. FactoryLight independently checks pull requests alongside your CI and can automatically merge changes that meet your repository policy. You need no worker, dedicated server or extra GitHub login. Actions usage can incur costs.
+**[GitHub Actions (default)](docs/downstream.md)** — Independently verify pull requests alongside your CI and automatically merge eligible changes if enabled. No worker, dedicated server or extra GitHub login is required. Actions usage can incur costs.
 
-**[Autonomous worker (optional)](docs/github-delivery.md#one-time-setup)** — Turn approved GitHub issues into verified pull requests. The worker can plan, implement, test, repair and independently review changes unattended. You can also [manage multiple repositories on Linux](docs/github-delivery.md#linux-repository-manager).
+**[Autonomous worker (optional)](docs/github-delivery.md#quickstart-run-an-autonomous-worker-for-one-repository)** — Turn approved GitHub issues into independently verified pull requests. Start with one repository and your existing GitHub CLI and Codex logins.
 
 | | GitHub Actions | Autonomous worker |
 | --- | --- | --- |
