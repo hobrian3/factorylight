@@ -26,12 +26,28 @@ FactoryLight tests pull requests against cases from the protected base branch. K
 Free shipping starts at `$50`. A wrong threshold of `$49.50` passes tests at `$49`, `$50` and `$51`.
 An independent case at `$49.99` catches the missing `$5` fee.
 
-## Check pull requests
+<a id="check-pull-requests"></a>
 
-[Preview ordinary PR automation](docs/downstream.md#start-with-read-only-verification) offline. Keep existing CI and review the proposed workflows before you add them.
-GitHub Actions uses its built-in `GITHUB_TOKEN` for reports. You need no separate App, worker or model account. Actions usage can incur costs.
+## Choose your workflow
 
-**Automatic merging is off by default**, even with `--automerge`. Keep the unpublished v0.25.0 candidate in report mode outside approved trials.
+**[GitHub Actions (default)](docs/downstream.md)** — Start here. Keep your tools and workflow. FactoryLight independently checks pull requests alongside your CI and can automatically merge changes that meet your repository policy. You need no worker, dedicated server or extra GitHub login. Actions usage can incur costs.
+
+**[Autonomous worker (optional)](docs/github-delivery.md#one-time-setup)** — Turn approved GitHub issues into verified pull requests. The worker can plan, implement, test, repair and independently review changes unattended. You can also [manage multiple repositories on Linux](docs/github-delivery.md#linux-repository-manager).
+
+| | GitHub Actions | Autonomous worker |
+| --- | --- | --- |
+| Starting point | Existing pull request | Approved GitHub issue |
+| Code generation | You use your own tools | A coding agent writes the change |
+| Automatic repair | No | Yes, within your retry limit |
+| Independent verification | Cases from the protected base branch | Checks you provide outside the checkout |
+| PR creation | You open the PR | The worker opens it if you authorize publication |
+| Policy-driven merging | Repository policy and Actions switch | Separate private worker merge permission and any required action grant |
+| Infrastructure | GitHub-hosted runner | Your computer or a dedicated Linux machine with Docker |
+| Authentication | Built-in `GITHUB_TOKEN` | Existing GitHub CLI and supported coding agent credentials |
+
+**Automatic merging is off by default**, even with `--automerge`. Both workflows respect branch protection. Choose one merge owner per PR. Enabling Actions does not authorize the worker to merge.
+
+[Start with read-only verification](docs/downstream.md#start-with-read-only-verification). Keep the unpublished v0.25.0 candidate in report mode outside approved trials.
 In [Pilot A #18](docs/downstream-pilot.md#built-in-token-pilot), GitHub Actions merged a verified source change without a manual trigger or extra credentials.
 
 <a id="run-the-demo"></a>
