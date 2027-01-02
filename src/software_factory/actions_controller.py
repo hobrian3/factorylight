@@ -30,7 +30,13 @@ class Client(host_github.Client):
             require(self.rule is not None, "Missing effective rule")
             return self.rule
         item = super().get(path)
-        if path == "" and "allow_merge_commit" not in item:
+        if (
+            path == ""
+            and isinstance(item, dict)
+            and item.get("id") == self.context.repository_id
+            and item.get("full_name") == self.context.repo
+            and "allow_merge_commit" not in item
+        ):
             # Read-only repository metadata can omit the REST merge settings.
             owner, name = self.context.repo.split("/")
             reply = self.request(
