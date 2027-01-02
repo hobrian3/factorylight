@@ -282,7 +282,7 @@ Factory fetches an exact base into a private repository and retains old commit r
 
 Issue plans, implementation proposals and reviews use separate capability maps. The scheduler owns budgets and workspaces. Approval pins the entire role selection. Editor integrations can invoke verification without entering this pipeline.
 
-[Piccolo](reference.md#local-issue-roles-with-piccolo) and the deprecated [plain Pi reviewer](reference.md#local-issue-review-with-pi) have separate private runtime bindings. Both use `agents/loopback.py` for tool-free requests and model checks. That transport and [external adapters](github-delivery.md#connect-a-trusted-coding-harness) use `agents/process.py` for subprocess execution. Sharing code does not make these roles interchangeable. Any such role blocks publication and merging.
+The deprecated [plain Pi reviewer](reference.md#local-issue-review-with-pi) uses `agents/loopback.py` for tool-free requests and model checks. That transport and [external adapters](github-delivery.md#connect-a-trusted-coding-harness) use `agents/process.py` for subprocess execution. Sharing code does not make these roles interchangeable. Any such role blocks publication and merging.
 
 ## Repository maintenance
 

@@ -156,14 +156,6 @@ def test_adapter_timeout_and_retry(db, monkeypatch, tmp_path, role, provider):
         monkeypatch.setattr(external, "_load", lambda *args, **kwargs: "a" * 64)
         monkeypatch.setattr(external, "execute", timeout)
         agent = adapter("fixture@" + "a" * 64)
-    elif provider == "piccolo":
-        from software_factory.agents import piccolo
-
-        identity = dict(
-            node=str(tmp_path / "node"), cli=str(tmp_path / "cli"), port=1234
-        )
-        monkeypatch.setattr(piccolo, "runtime", lambda out: identity)
-        agent = adapter("local", out=tmp_path, approved=identity)
     elif provider == "pi":
         agent = adapter("local", out=tmp_path, approved={})
     else:

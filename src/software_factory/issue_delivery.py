@@ -17,7 +17,7 @@ from urllib.parse import quote
 from pydantic import Field, ValidationError, model_validator
 
 from . import github, issue_intake, observations, updates, workspace
-from .agents import pi, piccolo
+from .agents import pi
 from .agents.base import missing_credential
 from .agents.codex import CodexSession as CodexSession
 from .agents.copilot import CopilotSession as CopilotSession
@@ -42,8 +42,6 @@ class Binding(Model, frozen=True):
                 raise ValueError(
                     "Pi requires profile plain and an explicit local model ID"
                 )
-        elif self.agent == "piccolo" and not piccolo.valid_model(self.model):
-            raise ValueError("Piccolo requires an explicit local model ID")
         elif self.agent == "external" and not self.model:
             raise ValueError("External roles require a pinned adapter")
         elif self.profile:
@@ -57,13 +55,7 @@ class Roles(Model, frozen=True):
     reviewer: Binding = Binding(agent="codex")
 
     @property
-    def uses_piccolo(self):
-        return any(binding.agent == "piccolo" for _, binding in self)
-
-    @property
     def local_reason(self):
-        if self.uses_piccolo:
-            return "Local Piccolo only. Publication prohibited"
         if self.reviewer.agent == "pi":
             return "Local Pi review only. Publication prohibited"
         if any(binding.agent == "external" for _, binding in self):
@@ -119,7 +111,6 @@ class Grant(Model):
     batch: int = Field(2, ge=1, le=8)
     model: Text | None = None
     agents: Roles = Roles()
-    piccolo_sha256: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
     # Keep explicit Codex distinct from an omitted override during grant comparisons.
     issue_agents: dict[
         IssueID, dict[Literal["planner", "implementer", "reviewer"], Binding]
@@ -210,8 +201,6 @@ class Grant(Model):
                 )
         for choices in (dict(self.agents), *self.issue_agents.values()):
             for name, binding in choices.items():
-                if binding.agent == "piccolo" and not self.piccolo_sha256:
-                    raise ValueError("Pin the approved Piccolo runtime")
                 if binding.agent not in ROLES[name]:
                     raise ValueError("Unsupported issue role")
         return self
@@ -325,18 +314,6 @@ def load(repo, path, out, issue=None):
     return p, signature, task, profile, files
 
 
-def approved_piccolo(p):
-    try:
-        identity = piccolo.runtime(Path(p.state))
-    except (OSError, ValueError, RuntimeError) as exc:
-        raise Hold("Untrusted Piccolo runtime") from exc
-    require(
-        identity["profile_sha256"] == p.piccolo_sha256,
-        "Piccolo runtime changed",
-    )
-    return identity
-
-
 def load_inputs(repo, path, out, issue=None, *, check_claim=False):
     external(repo, path)
     external(repo, out)
@@ -430,10 +407,6 @@ def load_inputs(repo, path, out, issue=None, *, check_claim=False):
                     validate_adapter(binding.model, role, repo)
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise Hold(f"Untrusted external adapter for {role}") from exc
-    if (resolve(p, issue) if issue is not None else p.agents).uses_piccolo:
-        identity = approved_piccolo(p)
-        for name in ("generation", "node"):
-            external(repo, Path(identity[name]))
     if issue is not None and resolve(p, issue).reviewer.agent == "pi":
         node, cli, _, identity = pi.runtime(out)
         external(repo, node)
@@ -452,7 +425,7 @@ def load_inputs(repo, path, out, issue=None, *, check_claim=False):
 
 def prerequisites(roles):
     for name, binding in roles:
-        if binding.agent in {"pi", "piccolo", "external", "operator"}:
+        if binding.agent in {"pi", "external", "operator"}:
             # load() validates private runtimes and supplied plans without invocation.
             continue
         if not shutil.which(binding.agent):
@@ -462,10 +435,7 @@ def prerequisites(roles):
 
 
 def plan(p, issue, planner, mapping=None):
-    options = {}
-    if planner.agent == "piccolo":
-        options = dict(out=Path(p.state), approved=approved_piccolo(p))
-    session = PLANNERS[planner.agent](planner.model, **options)
+    session = PLANNERS[planner.agent](planner.model)
     prompt = (
         "Propose the smallest implementation plan using the independent criteria. "
         "Select at least one path from writable_paths only. read_only_context names "
@@ -734,14 +704,16 @@ def recheck(run):
     if not (guard := r.get("issue_grant")):
         require(r.get("review_agent") != "pi", "Missing local review grant")
         require(
-            "piccolo"
-            not in (r.get("agent"), r.get("review_agent"), r.get("planner_agent")),
-            "Missing Piccolo issue grant",
-        )
-        require(
             "external"
             not in (r.get("agent"), r.get("review_agent"), r.get("planner_agent")),
             "Missing external adapter grant",
+        )
+        require(
+            r.get("planner_agent") in (None, "operator", *PLANNERS)
+            and r.get("agent")
+            in (None, "mock", "scripted", "cleanup", *ROLES["implementer"])
+            and r.get("review_agent") in (None, "scripted", *ROLES["reviewer"]),
+            "Unsupported issue role in saved run",
         )
         return
     d = status(run.db, r["intake"])
@@ -766,11 +738,6 @@ def recheck(run):
         "execute",
         path=Path(guard["path"]),
     )
-    if roles.uses_piccolo:
-        require(
-            r.get("piccolo_runtime") == approved_piccolo(current),
-            "Piccolo runtime changed",
-        )
     if roles.reviewer.agent == "pi":
         require(
             r.get("review_runtime") == pi.runtime(run.path.parent)[3]
@@ -885,7 +852,6 @@ def enqueue(
                 else {}
             ),
             **role_fields(roles),
-            **({"piccolo_runtime": approved_piccolo(p)} if roles.uses_piccolo else {}),
             **({"issue_grant": guard} if guard else {}),
             **(
                 {"review_profile": "plain", "review_runtime": pi.runtime(out)[3]}

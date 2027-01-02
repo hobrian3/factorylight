@@ -87,12 +87,6 @@ def candidate(run, folder, *, move=None):
         )
     r = run.report
     roles = (r.get("planner_agent"), r.get("agent"), r.get("review_agent"))
-    if (
-        "piccolo" in roles
-        or "piccolo_runtime" in r
-        or any(v.get("provider") == "piccolo" for v in r.get("reviews", []))
-    ):
-        raise ValueError("Piccolo issue roles cannot authorize publication")
     if "external" in roles:
         raise ValueError("External issue adapters cannot authorize publication")
     if (
@@ -101,6 +95,18 @@ def candidate(run, folder, *, move=None):
         or any(v.get("provider") == "pi" for v in r.get("reviews", []))
     ):
         raise ValueError("Local Pi reviews cannot authorize publication")
+    # Historical evidence is readable, but unknown providers grant no write access.
+    if (
+        r.get("planner_agent") not in (None, "operator", *LIVE_AGENTS)
+        or r.get("agent") not in (None, "mock", "scripted", "cleanup", *LIVE_AGENTS)
+        or r.get("review_agent") not in (None, "scripted", *LIVE_REVIEWERS)
+        or any(
+            v.get("provider") not in ("scripted", *LIVE_REVIEWERS)
+            for v in r.get("reviews", [])
+        )
+        or any(k.endswith("_runtime") and k != "review_runtime" for k in r)
+    ):
+        raise ValueError("Unsupported provider evidence cannot authorize publication")
     m, review = verified(run)
     (folder / "change.patch").write_bytes(
         replay.read_checked(run.path / "change.patch", r["patch_sha256"])

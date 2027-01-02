@@ -1305,12 +1305,12 @@ Registration lists capabilities, not permissions or recommendations.
 
 | Issue role | Adapters |
 | --- | --- |
-| planner | codex, copilot, external, piccolo |
-| implementer | codex, copilot, external, piccolo |
-| reviewer | codex, copilot, pi, external, piccolo |
+| planner | codex, copilot, external |
+| implementer | codex, copilot, external |
+| reviewer | codex, copilot, pi, external |
 
 An [operator plan](github-delivery.md#supply-an-exact-issue-plan) replaces one planning session. It is not an adapter.
-Any [external harness](github-delivery.md#connect-a-trusted-coding-harness) or [Piccolo role](#local-issue-roles-with-piccolo) restricts the run to local execution, verification and review.
+Any [external harness](github-delivery.md#connect-a-trusted-coding-harness) restricts the run to local execution, verification and review.
 The [plain Pi reviewer](#local-issue-review-with-pi) remains for deprecated compatibility only. None of these local-only runs permits publication or merging.
 
 ### Daily operation
@@ -1395,13 +1395,13 @@ factory verify --repo . --json
 echo "$?"
 ```
 
-A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and named checks. No coding provider is needed. This says nothing about the editor or author. Managed delivery separately pins a commit, reconstructs the patch and applies operator acceptance and review. The six canonical instructions live under `.agents/skills`. Use the CLI directly if your client does not discover them. Skill installation does not prove client discovery. No native Cursor integration or Piccolo runtime is qualified here.
+A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and named checks. No coding provider is needed. This says nothing about the editor or author. Managed delivery separately pins a commit, reconstructs the patch and applies operator acceptance and review. The six canonical instructions live under `.agents/skills`. Use the CLI directly if your client does not discover them. Skill installation does not prove client discovery. No native Cursor integration is qualified here.
 
 ### Local issue review with Pi
 
 **Compatibility only. Deprecated for new policies in v0.18.0.** Plain `pi` can only review local GitHub issue deliveries. Keep publication and merge disabled. No Pi-reviewed run can be promoted later. Repairs reuse the implementation binding. Other roles retain their own data access.
 
-**To migrate:** Pause intake and reconcile outstanding grants. Review the replacement's runtime, model, credentials and data access. Explicitly change the reviewer binding in the private policy, including affected issue overrides. Preview the revised policy and obtain fresh authorization before new work. Factory never substitutes providers or transfers prior reviews or approvals. [Piccolo](#local-issue-roles-with-piccolo) and [external roles](github-delivery.md#connect-a-trusted-coding-harness) are distinct bindings, not automatic replacements.
+**To migrate:** Pause intake and reconcile outstanding grants. Review the replacement's runtime, model, credentials and data access. Explicitly change the reviewer binding in the private policy, including affected issue overrides. Preview the revised policy and obtain fresh authorization before new work. Factory never substitutes providers or transfers prior reviews or approvals. [External roles](github-delivery.md#connect-a-trusted-coding-harness) require explicit bindings.
 
 **To recover an existing binding:** Restore its approved runtime and endpoint. Historical verification replay needs no running reviewer.
 
@@ -1431,44 +1431,6 @@ FACTORY_OFFLINE=1 factory replay "$RUN_ID"
 ```
 
 Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. A rollback to a previous reviewer for new work also requires fresh authorization.
-
-### Local issue roles with Piccolo
-
-`piccolo` selects the headless engine from an approved Piccolo 0.28.0 generation. It does not start Piccolo Web, the interactive launcher or the user's extensions. It does not reuse Codex login credentials. **Any Piccolo role prohibits publication and merging**, even with other providers in the same run. Other providers retain their own data access. This adapter does not change repository requirements for Codex.
-
-Use a trusted, operator-owned, clean Piccolo generation with the bundled `@earendil-works/pi-coding-agent` 1.10.0 and a separate Node executable owned by the operator or root. Do not grant group or public write access to Node. Select resolved absolute paths outside all checkouts. Use trusted parent directories that other users cannot modify. Do not use a moving `current` link. Protect the generation directory with mode `0700`. Use a trusted loopback endpoint with the streaming contract above. A local port does not prove local inference. Check the endpoint's data handling independently.
-
-In the registered private state directory, create `piccolo/plain.toml` with mode `0600`. Replace the sample values. Verify the generation's `runtime.json` bundle digest against the approved installation and independently verify the Node SHA-256.
-
-```toml
-generation = "/private/generations/approved"
-node = "/private/node/bin/node"
-port = 8080
-bundle_sha256 = "<approved bundle digest>"
-node_sha256 = "<approved Node digest>"
-```
-
-Compute the policy pin from that reviewed file with Python 3.11 or later. Set `FACTORY_HOME` to the registered state directory. This command does not invoke a provider.
-
-```sh
-python3 - "$FACTORY_HOME/piccolo/plain.toml" <<'PY'
-import hashlib, json, sys, tomllib
-with open(sys.argv[1], 'rb') as profile:
-    print(hashlib.sha256(json.dumps(tomllib.load(profile), sort_keys=True).encode()).hexdigest())
-PY
-```
-
-Add `piccolo_sha256` at the top level of the private issue policy. Replace the model IDs with exact approved IDs. Select only the roles you need. Keep `publish` and `merge` false.
-
-```toml
-piccolo_sha256 = "<profile digest>"
-[agents]
-planner = { agent = "piccolo", model = "local-plan" }
-implementer = { agent = "piccolo", model = "local-code" }
-reviewer = { agent = "piccolo", model = "local-review" }
-```
-
-Use the issue preview above before authorizing execution. Each invocation uses fresh temporary state and requests structured output without tools. Each dispatch, including a repair, consumes one managed session. A changed runtime, missing approval or unexpected model stops delivery. Pause the registration before changing the runtime or restoring the previous configuration. Renew the registration pins and issue authorization before resuming. Never promote a local result to a PR.
 
 ### Public PR descriptions
 

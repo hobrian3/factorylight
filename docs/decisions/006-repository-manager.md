@@ -18,8 +18,6 @@ For personal repositories with mandatory independent review, a missing REST bypa
 
 For a sole operator, a separate documentation-only grant may bind an organization repository to its exact zero-review branch rule. The manager compares REST settings and GraphQL evidence at the current base. It checks both bypass lists and requires the original Factory PR submission and creation consent. This exception replaces no required GitHub review. It retains independent Factory review and separate operator approval of the exact merge. The ordinary-PR controller retains its personal-repository fallback restriction.
 
-The [native Piccolo roles](../reference.md#local-issue-roles-with-piccolo) use the approved generation's headless engine, not the interactive launcher or Web service. The issue policy pins a private runtime profile. Factory checks the bundle and Node digests and starts each role with fresh state. The [shared loopback transport](../architecture.md#portable-agent-roles) permits one tool-free request. It does not sandbox the runtime or attest the server's weights. Any Piccolo role restricts the entire run to local review, including mixed configurations. Runtime changes require new approval. Repeated bundle verification costs time but detects changes between dispatches.
-
 The [issue adapter contract](../github-delivery.md#connect-a-trusted-coding-harness) extends existing role registrations. A private manifest pins executable bytes and roles. The private grant pins the manifest. Each invocation receives a role, prompt and JSON Schema and returns one structured object. No external role permits publication. An exact private plan can instead replace one planner call. It requires explicit issue revision approval and a fixed base. The worker still verifies and reviews the resulting candidate.
 
 ### Proposed exception: unattended PR creation (not implemented)
@@ -38,7 +36,7 @@ Independent timers have no shared admission decision. A common worker database c
 
 ## Dependencies
 
-The CLI owns registration. The supervisor calls existing issue delivery, not Piccolo Web. Provider adapters depend on the small dispatch guard, not on the supervisor. Status reads local evidence. The manager uses Linux file locks, process groups, SQLite and the existing verifier.
+The CLI owns registration. The supervisor calls existing issue delivery. Provider adapters depend on the small dispatch guard, not on the supervisor. Status reads local evidence. The manager uses Linux file locks, process groups, SQLite and the existing verifier.
 
 ## Invariants
 

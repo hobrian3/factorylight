@@ -381,7 +381,7 @@ keep automatic merging disabled.
 
 ## Linux repository manager
 
-Use the optional manager for several repositories under **one Linux user and one XDG state root**. It does not require Piccolo Web. Use a trusted installation whose `factory manager --help` lists `serve`. Older installations do not enforce manager ownership. Stop old watchers, timers and publication controllers first. Do not share a checkout or target with another host, user or state root.
+Use the optional manager for several repositories under **one Linux user and one XDG state root**. Use a trusted installation whose `factory manager --help` lists `serve`. Older installations do not enforce manager ownership. Stop old watchers, timers and publication controllers first. Do not share a checkout or target with another host, user or state root.
 
 Complete [one-time setup](#one-time-setup) separately for each repository. Use a dedicated clone, an existing private state directory (0700), and separate operator-owned policy, verification and acceptance files (0600) outside Git. Keep credentials in the operator's credential store. Leave `execute`, `publish` and `merge` false. The issue policy must load successfully. Registration adds its own pause independent of the policy.
 
@@ -643,8 +643,6 @@ Dry runs show requested models with availability unverified. They refresh
 GitHub reads without executing providers. Inspect `planner_agent`, `planner_model`,
 `agent`, `agent_model`, `review_agent` and `review_model` with `factory inspect`.
 A null model requests the default. The served model can differ from the request. Older runs may have no planner evidence.
-
-For [native Piccolo roles](reference.md#local-issue-roles-with-piccolo), approve a pristine dedicated generation, Node executable, loopback endpoint and exact models. Never use the interactive installation if generated caches have changed its digest. Keep publication and merging disabled. Piccolo can plan, implement or review, but any such role makes the result local only.
 
 [Local Pi review](reference.md#local-issue-review-with-pi) is deprecated for new policies. Keep publication and merging disabled for existing Pi policies.
 

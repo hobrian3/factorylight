@@ -1,4 +1,4 @@
-"""Tool-free loopback transport for the pinned engine in Pi and Piccolo."""
+"""Tool-free loopback transport for the pinned Pi engine."""
 
 import json
 import re
