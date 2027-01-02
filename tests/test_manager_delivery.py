@@ -202,7 +202,7 @@ def delivery_case(tmp_path, monkeypatch):
     "path",
     [
         "src/requirements-dev.txt",
-        "extensions/piccolo-actions/README.md",
+        "extensions/custom-actions/README.md",
         "mobile/pubspec.yaml",
         "mix.exs",
         "ios/Podfile",

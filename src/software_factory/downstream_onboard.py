@@ -1,5 +1,6 @@
 """Offline downstream GitHub Actions callers. Never authorize a remote change."""
 
+import difflib
 import hashlib
 import json
 import os
@@ -10,6 +11,8 @@ import tomllib
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from .downstream_policy import Policy
+from .release_pin import default_pin
 from .workspace import git, revision
 
 VERIFY = ".github/workflows/factorylight-pr.yml"
@@ -39,7 +42,7 @@ jobs:
     uses: hobrian3/factorylight/.github/workflows/verify-downstream.yml@PIN
 """
 
-_CONTROLLER = """name: FactoryLight reconciliation
+_TRIGGERS = """name: FactoryLight reconciliation
 on:
   workflow_run:
     workflows: [FactoryLight PR]
@@ -52,7 +55,10 @@ concurrency:
   group: factorylight-reconcile-${{ github.repository_id }}
   cancel-in-progress: false
 jobs:
-  reconcile:
+"""
+_CONTROLLER = (
+    _TRIGGERS
+    + """  reconcile:
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (vars.FACTORYLIGHT_MODE == 'report' || vars.FACTORYLIGHT_MODE == 'merge')
@@ -98,30 +104,68 @@ jobs:
           FACTORYLIGHT_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
 """
+)
+
+
+def _actions_job(mode: str) -> str:
+    operator, access = ("==", "write") if mode == "merge" else ("!=", "read")
+    # Actions compares strings case-insensitively. Preserve the exact write switch.
+    action_mode = "${{ vars.FACTORYLIGHT_MODE }}" if mode == "merge" else "report"
+    return f"""  {mode}:
+    if: >-
+      github.ref == format('refs/heads/{{0}}', github.event.repository.default_branch) &&
+      github.run_attempt == 1 && vars.FACTORYLIGHT_MODE {operator} 'merge'
+    permissions:
+      actions: read
+      checks: read
+      contents: {access}
+      pull-requests: read
+      statuses: {access}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - id: reconcile
+        uses: hobrian3/factorylight/.github/actions/reconcile@PIN
+        with:
+          pin: 'PIN'
+          mode: {action_mode}
+          builtin: 'true'
+          token: ${{{{ github.token }}}}
+"""
 
 
 def render(pin: str, base: str) -> dict[str, bytes]:
-    if not re.fullmatch(r"[0-9a-f]{40}", pin) or pin == "0" * 40:
-        raise ValueError("Expected a full lowercase --factorylight-sha commit pin")
-    return _templates(pin, base)
+    return _templates(Policy.pin(pin), base)
 
 
-def _templates(pin: str, base: str) -> dict[str, bytes]:
-    if (
-        not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}", base)
-        or ".." in base
-        or base.endswith(".")
-        or any(
-            not part or part.startswith(".") or part.endswith(".lock")
-            for part in base.split("/")
-        )
-    ):
-        raise ValueError("Expected a safe --base branch name")
-    policy = f'''version = 1
+def render_actions(pin: str, base: str) -> dict[str, bytes]:
+    return _templates(Policy.pin(pin), base, native={})
+
+
+def _templates(pin: str, base: str, *, native=None, checks=None) -> dict[str, bytes]:
+    Policy.branch(base)
+    policy = f'''version = {3 if native is not None else 1}
 mode = "report"
 base = {json.dumps(base)}
 factorylight_sha = "{pin}"
-workflow_id = 0
+'''
+    if native is not None:
+        workflow = _TRIGGERS + _actions_job("report") + _actions_job("merge")
+        inventory = ", ".join(
+            f'{json.dumps(path)} = "{digest}"' for path, digest in native.items()
+        )
+        mappings = ", ".join(
+            f"{json.dumps(context)} = {json.dumps(path)}"
+            for context, path in sorted((checks or {}).items())
+        )
+        policy += f"""auto_paths = [] # Exact approved paths only
+trusted_authors = [] # "@owner" or numeric GitHub user IDs
+native_workflows = {{{inventory}}} # Local SHA-256 inventory, not check approval
+native_checks = {{{mappings}}} # Confirm inferred names against required checks
+"""
+    else:
+        workflow = _CONTROLLER
+        policy += """workflow_id = 0
 ownership_confirmed = false
 reserved_prs = []
 auto_paths = ["docs/guides/**/*.md"]
@@ -129,13 +173,14 @@ manual_paths = [
     ".github/**", ".factory/**", "scripts/**", "tests/**", "auth/**",
     "security/**", "infra/**", "migrations/**", "docs/architecture/**",
 ]
-hold_labels = ["hold", "factory-hold"]
+"""
+    policy += """hold_labels = ["hold", "factory-hold"]
 max_files = 4
 max_changed_lines = 120
-'''
+"""
     return {
         VERIFY: _PR.replace("PIN", pin).encode(),
-        RECONCILE: _CONTROLLER.replace("PIN", pin).encode(),
+        RECONCILE: workflow.replace("PIN", pin).encode(),
         POLICY: policy.encode(),
     }
 
@@ -158,21 +203,29 @@ def _directory(repo, parent, *, create=False):
         yield fd
 
 
-def _read(repo, path, *, acceptance=False):
+def _read(repo, path, *, acceptance=False, automerge=False):
     try:
         with _directory(repo, path.parent) as directory:
             entry = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
             if not stat.S_ISREG(entry.st_mode):
                 raise ValueError(f"Expected a regular file without symlinks: {path}")
-            if acceptance and (entry.st_mode & 0o111 or entry.st_size > 4_000_000):
+            limit = 65_536 if automerge else 4_000_000 if acceptance else 1_048_576
+            if (automerge or acceptance) and (
+                entry.st_mode & 0o111 or entry.st_size > limit
+            ):
                 raise ValueError(
-                    f"Expected a non-executable acceptance file up to 4 MB: {path}"
+                    f"Expected a non-executable file up to {limit} bytes: {path}"
                 )
             fd = os.open(
                 path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
             )
             with os.fdopen(fd, "rb") as stream:
-                return stream.read(4_000_001 if acceptance else 1_048_577)
+                data = stream.read(limit + 1)
+                if automerge and (os.fstat(fd).st_mode & 0o111 or len(data) > limit):
+                    raise ValueError(
+                        f"Expected a non-executable file up to {limit} bytes: {path}"
+                    )
+                return data
     except FileNotFoundError:
         return None
 
@@ -243,41 +296,182 @@ def _install(repo, files, templates):
         rollback.pop_all()
 
 
-def _other_workflows(repo):
+def competing_actions(data):
+    return _COMPETING.search(data) or re.search(
+        rb"(?:statuses|checks)[\"']?\s*:\s*[\"']?write\b", data, re.I
+    )
+
+
+def _pr_checks(text):
+    """Recognize only simple block jobs and unfiltered PR triggers, not general YAML."""
+    if "\t" in text or "${{" in text or re.search(r"(?:^|\s)[&*!]", text):
+        return []
+    roots = {}
+    jobs = {}
+    events = []
+    section = job = field = None
+    for raw in text.splitlines():
+        line = re.sub(r"(?:^|\s)#.*", "", raw).rstrip()
+        if not line:
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if section == "jobs" and field == "steps" and indent >= 6:
+            continue
+        match = re.fullmatch(r" *([A-Za-z_][\w-]*):(?: +(.*))?", line, re.ASCII)
+        if not match:
+            return []
+        key, value = match.groups(default="")
+        if indent == 0:
+            if key in roots or key not in ("name", "on", "permissions", "jobs"):
+                return []
+            roots[key] = value
+            section = key
+            if key == "on" and value:
+                if value.startswith("[") and value.endswith("]"):
+                    events = [event.strip() for event in value[1:-1].split(",")]
+                else:
+                    events = [value]
+        elif section == "on" and indent == 2 and not roots["on"] and not value:
+            events.append(key)
+        elif (
+            section == "on"
+            and indent == 4
+            and events == ["pull_request"]
+            and key == "types"
+            and value.startswith("[")
+            and value.endswith("]")
+            and {item.strip() for item in value[1:-1].split(",")}
+            == {"opened", "synchronize", "reopened", "ready_for_review", "edited"}
+        ):
+            continue
+        elif section == "permissions" and indent == 2 and value in ("read", "none"):
+            continue
+        elif section == "jobs" and indent == 2 and not value:
+            if key in jobs:
+                return []
+            job, field = key, None
+            jobs[job] = {}
+        elif section == "jobs" and indent == 4 and job:
+            if key in jobs[job]:
+                return []
+            field = key
+            jobs[job][key] = value
+        else:
+            return []
+    if (
+        roots.get("jobs")
+        or "pull_request" not in events
+        or len(set(events)) != len(events)
+        or not all(re.fullmatch(r"[a-z_]+", event) for event in events)
+    ):
+        return []
+    checks = []
+    for job, fields in jobs.items():
+        if not fields.get("runs-on") or fields.keys() - {
+            "name",
+            "runs-on",
+            "steps",
+            "timeout-minutes",
+        }:
+            continue
+        name = fields.get("name", job)
+        if len(name) >= 2 and name[0] in "'\"" and name[-1] == name[0]:
+            name = name[1:-1]
+        elif name.lower() in {"true", "false", "null", "yes", "no", "on", "off"}:
+            continue
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_. ()/-]*", name) and name == name.strip():
+            checks.append(name)
+    return checks
+
+
+def _push_triggers(text):
+    # Filters and dynamic jobs may prevent job inference but still produce conflicts.
+    header = re.search(r"(?m)^['\"]?on['\"]? *:.*(?:\n(?:[ #-].*|$))*", text)
+    if not header:
+        return None, False
+    body = re.sub(r"(?m)#.*", "", header.group().split(":", 1)[1]).strip()
+    pattern = (
+        r"(?:^|[{,\n])\s*['\"]?(push|pull_request)['\"]?\s*:"
+        if ":" in body
+        else r"(?:^|[\[,\n])\s*(?:- +)?['\"]?(push|pull_request)['\"]?\s*(?=[,\]\n]|$)"
+    )
+    events = re.findall(pattern, body)
+    return header if "push" in events else None, "pull_request" in events
+
+
+def _other_workflows(repo, automerge):
     parent = Path(VERIFY).parent
     try:
         with _directory(repo, parent) as directory:
             names = os.listdir(directory)
     except FileNotFoundError:
-        return [], []
-    workflows = []
+        return {}, [], {}, {}, {}
+    workflows = {}
+    checks = {}
+    mixed = {}
+    duplicates = {}
     possible = []
     for name in sorted(names):
         path = parent / name
-        if str(path) in (VERIFY, RECONCILE) or path.suffix not in (".yml", ".yaml"):
+        if str(path) in (VERIFY, RECONCILE) or path.suffix.lower() not in (
+            ".yml",
+            ".yaml",
+        ):
             continue
-        workflows.append(str(path))
-        data = _read(repo, path)
+        data = _read(repo, path, automerge=automerge)
+        if data is None or len(data) > 1_048_576:
+            possible.append(str(path))
+            continue
+        workflows[str(path)] = hashlib.sha256(data).hexdigest()
         if (
-            data is None
-            or len(data) > 1_048_576
-            or (
-                _COMPETING.search(data)
-                and hashlib.sha256(data).hexdigest() not in _READ_ONLY
-            )
+            competing_actions(data)
+            if automerge
+            else workflows[str(path)] not in _READ_ONLY and _COMPETING.search(data)
         ):
             possible.append(str(path))
-    return workflows, possible
+        elif automerge:
+            try:
+                text = data.decode("utf-8-sig").replace("\r\n", "\n")
+            except UnicodeDecodeError:
+                continue
+            header, pr = _push_triggers(text)
+            if header:
+                if pr:
+                    mixed[str(path)] = (
+                        f"{path}: push and pull_request can produce the same check. "
+                        "Keep CI in separate workflows with distinct job names. "
+                        "Map only the unique pull_request check in native_checks."
+                    )
+                # Count static push names for collisions, never for suggestions.
+                text = (
+                    text[: header.start()] + "on: pull_request" + text[header.end() :]
+                )
+            for context in _pr_checks(text):
+                key = context.casefold()
+                if key in checks:
+                    duplicates[key] = (
+                        f"Duplicate native check {context!r} in {checks[key][1]} and {path}. "
+                        "Give each job a unique name before mapping native_checks."
+                    )
+                else:
+                    checks[key] = (context, str(path), bool(header))
+    unique = {
+        context: path
+        for key, (context, path, push) in checks.items()
+        if not push and key not in duplicates
+    }
+    return workflows, possible, unique if len(unique) <= 64 else {}, mixed, duplicates
 
 
-def _profile(repo):
+def profile_error(read):
+    """Validate the same protected profile and cases locally or at a pinned Git ref."""
     from .harness.config import Profile
     from .harness.requirements import unique_object
 
     def invalid_constant(_):
         raise ValueError("Not a JSON constant")
 
-    raw = _read(repo, Path(".factory/ci.toml"), acceptance=True)
+    raw = read(".factory/ci.toml")
     if raw is None:
         return "missing .factory/ci.toml"
     try:
@@ -299,7 +493,7 @@ def _profile(repo):
             raise ValueError
     except (ValueError, RecursionError):
         return "invalid .factory/ci.toml: require a data-only profile, pinned Docker Official Image and local JSON cases"
-    fixture = _read(repo, Path(".factory") / data.cases, acceptance=True)
+    fixture = read(".factory/" + data.cases)
     if fixture is None:
         return "missing cases"
     try:
@@ -319,28 +513,84 @@ def _profile(repo):
             raise ValueError
     except (ValueError, RecursionError):
         return "invalid cases"
-    return "parsed locally, acceptance not executed"
+    return None
+
+
+def _local_actions_policy(repo, raw):
+    from pydantic import ValidationError
+
+    from .actions_policy import ActionsPolicy, scope
+    from .downstream_policy import Hold
+
+    # _read already enforces the hosted size limit. Keep field diagnostics local.
+    try:
+        policy = ActionsPolicy.model_validate(tomllib.loads(raw.decode()))
+    except ValidationError as exc:
+        error = exc.errors(include_input=False)[0]
+        field = ".".join(map(str, error["loc"])) or "policy"
+        raise ValueError(f"Correct {field}: {error['msg']}") from None
+    except (ValueError, RecursionError):
+        raise ValueError("Correct the UTF-8 TOML syntax") from None
+    for name in policy.auto_paths:
+        path = Path(name)
+        try:
+            scope(policy, [name], 1)
+            with _directory(repo, path.parent) as directory:
+                mode = os.stat(
+                    path.name, dir_fd=directory, follow_symlinks=False
+                ).st_mode
+            if not stat.S_ISREG(mode) or mode & 0o111:
+                raise ValueError("Expected a regular non-executable file")
+        except (Hold, OSError, ValueError) as exc:
+            raise ValueError(
+                f"Remove {name} from auto_paths or choose an existing low-risk "
+                f"source or Markdown file: {exc}"
+            ) from None
+    return policy
 
 
 def onboard_ci(
-    repo: Path, pin: str | None, base: str, controller: bool, write: bool, check: bool
+    repo: Path,
+    pin: str | None,
+    base: str,
+    controller: bool,
+    write: bool,
+    check: bool,
+    *,
+    automerge: bool = False,
 ):
+    if automerge and controller:
+        raise ValueError("Choose either --automerge or --controller")
     if write and check:
         raise ValueError("Choose either --write or --check")
+    if automerge and pin is None:
+        pin = default_pin()
     if write and pin is None:
         raise ValueError(
             "Confirm a reviewed FactoryLight commit with --factorylight-sha before writing"
         )
     head = revision(repo, offline=True)
-    templates = (
-        render(pin, base)
-        if pin is not None
-        else _templates("<REVIEWED_FACTORYLIGHT_SHA>", base)
+    if pin is not None:
+        try:
+            Policy.pin(pin)
+        except ValueError:
+            raise ValueError(
+                "Supply a nonzero 40-character lowercase hexadecimal --factorylight-sha"
+            ) from None
+    workflows, ambiguous, checks, mixed, duplicates = _other_workflows(repo, automerge)
+    incompatible = False
+    other_workflows = sorted(set(workflows) | set(ambiguous))
+    templates = _templates(
+        pin or "<REVIEWED_FACTORYLIGHT_SHA>",
+        base,
+        native=workflows if automerge else None,
+        checks=checks,
     )
-    if not controller:
+    if not (controller or automerge):
         templates = {VERIFY: templates[VERIFY]}
-    profile = _profile(repo)
-    workflows, ambiguous = _other_workflows(repo)
+    error = profile_error(
+        lambda path: _read(repo, Path(path), acceptance=True, automerge=automerge)
+    )
     origin_head = (
         git(
             repo,
@@ -360,8 +610,9 @@ def onboard_ci(
     config_present = _read(repo, Path(".factory/config.toml")) is not None
     files = {}
     rollout = {}
+    policy_error = None
     for name, data in templates.items():
-        existing = _read(repo, Path(name))
+        existing = _read(repo, Path(name), automerge=automerge)
         if existing is None:
             files[name] = "missing"
         elif name != POLICY:
@@ -373,9 +624,15 @@ def onboard_ci(
             from .downstream_policy import parse_policy
 
             try:
-                policy = parse_policy(existing)
-            except ValueError:
+                policy = (
+                    _local_actions_policy(repo, existing)
+                    if automerge
+                    else parse_policy(existing)
+                )
+            except ValueError as exc:
                 files[name] = "conflict"
+                if automerge:
+                    policy_error = f"{POLICY}: {exc}"
             else:
                 if pin is None:
                     files[name] = "unconfirmed pin"
@@ -385,13 +642,28 @@ def onboard_ci(
                         if (policy.factorylight_sha, policy.base) == (pin, base)
                         else "conflict"
                     )
-                rollout = {
-                    "mode": policy.mode,
-                    "workflow_id": policy.workflow_id,
-                    "ownership_confirmed": policy.ownership_confirmed,
-                    "check_name": policy.check_name,
-                    "reserved_prs": policy.reserved_prs,
-                }
+                if automerge:
+                    if files[name] == "conflict":
+                        policy_error = f"{POLICY}: match base and factorylight_sha to the reviewed branch and pin"
+                    rollout = {"mode": policy.mode}
+                    incompatible = any(
+                        path in mixed or context.casefold() in duplicates
+                        for context, path in policy.native_checks.items()
+                    )
+                    drift = {
+                        path
+                        for path in workflows.keys() | policy.native_workflows.keys()
+                        if workflows.get(path) != policy.native_workflows.get(path)
+                    }
+                    ambiguous = sorted(set(ambiguous) | drift)
+                else:
+                    rollout = {
+                        "mode": policy.mode,
+                        "workflow_id": policy.workflow_id,
+                        "ownership_confirmed": policy.ownership_confirmed,
+                        "check_name": policy.check_name,
+                        "reserved_prs": policy.reserved_prs,
+                    }
     if write:
         conflicts = [name for name, state in files.items() if state == "conflict"]
         if ambiguous or conflicts:
@@ -399,7 +671,7 @@ def onboard_ci(
                 f"Review conflicting or ambiguous files before writing: {ambiguous + conflicts}"
             )
         if (
-            not controller
+            not (controller or automerge)
             and files[VERIFY] == "missing"
             and (
                 _read(repo, Path(POLICY)) is not None
@@ -407,28 +679,51 @@ def onboard_ci(
             )
         ):
             raise ValueError(
-                "Check the existing installation with --controller before restoring verification"
+                "Check the existing installation with --controller or --automerge before restoring verification"
             )
         if rollout.get("mode") == "merge" and "missing" in files.values():
             raise ValueError("Restore report mode before installing missing workflows")
+        if automerge and files[POLICY] == "missing":
+            from .actions_policy import parse_policy
+
+            try:
+                parse_policy(templates[POLICY])
+            except ValueError:
+                raise ValueError(
+                    "Cannot generate a valid starter policy. Check native workflow "
+                    "filenames, the 16-workflow limit and the 65536-byte policy limit."
+                ) from None
         _install(repo, files, templates)
     if files.get(POLICY) == "created":
-        rollout = {"mode": "report", "workflow_id": 0, "ownership_confirmed": False}
+        rollout = {"mode": "report"}
+        if not automerge:
+            rollout.update(workflow_id=0, ownership_confirmed=False)
     local_ok = (
         not ambiguous
-        and profile.startswith("parsed")
+        and not incompatible
+        and error is None
         and all(state in ("matches", "created") for state in files.values())
     )
     return {
         "head": head,
         "base": base,
         "cached_origin_default": cached_base,
-        "other_workflows": workflows,
+        "other_workflows": other_workflows,
+        **(
+            {
+                "native_workflows": workflows,
+                "native_check_warnings": [*mixed.values(), *duplicates.values()],
+            }
+            if automerge
+            else {}
+        ),
         "development_config_present": config_present,
         "factorylight_sha": pin,
         "controller": controller,
+        **({"automerge": True} if automerge else {}),
         "files": files,
-        "profile": profile,
+        "profile": error or "parsed locally, acceptance not executed",
+        **({"policy_error": policy_error} if policy_error else {}),
         "possible_ambiguous_workflows": ambiguous,
         "local_ok": local_ok,
         "rollout": rollout,
@@ -443,6 +738,11 @@ def onboard_ci(
                     "repository_variable": "FACTORYLIGHT_MODE=report before enabling merge",
                 }
                 if controller
+                else {
+                    "controller_permissions": "github.token: read in report, contents and statuses write only in merge",
+                    "repository_variable": "Only FACTORYLIGHT_MODE=merge enables the write job. Keep it unset for report mode.",
+                }
+                if automerge
                 else {}
             ),
         },
@@ -453,13 +753,36 @@ def onboard_ci(
                 "workflow_identity",
                 "required_checks",
                 "branch_protection",
-                "environment_protection",
+                *(() if automerge else ("environment_protection",)),
                 "ambiguous_evidence",
                 "rollout_readiness",
             ),
             "unknown (offline)",
         ),
-        "next_step": "Review the pin and trusted .factory/ci.toml. Confirm GitHub permissions, unique workflow and required check, branch protection and report evidence before merge rollout.",
+        "next_step": (
+            'Provide an independent data-only .factory/ci.toml with a digest-pinned Docker Official Image and local JSON cases under .factory/ (for example [{"input":1,"expected":2}]). '
+            "Review local native_workflows hashes. Correct or complete inferred native_checks against observed required contexts and workflow paths. Discovery alone grants no trust. "
+            'Set exact auto_paths and trusted_authors ("@owner" or numeric IDs). Review branch protection and report evidence before setting mode = "merge" and FACTORYLIGHT_MODE=merge in GitHub.'
+            if automerge
+            else "Review the pin and trusted .factory/ci.toml. Confirm GitHub permissions, unique workflow and required check, branch protection and report evidence before merge rollout."
+        ),
+        **(
+            {
+                "diff": "".join(
+                    line
+                    for name, data in templates.items()
+                    if files[name] == "missing"
+                    for line in difflib.unified_diff(
+                        [],
+                        data.decode().splitlines(True),
+                        fromfile="/dev/null",
+                        tofile="b/" + name,
+                    )
+                )
+            }
+            if automerge and not write and not check
+            else {}
+        ),
         **(
             {"preview": {name: data.decode() for name, data in templates.items()}}
             if not write and not check

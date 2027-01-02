@@ -198,7 +198,7 @@ Keep the original repository path and reachable commit, saved state, matching Py
 
 The 0.20.0, 0.21.0, 0.21.1, 0.21.2 and 0.22.0 mapping readers accept only direct transitions from listed releases with their audited harness fingerprints to their shared exact fingerprint. The source groups cover 0.9.2 through 0.13.0 (without test integrity), 0.14.0 through 0.15.1 (before the resolver change), and 0.16.0 through 0.19.0. Unlisted patch versions do not qualify. The exception accepts no mapping or a version 1 mapping. It does not convert historical evidence into version 2 coverage or qualify reverse replay.
 
-The environment check remains a separate gate. The direct package transitions 0.21.2 to 0.22.0 and 0.22.0 to 0.23.0 do not compose. Version 0.23.0 does not inherit the legacy mapping exception. Mapping-reader recognition does not qualify other packages, older sources, reverse transitions or changed dependencies.
+The environment check remains a separate gate. The direct package transitions 0.21.2 to 0.22.0, 0.22.0 to 0.23.0, 0.23.0 to 0.24.0, 0.23.0 to 0.25.0 and 0.24.0 to 0.25.0 do not compose. Version 0.23.0 does not inherit the legacy mapping exception. Mapping-reader recognition does not qualify other packages, older sources, reverse transitions or changed dependencies.
 
 For a delivery with independent review probes, replay also runs the retained checks bound to the recorded attempt. It verifies each linked manifest digest, records the comparison in `review_checks` and includes the result in `matches`. Keep linked verification runs in the same private state directory for replay. Bundle export rejects deliveries with linked private checks.
 
@@ -282,7 +282,7 @@ Factory fetches an exact base into a private repository and retains old commit r
 
 Issue plans, implementation proposals and reviews use separate capability maps. The scheduler owns budgets and workspaces. Approval pins the entire role selection. Editor integrations can invoke verification without entering this pipeline.
 
-[Piccolo](reference.md#local-issue-roles-with-piccolo) and the deprecated [plain Pi reviewer](reference.md#local-issue-review-with-pi) have separate private runtime bindings. Both use `agents/loopback.py` for tool-free requests and model checks. That transport and [external adapters](github-delivery.md#connect-a-trusted-coding-harness) use `agents/process.py` for subprocess execution. Sharing code does not make these roles interchangeable. Any such role blocks publication and merging.
+The deprecated [plain Pi reviewer](reference.md#local-issue-review-with-pi) uses `agents/loopback.py` for tool-free requests and model checks. That transport and [external adapters](github-delivery.md#connect-a-trusted-coding-harness) use `agents/process.py` for subprocess execution. Sharing code does not make these roles interchangeable. Any such role blocks publication and merging.
 
 ## Repository maintenance
 
@@ -388,7 +388,10 @@ The [v0.18 simplification proposal](decisions/002-harness-boundaries.md) compare
 
 The [v0.20 prerequisite proposal](decisions/004-delivery-prerequisites.md) separates protected reports from live grants. It illustrates the refresh, verification and production evidence paths.
 
-The [ordinary PR decision and before/after diagrams](decisions/005-downstream.md) separate read-only verification from protected GitHub reconciliation. Watcher deliveries remain reserved. See [downstream adoption](downstream.md) for the supported subset and [self-adoption](downstream.md#factorylight-self-adoption) for the disabled controller setup.
+[Ordinary PR automation](downstream.md) separates read-only acceptance from a default-branch job that reads current GitHub evidence. It needs no local issue worker.
+The [built-in `GITHUB_TOKEN` proposal](decisions/008-actions-delivery.md) starts in report mode. A merge requires both a protected version 3 policy and the repository write switch.
+
+The [legacy App design](decisions/005-downstream.md) uses version 1. See [FactoryLight self-adoption](downstream.md#factorylight-self-adoption) for its disabled controller. Never assign competing merge owners.
 
 ### Local alternatives
 

@@ -13,6 +13,24 @@ from software_factory.workspace import git
 TARGET = "hobrian3/software-factory"
 
 
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"planner_agent": "retired"},
+        {"agent": "retired"},
+        {"review_agent": "retired"},
+        {"reviews": [{"provider": "retired"}]},
+        {"retired_runtime": {}},
+    ],
+)
+def test_unknown_provider_cannot_publish(evidence, tmp_path):
+    run = SimpleNamespace(report=evidence.copy())
+    with pytest.raises(ValueError, match="Unsupported provider evidence"):
+        drafts.candidate(run, tmp_path)
+    assert run.report == evidence
+    assert not list(tmp_path.iterdir())
+
+
 class GitHub:
     path = "processor.py"
 

@@ -66,36 +66,26 @@ Select the root of a committed Git repository. Start from a clean copy of the ap
 Use a trusted CLI that matches the reviewed FactoryLight revision.
 
 ```text
-factory onboard --repo PATH --github-ci [--controller] [--base BRANCH]
+factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRANCH]
     [--factorylight-sha PIN] [--write | --check]
 ```
 
 | Option | Behavior |
 | --- | --- |
 | `--github-ci` | Preview the read-only **FactoryLight PR** caller at `.github/workflows/factorylight-pr.yml` as JSON. Do not combine this mode with a subproject, `--github`, `--github-remote` or approval changes. |
-| `--controller` | Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
+| `--automerge` | v0.25.0 candidate. Add `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml` version 3. The new policy starts in `report` mode with `GITHUB_TOKEN`. Generate local workflow hashes, not check approvals. |
+| `--controller` | Legacy App only. Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
 | `--base BRANCH` | Set the controller policy's base branch. The default is `main`. This option does not switch branches or discover the remote default. |
-| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. Omitting the pin gives a placeholder preview, not an installable reference. |
+| `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. With `--automerge`, omission selects the installed release pin. Missing or invalid release metadata requires an explicit reviewed override. Other modes show a placeholder preview without a pin. |
 | `--write` | Create missing files only. Requires a confirmed pin. Preserves matching callers and valid custom policies with the same base and pin. Does not create acceptance checks. |
 | `--check` | Compare local callers with the pinned templates and validate the selected policy and local acceptance inputs without writing. A passing check requires the pin. |
 
-First inspect the proposed scope:
+See the [ordinary PR tutorial](downstream.md#start-with-read-only-verification) for a complete example. Without a valid packaged pin, `--automerge` requires `--factorylight-sha` even for preview.
+Review `preview`, `diff` and `native_workflows`. Caller bytes must match. Any missing, changed or extra native workflow requires review.
+For new policies, the CLI suggests `native_checks` for simple PR workflows with unique static job names or IDs. Compare them with observed required contexts. Inspect `native_check_warnings` for mixed push and PR triggers or duplicate job names. Give PR jobs distinct names. The CLI omits conflicting suggestions and rejects conflicting mappings during `--check`. Review matrices, expressions and unsupported syntax manually.
+`policy_error` identifies invalid settings or `auto_paths` rejected by the hosted scope rules. Choose existing non-executable regular files. Commit them with the setup before relying on hosted checks. A local match does not prove that a workflow produced a GitHub check.
 
-```sh
-factory onboard --repo . --github-ci
-```
-
-Resolve a published, approved `hobrian3/factorylight` revision to its full commit ID.
-Review `.github/workflows/verify-downstream.yml` at that commit.
-For the controller, also review `.github/actions/reconcile` and its dependencies there.
-Do not substitute the downstream `HEAD`, a tag, a branch or an anticipated release SHA.
-If the revision is unavailable, stop after preview. For the [published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin), confirm the commit before use:
-
-```sh
-PIN=1f3f2636f5f88925c73e2a7e299c860ba6990323
-factory onboard --repo . --github-ci --factorylight-sha "$PIN" --write
-factory onboard --repo . --github-ci --factorylight-sha "$PIN" --check
-```
+The [historical verifier and App procedure](downstream.md#historical-read-only-installation-and-legacy-app) uses [older published pins](downstream-pilot.md#verify-the-published-pin). Do not use them with `--automerge`.
 
 Supply the approved `.factory/ci.toml` and its JSON cases separately. The check expects a version 1 data-only harness,
 a digest-pinned Docker Official Image, a command array and 1–32 cases with `input` and `expected` fields.
@@ -103,8 +93,13 @@ The caller generator never substitutes `.factory/config.toml` or supplies passin
 
 Preview and successful file creation exit 0 even if `local_ok` is false. `--check` exits 0 for a local match or 2 for discrepancies.
 Invalid options, unsafe paths and write conflicts exit 2. Inspect `files`, `profile`, `possible_ambiguous_workflows` and `rollout`.
-In the published v0.21.1 CLI, only the exact audited reusable verifier and advisory self-check bytes bypass the ambiguity scan.
-The content matters, not the filename. Other workflows that mention `FactoryLight` (any case), match common merge commands, request detected contents writes or exceed 1 MiB block `--write` and `--check`.
+
+- With `--automerge`, each caller, native workflow, policy, acceptance profile and JSON fixture must be a regular, non-executable file of at most 65,536 bytes. Version 3 allows at most 16 native workflows, excluding the two FactoryLight callers, and 64 native check mappings.
+- Without `--automerge`, the local scan flags other workflows over 1 MiB. The local acceptance file limit is 4,000,000 bytes per file. These limits do not establish hosted compatibility.
+
+The scan flags FactoryLight references, merge commands and contents writes in other workflows. Flagged workflows block `--write` and `--check`.
+`--automerge` also flags write access to checks or statuses and changes to the policy's workflow inventory.
+Only the verifier-only and legacy App modes exempt exact audited read-only workflow bytes.
 This scan cannot prove exclusive ownership. Inspect unknown actions and external integrations manually.
 Review differences manually. Do not overwrite custom files to silence a warning.
 Use `--write` only in a clean checkout with exclusive access on a filesystem that supports hard links.
@@ -116,7 +111,8 @@ Repeating the same command preserves matching files.
 
 The CLI inspects the working tree, not the approved remote commit. It does not run acceptance, authenticate, publish or change GitHub settings.
 `remote` leaves permissions, pin availability, workflow identity, required checks, protection, ambiguous evidence and rollout readiness unknown.
-If either controller file exists, restore a missing PR caller only with `--controller` and a reviewed report policy. A matching local policy does not establish merge authority. Follow the [downstream guide](downstream.md) before adding `--controller` or enabling any GitHub automation.
+If either controller file exists, restore a missing caller with a reviewed report policy and its matching option.
+Use `--automerge` for version 3 or `--controller` for version 1. Neither option alone authorizes a merge.
 
 ### Changed Python tests
 
@@ -944,7 +940,7 @@ The [offline CLI archive](#offline-installation) supplies Python wheels. Verific
 
 ### Connected preparation
 
-On a connected Linux host matching the destination architecture, use the clean [reviewed checkout](../README.md#install) for your release. Prepare the shipping and [invoice](../examples/invoices/README.md) images with approved package access. Stop on any error.
+On a connected Linux host matching the destination architecture, use the clean [reviewed checkout](onboarding.md#matching-source) for your release. Prepare the shipping and [invoice](../examples/invoices/README.md) images with approved package access. Stop on any error.
 
 ```sh
 docker pull python:3.12-slim
@@ -1178,6 +1174,8 @@ attacker controlling both the archive and checksum file could replace both.
    dependencies and runtime images are still required. A compatible existing
    CPython 3.12 interpreter is reused on upgrade.
 
+The v0.25.0 candidate permits direct replay from v0.23.0 and v0.24.0 with matching fingerprints and environment. It rejects v0.22.0 evidence. Preserve each original installation and its state. Do not chain replay exceptions.
+
 The v0.24.0 candidate permits direct replay from v0.23.0 only with matching evidence and environment. It does not accept v0.22.0 runs or extend legacy mapping support.
 The v0.23.0 installer gate tests only direct replay from v0.22.0. It does not extend legacy mapping support.
 The v0.22.0 installer gate qualifies the explicit v0.21.2-to-v0.22.0 replay transition.
@@ -1307,12 +1305,12 @@ Registration lists capabilities, not permissions or recommendations.
 
 | Issue role | Adapters |
 | --- | --- |
-| planner | codex, copilot, external, piccolo |
-| implementer | codex, copilot, external, piccolo |
-| reviewer | codex, copilot, pi, external, piccolo |
+| planner | codex, copilot, external |
+| implementer | codex, copilot, external |
+| reviewer | codex, copilot, pi, external |
 
 An [operator plan](github-delivery.md#supply-an-exact-issue-plan) replaces one planning session. It is not an adapter.
-Any [external harness](github-delivery.md#connect-a-trusted-coding-harness) or [Piccolo role](#local-issue-roles-with-piccolo) restricts the run to local execution, verification and review.
+Any [external harness](github-delivery.md#connect-a-trusted-coding-harness) restricts the run to local execution, verification and review.
 The [plain Pi reviewer](#local-issue-review-with-pi) remains for deprecated compatibility only. None of these local-only runs permits publication or merging.
 
 ### Daily operation
@@ -1380,7 +1378,7 @@ Use `solo_rule` with the numeric `repository_id`, exact `base` branch name and `
 
 Add these fields to the grants file before the first action. Pin every required check in both policies. Both REST and GraphQL must confirm the same organization repository, current base and compatible review settings. The rule must match the branch literally, disallow deletion and have no PR or force-push bypasses. Missing REST bypass lists alone require complete empty GraphQL evidence. A populated or malformed REST list always blocks. Required code-owner or last-push approval, a nonempty review decision, unresolved threads, conflicting reviews, stale evidence or an existing native auto-merge request blocks this path.
 
-The manager rechecks eligibility before submission. It consumes the exact merge consent once. A changed head, protection snapshot or policy invalidates consent. Keep ordinary PRs and other controllers outside this path. This option does not apply to the stable downstream controller.
+The manager rechecks eligibility before submission. It consumes the exact merge consent once. A changed head, protection snapshot or policy invalidates consent. Keep ordinary PRs and other controllers outside this path. Neither ordinary PR controller uses the manager's `solo_rule`.
 
 ### Pause and recovery
 
@@ -1397,13 +1395,13 @@ factory verify --repo . --json
 echo "$?"
 ```
 
-A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and named checks. No coding provider is needed. This says nothing about the editor or author. Managed delivery separately pins a commit, reconstructs the patch and applies operator acceptance and review. The six canonical instructions live under `.agents/skills`. Use the CLI directly if your client does not discover them. Skill installation does not prove client discovery. No native Cursor integration or Piccolo runtime is qualified here.
+A passing snapshot exits 0. A failed check exits 1. Inspect the JSON status and named checks. No coding provider is needed. This says nothing about the editor or author. Managed delivery separately pins a commit, reconstructs the patch and applies operator acceptance and review. The six canonical instructions live under `.agents/skills`. Use the CLI directly if your client does not discover them. Skill installation does not prove client discovery. No native Cursor integration is qualified here.
 
 ### Local issue review with Pi
 
 **Compatibility only. Deprecated for new policies in v0.18.0.** Plain `pi` can only review local GitHub issue deliveries. Keep publication and merge disabled. No Pi-reviewed run can be promoted later. Repairs reuse the implementation binding. Other roles retain their own data access.
 
-**To migrate:** Pause intake and reconcile outstanding grants. Review the replacement's runtime, model, credentials and data access. Explicitly change the reviewer binding in the private policy, including affected issue overrides. Preview the revised policy and obtain fresh authorization before new work. Factory never substitutes providers or transfers prior reviews or approvals. [Piccolo](#local-issue-roles-with-piccolo) and [external roles](github-delivery.md#connect-a-trusted-coding-harness) are distinct bindings, not automatic replacements.
+**To migrate:** Pause intake and reconcile outstanding grants. Review the replacement's runtime, model, credentials and data access. Explicitly change the reviewer binding in the private policy, including affected issue overrides. Preview the revised policy and obtain fresh authorization before new work. Factory never substitutes providers or transfers prior reviews or approvals. [External roles](github-delivery.md#connect-a-trusted-coding-harness) require explicit bindings.
 
 **To recover an existing binding:** Restore its approved runtime and endpoint. Historical verification replay needs no running reviewer.
 
@@ -1433,44 +1431,6 @@ FACTORY_OFFLINE=1 factory replay "$RUN_ID"
 ```
 
 Compare the attempt's candidate digest and test integrity decision with the matching review's provider, model, observed model, runtime and verdict. Replay checks deterministic outcomes without invoking any reviewer. A rollback to a previous reviewer for new work also requires fresh authorization.
-
-### Local issue roles with Piccolo
-
-`piccolo` selects the headless engine from an approved Piccolo 0.28.0 generation. It does not start Piccolo Web, the interactive launcher or the user's extensions. It does not reuse Codex login credentials. **Any Piccolo role prohibits publication and merging**, even with other providers in the same run. Other providers retain their own data access. This adapter does not change repository requirements for Codex.
-
-Use a trusted, operator-owned, clean Piccolo generation with the bundled `@earendil-works/pi-coding-agent` 1.10.0 and a separate Node executable owned by the operator or root. Do not grant group or public write access to Node. Select resolved absolute paths outside all checkouts. Use trusted parent directories that other users cannot modify. Do not use a moving `current` link. Protect the generation directory with mode `0700`. Use a trusted loopback endpoint with the streaming contract above. A local port does not prove local inference. Check the endpoint's data handling independently.
-
-In the registered private state directory, create `piccolo/plain.toml` with mode `0600`. Replace the sample values. Verify the generation's `runtime.json` bundle digest against the approved installation and independently verify the Node SHA-256.
-
-```toml
-generation = "/private/generations/approved"
-node = "/private/node/bin/node"
-port = 8080
-bundle_sha256 = "<approved bundle digest>"
-node_sha256 = "<approved Node digest>"
-```
-
-Compute the policy pin from that reviewed file with Python 3.11 or later. Set `FACTORY_HOME` to the registered state directory. This command does not invoke a provider.
-
-```sh
-python3 - "$FACTORY_HOME/piccolo/plain.toml" <<'PY'
-import hashlib, json, sys, tomllib
-with open(sys.argv[1], 'rb') as profile:
-    print(hashlib.sha256(json.dumps(tomllib.load(profile), sort_keys=True).encode()).hexdigest())
-PY
-```
-
-Add `piccolo_sha256` at the top level of the private issue policy. Replace the model IDs with exact approved IDs. Select only the roles you need. Keep `publish` and `merge` false.
-
-```toml
-piccolo_sha256 = "<profile digest>"
-[agents]
-planner = { agent = "piccolo", model = "local-plan" }
-implementer = { agent = "piccolo", model = "local-code" }
-reviewer = { agent = "piccolo", model = "local-review" }
-```
-
-Use the issue preview above before authorizing execution. Each invocation uses fresh temporary state and requests structured output without tools. Each dispatch, including a repair, consumes one managed session. A changed runtime, missing approval or unexpected model stops delivery. Pause the registration before changing the runtime or restoring the previous configuration. Renew the registration pins and issue authorization before resuming. Never promote a local result to a PR.
 
 ### Public PR descriptions
 
@@ -1560,6 +1520,7 @@ Use `factory status`, `factory inspect` and `factory metrics` to read private ev
 | `factory onboard --disable-issues` | `false` |
 | `factory onboard --github-ci` | `false` |
 | `factory onboard --controller` | `false` |
+| `factory onboard --automerge` | `false` |
 | `factory onboard --check` | `false` |
 | `factory onboard --factorylight-sha` | `null` |
 | `factory onboard --base` | `null` |

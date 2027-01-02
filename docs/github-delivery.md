@@ -5,7 +5,245 @@ and [preview the next cycle](#daily-operation). Execution, publication and
 [protected merging](#protected-merging) are off by default. For a blocked
 delivery, see [pause and recovery](#pause-and-recovery).
 For installation and private settings ownership, start with [repository onboarding](onboarding.md).
-For ordinary PR CI without issues or agents, use [the downstream guide](downstream.md).
+For ordinary PRs, use [GitHub Actions with `GITHUB_TOKEN`](downstream.md). You do not need this issue runner.
+
+## Quickstart: Run an autonomous worker for one repository
+
+Turn a shipping bug into a pull request (PR) for human review. You supply the
+expected results. Codex plans the change, implements it and reviews it in a
+separate session. FactoryLight runs your independent checks in Docker.
+
+On GitHub.com, create a disposable `shipping-demo` repository under your own
+account. Enable Issues. Use no other worker or automatic merge controller.
+On the default branch, put this example in `shipping.py` at the repository root.
+Use GitHub's file editor and your normal approval process. Never introduce this
+bug into a real project.
+
+```python
+def fee(total):
+    return 0 if total >= 49.50 else 5
+```
+
+### 1. Install and check your tools
+
+Use a Linux terminal with Bash, Python 3.12+, [uv](https://docs.astral.sh/uv/getting-started/installation/),
+[Git](https://git-scm.com/downloads), [Docker](https://docs.docker.com/engine/install/),
+[GitHub CLI](https://cli.github.com/) and [Codex CLI](https://developers.openai.com/codex/cli/).
+For this v0.25.0 preview, start in the reviewed FactoryLight source directory,
+not the target. For a published build, use [installation](onboarding.md#installation) instead.
+
+```sh
+uv tool install .
+export PATH="$(uv tool dir --bin):$PATH"
+factory issues --help
+python3 --version
+git --version
+docker version
+docker pull python:3.12-slim
+gh --version
+gh auth status --hostname github.com
+codex --version
+codex login status
+```
+
+Expect the issue commands, Docker client and server versions, the image and
+two active logins. Use `gh auth login` or `codex login` only if needed.
+The GitHub account must read issue events and contents, manage labels and
+issues, push branches and open PRs. Do not grant protection bypasses.
+
+### 2. Make a dedicated clone and private directories
+
+Use a fresh directory outside all checkouts. Keep this terminal open. Stop if
+any setup command fails. Do not reuse a directory from another worker.
+
+```sh
+umask 077
+root="$HOME/shipping-worker"
+mkdir "$root" && cd "$root"
+export FACTORY_HOME="$root/state"
+policy="$root/private/worker.toml"
+mkdir -m 700 "$root/private" "$FACTORY_HOME"
+owner=$(gh api user --jq .login)
+gh repo clone "$owner/shipping-demo" "$root/repo"
+cd "$root/repo"
+git remote -v
+git status --short
+factory issues setup --repo . > "$root/private/identity.json"
+cat "$root/private/identity.json"
+```
+
+Expect a clean clone. Check `host`, `target`, numeric `repository_id`, default
+branch `base`, local `checkout` ID and absolute `state` path. Stop if they
+identify the wrong repository or state. Keep the clone, policy and state together
+across restarts. Never commit the private files or copy credentials into them.
+
+### 3. Define the worker's permissions
+
+Generate the complete policy from the six discovered values. The exact GitHub
+login becomes the only authorized labeler. Only `shipping.py` is writable.
+`batch` limits new issues per cycle. `jobs` limits concurrent work.
+
+```sh
+python3 -I - "$root/private" "$owner" <<'PY'
+import json, pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+identity = json.loads((folder / 'identity.json').read_text())
+with (folder / 'worker.toml').open('x') as policy:
+    for key in ('host', 'target', 'repository_id', 'base', 'checkout', 'state'):
+        print(key, '=', json.dumps(identity[key], ensure_ascii=False), file=policy)
+    print('verification =', json.dumps(str(folder / 'verification.toml'), ensure_ascii=False), file=policy)
+    print('maintainers =', json.dumps([sys.argv[2]]), file=policy)
+    print('''allowed_paths = ["shipping.py"]
+acceptance_criteria = ["Charge 5 below 50 and 0 at or above 50. Keep fee(total)."]
+execute = false
+publish = false
+merge = false
+jobs = 1
+batch = 1
+retries = 1
+timeout = 600
+
+[agents]
+planner = { agent = "codex" }
+implementer = { agent = "codex" }
+reviewer = { agent = "codex" }''', file=policy)
+PY
+cat "$policy"
+```
+
+### 4. Check the bug independently
+
+Keep the tests outside the clone so the implementer cannot change the answer.
+The profile calls `fee` once per input. The cases test both sides of the threshold.
+
+```sh
+cat > "$root/private/verification.toml" <<'TOML'
+version = 1
+[harness]
+capabilities = ["data"]
+[harness.data]
+image = "python:3.12-slim"
+cases = "cases.json"
+command = ["python", "-B", "-c", "import json, sys; from shipping import fee; print(fee(json.load(sys.stdin)))"]
+TOML
+cat > "$root/private/cases.json" <<'JSON'
+[{"input":49.99,"expected":5},{"input":50,"expected":0},{"input":50.01,"expected":0}]
+JSON
+chmod 600 "$policy" "$root/private/verification.toml" "$root/private/cases.json"
+factory doctor --repo . --verification "$root/private/verification.toml"
+factory verify --repo . --verification "$root/private/verification.toml"
+```
+
+You must own these files. Mode `600` gives only you read and write access.
+Expect `verification_ready: true`, then **`independent failed` (exit 1)**.
+The example returns 0 instead of 5 at 49.99. Stop for any other failure.
+Do not change the tests to make the bug pass.
+
+### 5. Preview before spending your allowance
+
+```sh
+factory issues run --repo . --policy "$policy" --dry-run
+```
+
+Expect JSON with `mode: preview`, the current base commit and `issues: []`
+for a fresh repository. Stop if you see unexpected issues. A preview reads
+GitHub and updates the local inbox. It does not reserve work, call Codex or
+publish. An empty inbox cannot confirm model access or write permission.
+
+### 6. Authorize delivery and start the watcher
+
+**Starting the watcher with these flags permits Codex usage and GitHub writes.** Proceed only
+if the repository authorizes unattended branch pushes and PR creation for
+maintainer-approved issues. If each write needs separate consent, leave both
+flags off. A label cannot replace required operator approval.
+
+```sh
+sed -i -e 's/^execute = false$/execute = true/' -e 's/^publish = false$/publish = true/' "$policy"
+factory issues run --repo . --policy "$policy" --dry-run
+```
+
+Check the preview again before continuing. `execute` permits Codex calls against
+your allowance. `publish` permits GitHub commit uploads, branch creation and a
+ready PR. Leave `merge = false`.
+
+```sh
+factory issues watch --repo . --policy "$policy" --interval 60
+```
+
+The terminal stays busy. The watcher waits 60 seconds after each successful
+cycle. Keep the computer awake, online and the terminal open.
+
+### 7. Approve one issue from a second terminal
+
+Use the same GitHub account. Create the two labels once. Skip any existing label.
+
+```sh
+cd "$HOME/shipping-worker/repo"
+gh api user --jq .login
+gh label create factory
+gh label create factory-hold
+issue=$(gh issue create --title 'Correct the free shipping threshold' \
+  --body 'Change only shipping.py. Keep fee(total). Charge 5 below 50 and 0 at or above 50. A total of 49.99 currently gets free shipping.')
+gh issue view "$issue"
+```
+
+Read the issue. Only after the final edit, apply `factory` as the maintainer
+listed in the policy. This authorizes work on the request, not on arbitrary files.
+
+```sh
+gh issue edit "$issue" --add-label factory
+```
+
+`factory-hold` blocks delivery even with `factory`. An active call can finish.
+After edits, remove and reapply `factory` only after a new review. A label
+change does not release an existing reservation.
+
+### 8. Inspect the result, stop and restart
+
+In the second terminal, read the cached status. The watcher reports results
+after each cycle, not a live transcript.
+
+```sh
+export PATH="$(uv tool dir --bin):$PATH"
+export FACTORY_HOME="$HOME/shipping-worker/state"
+factory issues list --repo .
+```
+
+Expect a plan limited to `shipping.py`, an implementation and independent
+verification. A failed check can trigger one repair attempt. Publication requires
+passing verification and an enforced independent Codex review. On success,
+look for `run` and `pr`. With merging off, `held` with reason `Ready for human
+review` is the expected result after publication. Use the returned values here:
+
+```sh
+read -r -p 'Run ID: ' run_id
+factory inspect "$run_id"
+read -r -p 'PR number: ' pr
+gh pr view "$pr"
+```
+
+Check the evidence and review the diff yourself. The worker does not merge.
+Press **Ctrl+C** in the first terminal between cycles. To restart after logout,
+restore the same paths and inspect the inbox before repeating the watch command:
+
+```sh
+umask 077
+export PATH="$(uv tool dir --bin):$PATH"
+cd "$HOME/shipping-worker/repo"
+export FACTORY_HOME="$HOME/shipping-worker/state"
+policy="$HOME/shipping-worker/private/worker.toml"
+factory issues list --repo .
+factory issues watch --repo . --policy "$policy" --interval 60
+```
+
+### Troubleshooting your first PR
+
+- **No issue:** Check the active login, label spelling, holds and the time of the last edit. Wait for a full cycle.
+- **Policy rejected:** Check ownership, mode `600`, the clone and `FACTORY_HOME` against `factory issues setup --repo .`.
+- **No PR:** Check `phase` and `reason`. Confirm Docker and both logins. Inspect any existing branch or PR before retrying. Never delete state to force another attempt.
+
+Next: [pause and recovery](#pause-and-recovery), [persistent Linux service](#user-service-and-recovery),
+[multiple repositories](#linux-repository-manager) or [protected merging](#protected-merging).
 
 ## Choose an automation level
 
@@ -19,7 +257,7 @@ No row grants an external write or a paid call without operator approval.
 | 1. Local verification | Local source read, private evidence write, trusted Docker | None | One-shot `factory verify`, no queue worker | Approved profile, images, doctor and synthetic pass/fail | Inspect JSON and environment. Correct the cause before repeating. |
 | 2. Ordinary PR verification | Actions `contents: read`, no App key | None | GitHub-hosted job, no local worker | Reviewed base cases and pinned caller. Observe pass/fail before requiring the check. | Keep native CI. Inspect exact run and check identities. |
 | 3. Issue inbox and draft preview | Metadata, Issues and discovery reads through existing GitHub CLI authentication | None, including `--suggest-tests` | One-shot sync or foreground read-only watcher | Confirm target and cached issue revision | Failed polling retains old data. Do not treat it as current approval. |
-| 4. Controller report | Dedicated single-repository read-only App, restricted environment | None | GitHub reconciliation workflow, no local worker | Separate [report pilot](downstream-pilot.md), token scope and mode readback | Keep merge disabled. Resolve missing evidence and uncertain prior operations. |
+| 4. Controller report | Read-only `GITHUB_TOKEN` job. Only legacy `--controller` needs a dedicated read-only App and restricted environment. | None | Default-branch Actions workflow, no local worker | Confirm the selected caller, token scope and report policy. | Keep merging disabled. Resolve missing evidence and uncertain prior operations. |
 | 5. Local issue execution | Fresh issue reads, explicit private `execute` grant. Keep `publish` and `merge` false. | Approved planner, implementer and independent reviewer | Dedicated local runner and queue worker, one writer per target | Review issue revision, external acceptance, provider authentication and budget | Stop polling. Inspect run and receipts before any retry. |
 | 6. Issue-to-PR publication | Separate publication grant, Contents and Pull requests write | Execution and review roles as configured | Same private runner and state home | Approve repository, target and reviewed revision for each external action | Reconcile uncertain publication. Never repeat a possible write. |
 | 7. Stale evidence or PR refresh | Separate `revalidate_stale` or `refresh_stale` grant before reservation. Refresh also needs publication authority. | Recheck uses none. PR refresh adds one reviewer session. | Existing issue runner, one reserved attempt | Review [recheck](#stale-base-recheck) versus [refresh](#stale-pr-refresh), original receipts and strict protection | Recheck stays held. Conflicts, changed evidence and uncertain updates require human inspection. |
@@ -34,19 +272,15 @@ Dry runs refresh GitHub reads. They do not call models or prove provider availab
 
 ### Safe report-only pilot
 
-For ordinary PR CI, stop at level 2 and follow [read-only verification](downstream.md#start-with-read-only-verification).
-To test controller decisions, obtain approval for a disposable repository and follow the [separate pilot](downstream-pilot.md).
-Use synthetic cases, read-only App grants and a restricted environment.
-Keep policy and repository mode at `report` during the initial observation.
-Compare decisions against independent human judgments. Record gaps without enabling writes.
-The App permission and environment checks remain unqualified until that live trial succeeds.
+For ordinary PRs, use [built-in token reports](downstream.md#report-with-the-built-in-token).
+For an existing version 1 installation, follow the [legacy App pilot](downstream-pilot.md#add-the-controller-in-report-mode) instead.
+Obtain approval for a disposable repository. Compare decisions with independent human judgments without enabling writes.
 
 For an issue preview, keep `execute = false`, `publish = false`, `merge = false`,
 `revalidate_stale = false` and `refresh_stale = false` in the private policy.
 Run `factory issues run --repo . --policy "$policy" --dry-run`.
 Inspect the repository, issue revision, acceptance hashes, requested agents and proposed scope.
 Do not start an executing watcher to test installation.
-No hosted controller run or new live model result is established by this guide.
 
 ## GitHub issue inbox
 
@@ -147,7 +381,7 @@ keep automatic merging disabled.
 
 ## Linux repository manager
 
-Use the optional manager for several repositories under **one Linux user and one XDG state root**. It does not require Piccolo Web. Use a trusted installation whose `factory manager --help` lists `serve`. Older installations do not enforce manager ownership. Stop old watchers, timers and publication controllers first. Do not share a checkout or target with another host, user or state root.
+Use the optional manager for several repositories under **one Linux user and one XDG state root**. Use a trusted installation whose `factory manager --help` lists `serve`. Older installations do not enforce manager ownership. Stop old watchers, timers and publication controllers first. Do not share a checkout or target with another host, user or state root.
 
 Complete [one-time setup](#one-time-setup) separately for each repository. Use a dedicated clone, an existing private state directory (0700), and separate operator-owned policy, verification and acceptance files (0600) outside Git. Keep credentials in the operator's credential store. Leave `execute`, `publish` and `merge` false. The issue policy must load successfully. Registration adds its own pause independent of the policy.
 
@@ -409,8 +643,6 @@ Dry runs show requested models with availability unverified. They refresh
 GitHub reads without executing providers. Inspect `planner_agent`, `planner_model`,
 `agent`, `agent_model`, `review_agent` and `review_model` with `factory inspect`.
 A null model requests the default. The served model can differ from the request. Older runs may have no planner evidence.
-
-For [native Piccolo roles](reference.md#local-issue-roles-with-piccolo), approve a pristine dedicated generation, Node executable, loopback endpoint and exact models. Never use the interactive installation if generated caches have changed its digest. Keep publication and merging disabled. Piccolo can plan, implement or review, but any such role makes the result local only.
 
 [Local Pi review](reference.md#local-issue-review-with-pi) is deprecated for new policies. Keep publication and merging disabled for existing Pi policies.
 

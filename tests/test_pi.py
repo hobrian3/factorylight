@@ -110,6 +110,9 @@ def test_profile():
         dict(model="active"),
         dict(model="local/active"),
         dict(model=None),
+        dict(model=1),
+        dict(model=""),
+        dict(model="-option"),
         dict(command="pi"),
     ]:
         with pytest.raises(ValueError):
@@ -187,7 +190,14 @@ def test_registered_review_dispatch(tmp_path, monkeypatch):
         assert calls == ["reviewer"]
         assert argv[0] == node and argv[3] == cli
         assert argv[argv.index("--model") + 1] == model
-        assert {"--offline", "--no-tools", "--no-session", "--no-mcp"} <= set(argv)
+        assert {
+            "--offline",
+            "--no-tools",
+            "--no-session",
+            "--no-mcp",
+            "--no-context-files",
+            "--no-extensions",
+        } <= set(argv)
         assert env == dict(
             HOME=str(root),
             TMPDIR=str(root),
@@ -216,6 +226,25 @@ def test_registered_review_dispatch(tmp_path, monkeypatch):
         input_tokens=5, output_tokens=2, cached_input_tokens=3
     )
     assert not calls[1].exists()
+
+
+@pytest.mark.parametrize("reply", ['{"x":1,"x":2}', "not JSON: PRIVATE_REPLY"])
+def test_invalid_loopback_reply(tmp_path, monkeypatch, reply):
+    model = BINDING["model"]
+    charges = []
+    monkeypatch.setattr(manager_control, "reserve", charges.append)
+    monkeypatch.setattr(pi, "runtime", lambda out: (tmp_path, tmp_path, 1234, {}))
+
+    def execute(argv, env, root, prompt, timeout):
+        (root / "observed").write_text(model)
+        return encode(stream(model, reply))
+
+    monkeypatch.setattr(loopback, "execute", execute)
+    reviewer = pi.PiReviewer(model, out=tmp_path, approved={})
+    with pytest.raises(ValueError) as error:
+        reviewer.review(SimpleNamespace(model_dump_json=lambda: "{}"), 10)
+    assert "PRIVATE_REPLY" not in str(error.value)
+    assert charges == ["reviewer"]
 
 
 def test_cancellation(tmp_path):

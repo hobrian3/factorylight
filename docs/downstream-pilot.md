@@ -1,16 +1,76 @@
 # Qualify downstream verification and merging on GitHub
 
-**Qualification blocked. No live cases or approvals recorded in this plan.**
+**Partial qualification.** The recorded trial grants no authority for another operation.
 For ordinary read-only PR CI, use [the downstream guide](downstream.md).
 This separate pilot qualifies remote enforcement, controller permissions and recovery.
-Publication of v0.21.2 does not establish those results.
-A previously recorded lookup for `hobrian3/software-factory-pilot` returned HTTP 404.
-That historical response does not distinguish a missing repository from restricted access.
-Ask the owner to confirm its identity, access and disposable status. Do not create it or assume permission.
+Ask the owner to confirm the repository identity, access and disposable status.
 Obtain separate approval before substituting any repository. Do not
 use FactoryLight itself, a production repository or a repository with deployments.
 Use synthetic changes and no live models. The pilot tests GitHub enforcement,
 not just the local decision logic.
+
+## Built-in token pilot
+
+**Keep report mode outside approved trials.** Pilot A's [job token](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection. The trial retained it and added an exact branch ruleset.
+
+### Unattended merge at `e894d9280a47dc7c265a381865ce4b1ab5d5383a`
+
+After the [setup report](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311124504), the owner enabled merge mode before opening [Pilot A #18](https://github.com/hobrian3/factorylight-pilot-a/pull/18). No one dispatched a workflow or intervened after opening it.
+
+1. [Application CI](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311438827) and [independent acceptance](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311439384) passed.
+2. [Reconciliation](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53311475958) started on `workflow_run`, attempt 1. It used only `GITHUB_TOKEN`. The job and head status recorded UUID `63178fe1-1f80-4a2e-9fc8-f8bd38bc0e06`.
+3. The job confirmed [the merge](https://github.com/hobrian3/factorylight-pilot-a/commit/df301f4c4de75ef6e415409f47801bea0c936642) by `github-actions[bot]`. Its ordered parents were base `553fc9aa6c3a6f61be14ed327c4f779e91c7fdfe` and head `b9b5bcd2e16a199250b6a053eb5a3a6e89768f33`. The tree matched `a9eb1c880bc4886950d99a9d19b8c017d95cad84`.
+
+The switch returned to `report`. Both recorded operations were terminal. Six unrelated PRs remained open at unchanged heads.
+
+### Live evidence at `ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3`
+
+- [Pilot A report](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53276618426) found [#16](https://github.com/hobrian3/factorylight-pilot-a/pull/16) eligible. The operator authorized a temporary window and dispatched [run 10](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53277270259). No PR enrollment or manual merge occurred.
+- The protected job used `GITHUB_TOKEN`. Its log and head status recorded UUID `fadd1a39-d337-4956-aca6-f5f05bcca97d`. GitHub attributed [the landing](https://github.com/hobrian3/factorylight-pilot-a/commit/b1515eadb97c1f415ab14aaa56ec1a813e306767) to `github-actions[bot]`.
+- The ordered parents matched base `b4a6a15f227312bbedb32ca7929521931184dced` and head `ffc9712c1a3d7433a87d16d150e9827a84ce91b1`. The tree matched `a3d44221bc5418632c87303d3842afe9319198f8`. The operator switch returned to `report`.
+- [#14](https://github.com/hobrian3/factorylight-pilot-a/pull/14) passed native CI but [failed acceptance](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53273863477). [Run 9](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53277118184) rejected stale controls including #13. The controller did not submit a stale request to GitHub.
+- [Pilot B #3](https://github.com/hobrian3/factorylight-pilot-b/pull/3) had two green checks and `REVIEW_REQUIRED`. This blocked setup, not a live controller attempt.
+
+No required post-merge workflow existed on A. No run appeared for the landing. This does not qualify repositories that depend on push events. Server rejection of a stale submission and live interruption recovery remain unverified.
+
+Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
+Record the original settings, branches, caller revisions, checks and recovery owner. Begin with [version 3 reports](downstream.md#report-with-the-built-in-token).
+
+### Built-in token compatibility
+
+Use the actual job token. Match the personal repository, exact branch and current tip. Keep all existing protections.
+
+- **Ruleset:** Require one active repository ruleset targeting only the exact base branch. REST active rules must match its detail. Require exactly `deletion`, `non_fast_forward`, `pull_request` with resolved threads and strict `required_status_checks` enforced on creation.
+- Match the GraphQL ruleset identity and active enforcement with REST. Never use classic protection to fill gaps. The async design requires `merge_action: direct_merge` and `bypass_rules: false` on the request. It does not require a globally empty ruleset bypass list. Do not grant bypass privileges.
+- **Classic protection:** Optional with a qualifying ruleset. For the classic path, read the exact effective rule through GraphQL. Require enforced administrators, strict up-to-date checks, resolved conversations, no force pushes and no deletion. Both bypass lists must be complete and empty.
+
+For either path:
+- Require the PR review rule and an explicit count from 0 to 6. Positive counts require stale approval dismissal. Zero excludes required code-owner and last-push approval. Never reduce existing requirements.
+- Require unique GitHub Actions-bound contexts, including `verify / FactoryLight acceptance` and at least one reviewed native check. Confirm the actual workflow producing each context.
+- Reject unsupported or overlapping rulesets, merge queues, wildcard rules, organizations and missing or contradictory evidence. Keep reports if any requirement fails. Do not substitute another token.
+
+### Advanced maintainer qualification
+
+These experiments are separate from [developer onboarding](downstream.md#start-with-read-only-verification).
+Observe an intentional failure, a pass and a held PR. Test stale heads, changed bases, duplicate checks, pending reviews and unavailable rule evidence.
+For duplicate checks, inspect `actions/runs/{id}/jobs?filter=all`. Match each check URL to one job per attempt in the same suite, run and head.
+Only completed earlier attempts of the same run can be excluded. Version 3 verifies every separate suite on the same head.
+Require the same PR, base, head and reviewed workflow for every current run. Pending runs wait. Contradictions, duplicate jobs or missing proof cannot pass.
+The current attempt must still pass the exact workflow, job and verification marker checks. Recheck the run after reading the attempt jobs.
+
+Check that the report job cannot write. Confirm that a token merge will not suppress required follow-up automation.
+Use only the [protected policy and repository switch](downstream.md#report-with-the-built-in-token) for an approved merge trial.
+For the direct `merge-async` path, verify that GitHub enforces the rules with `bypass_rules: false`. Do not infer enforcement from the payload.
+Test [recovery](downstream.md#recover-an-asynchronous-merge) from a pending UUID in the head commit statuses, including after PR closure. Verify the landed head, parents, tree and base branch.
+Test lost replies, missing UUIDs and interrupted polling. Require no blind resubmission. Require external attribution without merge credit for submission responses `200` and `409`.
+Test a hold before submission separately from a late hold. Neither a late hold nor job cancellation can recall a submitted request.
+Return the variable to `report`, cancel runs and inspect GitHub before restoring the protected report policy.
+After reconciling interrupted writes, have the personal repository owner dispatch a fresh manual report. Do not rerun the interrupted job.
+Retain private evidence for every result. No fixture proves unattended operation.
+
+## Historical verification and version 1 App pilot
+
+The remaining instructions apply to the earlier verifier and legacy App. They do not grant version 3 access.
 
 ## Agree on scope and stop conditions
 

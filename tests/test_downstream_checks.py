@@ -85,6 +85,7 @@ _APPROVAL = {
 @pytest.fixture
 def case():
     policy = SimpleNamespace(
+        version=1,
         base="stable/1",
         check_name="verify / FactoryLight acceptance",
         actions_app_id=15368,
@@ -131,6 +132,7 @@ def held(case, outcome="blocked"):
         case.run()
     assert error.value.outcome == outcome
     assert error.value.reason
+    return error.value
 
 
 @pytest.mark.parametrize(
@@ -161,6 +163,36 @@ def test_bot_and_read_only_member_are_not_a_human_grant(case, permission):
     access["permission"] = permission
     held(case)
     access.update(permission="admin", user=dict(id=16, login="alice", type="User"))
+    held(case)
+
+
+def test_schema_one_preserves_secondary_actions_context(case):
+    case.required["checks"][1]["app_id"] = case.checks[1]["app"]["id"] = 15368
+    assert case.run() == {"run_id": 501, "attempt": 2, "job_id": 802}
+
+
+def test_legacy_acceptance_still_rejects_separate_suites(case):
+    case.checks.append(dict(case.checks[0], id=664, check_suite={"id": 312}))
+    with pytest.raises(Hold, match="competing required checks"):
+        case.run()
+
+
+def test_same_sha_rerun_requires_proof_of_superseded_check(case):
+    current = case.checks[0]
+    old = dict(current, id=661, conclusion="failure")
+    case.checks.insert(0, old)
+    held(case)
+    job = case.api["actions/runs/501/attempts/2/jobs"]["jobs"][0]
+    previous = dict(
+        job,
+        id=801,
+        run_attempt=1,
+        conclusion="failure",
+        check_run_url="https://api.github.com/repos/example/project/check-runs/661",
+    )
+    case.api["actions/runs/501/jobs?filter=all"] = {"jobs": [job, previous]}
+    assert case.run() == {"run_id": 501, "attempt": 2, "job_id": 802}
+    previous["run_attempt"] = 2
     held(case)
 
 
@@ -285,7 +317,7 @@ def test_explicit_review_setting_required(case):
 
 def test_even_zero_reviews_respects_requested_changes(case):
     case.review["reviewDecision"] = "CHANGES_REQUESTED"
-    held(case, "human_review")
+    assert held(case, "human_review").owner is None
     case.review["reviewDecision"] = None
     case.rows.append({**_APPROVAL, "state": "CHANGES_REQUESTED"})
     held(case, "human_review")
@@ -295,7 +327,7 @@ def test_even_zero_reviews_respects_requested_changes(case):
 
 def test_review_revision_and_threads(case):
     case.review["reviewThreads"]["nodes"].append({"isResolved": False})
-    held(case, "human_review")
+    assert held(case, "human_review").owner == "reviewer"
     case.review["reviewThreads"]["pageInfo"]["hasNextPage"] = True
     held(case)
     case.review["baseRefOid"] = "f" * 40
@@ -310,7 +342,7 @@ def test_distinct_current_humans_and_aggregate_decision(case):
     case.rows.append({**_APPROVAL, "user": {"id": 15, "type": "User", "login": "bob"}})
     assert case.run()["run_id"] == 501
     case.review["reviewDecision"] = "REVIEW_REQUIRED"
-    held(case, "waiting")
+    assert held(case, "waiting").owner == "reviewer"
     case.review["reviewDecision"] = "APPROVED"
     case.rows.append({**_APPROVAL, "state": "DISMISSED"})
     held(case, "waiting")

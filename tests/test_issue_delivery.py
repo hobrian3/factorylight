@@ -178,7 +178,6 @@ class Remote:
             strict=True,
         )
     ]
-    + [pytest.param("piccolo", ("piccolo",) * 3, id="piccolo")]
     + [
         pytest.param(case, ("codex", "copilot", "copilot"), id=case)
         for case in (
@@ -194,15 +193,6 @@ class Remote:
 @pytest.mark.usefixtures("installed_providers")
 def test_issue_cycle(factory, repo, tmp_path, monkeypatch, loss, agents):
     extra = {}
-    if loss == "piccolo":
-        extra["piccolo_sha256"] = "a" * 64
-        identity = dict(
-            generation=str(tmp_path / "generation"),
-            node=str(tmp_path / "node"),
-            profile_sha256=extra["piccolo_sha256"],
-            runtime_version="fixture",
-        )
-        monkeypatch.setattr(delivery.piccolo, "runtime", lambda out: identity)
     paths = ["processor.py"]
     if loss in ("guide", "unapproved"):
         from test_maintenance import configure
@@ -335,8 +325,6 @@ def test_issue_cycle(factory, repo, tmp_path, monkeypatch, loss, agents):
 
     monkeypatch.setattr(delivery.CodexSession, "invoke", fake)
     monkeypatch.setattr(delivery.CopilotSession, "invoke", fake)
-    if loss == "piccolo":
-        monkeypatch.setattr(delivery.piccolo.PiccoloSession, "invoke", fake)
     from software_factory.agents import CopilotAgent
 
     monkeypatch.setattr(CopilotAgent, "version", property(lambda self: "fixture"))
@@ -420,16 +408,6 @@ def test_issue_cycle(factory, repo, tmp_path, monkeypatch, loss, agents):
         "Proposal",
         "ReviewResult",
     ]
-    if loss == "piccolo":
-        assert first["phase"] == "verified" and "Piccolo" in first["reason"]
-        assert all(session.approved == identity for session, _ in calls)
-        assert calls[-1][0] is not calls[-2][0]
-        assert [session.model for session, _ in calls] == [
-            models[i] for i in (0, 1, 1, 2)
-        ]
-        factory(*cmd)
-        assert len(calls) == 4 and not remote.pulls and not remote.merges
-        return
     for (session, _), idx in zip(calls, (0, 1, 1, 2), strict=True):
         assert isinstance(
             session,
@@ -1384,6 +1362,28 @@ def test_one_role_does_not_grant_other_roles(role, monkeypatch):
     for other in delivery.ROLES.keys() - {role}:
         with pytest.raises(ValueError, match="Unsupported issue role"):
             grant(agents={other: binding})
+
+
+@pytest.mark.parametrize("role", ["planner", "implementer", "reviewer"])
+def test_unsupported_issue_provider(role):
+    roles = {role: {"agent": "unsupported", "model": "local"}}
+    with pytest.raises(ValueError, match="Unsupported issue role"):
+        grant(agents=roles)
+    with pytest.raises(ValueError, match="Unsupported issue role"):
+        grant(issue_agents={"81": roles})
+
+
+@pytest.mark.parametrize("field", ["planner_agent", "agent", "review_agent"])
+def test_unsupported_historical_role_without_grant(field):
+    run = SimpleNamespace(report={field: "retired"})
+    with pytest.raises(delivery.Hold, match="Unsupported issue role"):
+        delivery.recheck(run)
+    assert run.report == {field: "retired"}
+
+
+def test_unknown_issue_grant_key():
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        grant(unknown_sha256="a" * 64)
 
 
 def test_resolve_agents():

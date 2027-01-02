@@ -237,7 +237,7 @@ def review_once(
 ):
     r = run.report if run else {}
     reviewer: Reviewer
-    if provider in {"external", "piccolo"}:
+    if provider == "external":
         if (
             standalone
             or fixtures is not None
@@ -248,9 +248,7 @@ def review_once(
             or model != r.get("review_model")
             or mode != "enforced"
         ):
-            raise ValueError(
-                f"{provider.capitalize()} review requires a matching issue grant"
-            )
+            raise ValueError("External review requires a matching issue grant")
         from ..issue_delivery import recheck
 
         recheck(run)
@@ -258,9 +256,9 @@ def review_once(
         reviewer = ScriptedReviewer(fixtures, iteration)
     else:
         options = {}
-        if provider == "piccolo":
-            options = dict(out=run.path.parent, approved=r["piccolo_runtime"])
-        elif r.get("review_profile") and not standalone:
+        if provider not in REVIEWERS:
+            raise ValueError("Unsupported review provider")
+        if r.get("review_profile") and not standalone:
             options = dict(out=run.path.parent, approved=r["review_runtime"])
         reviewer = REVIEWERS[provider](model, **options)
     record = dict(

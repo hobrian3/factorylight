@@ -1,5 +1,7 @@
 # Adopt FactoryLight in an existing repository
 
+For GitHub pull requests, use [Actions onboarding](downstream.md#start-with-read-only-verification). This guide covers local checks.
+
 Choose one rule that your project must enforce. Write down a boundary input and the expected result before you edit the code.
 For example, a shipping fee applies at `$49.99` but not at `$50`. Keep those cases outside the editable checkout.
 
@@ -66,7 +68,23 @@ Skills are optional. Install their links explicitly with `factory skills install
 | `software-factory-0.23.0-offline-linux-amd64.tar.gz` | `b79545163eee02ac9557c81b202bade48ddd5297c6607f7c598a0bb7fbe51011` |
 | `software-factory-0.23.0-offline-macos-arm64.tar.gz` | `11eb0be0d8e26c0f6eb40493b66ced8ccd3b4bc4efc21c34eca41bb0f9cf568b` |
 
-For source installation, follow the [reviewed checkout and installation steps](../README.md#install).
+### Matching source
+
+For v0.23.0 scripts or a source installation, review this checkout outside the candidate repository:
+
+```sh
+git clone https://github.com/hobrian3/factorylight.git
+cd factorylight
+git checkout --detach 99049acfbebff3d394c6aa995bbb2283d5034273
+```
+
+If you need a source installation instead of the wheel, install from that reviewed checkout:
+
+```sh
+uv tool install .
+export PATH="$(uv tool dir --bin):$PATH"
+factory --help
+```
 Use [development setup](development.md#set-up-a-laptop) to work on FactoryLight itself.
 
 ## Inspect a committed Python repository
@@ -148,9 +166,7 @@ Resolve referenced fixture paths relative to the profile directory.
 Provision every referenced image and application dependency before verification.
 Commands-only external profiles provide development feedback, not independent functional acceptance.
 A reviewer must approve the specification, cases, boundaries and regression cases separately.
-For ordinary PR CI, commit a separate approved data-only `.factory/ci.toml` and JSON fixture.
-That restricted CI format is not a substitute for the full local profile.
-Follow [ordinary PR verification](downstream.md), not the controller pilot, for that next step.
+Ordinary PR verification uses a separate data-only `.factory/ci.toml` and approved JSON cases, not the full local profile.
 
 ## Match the repository to supported checks
 
@@ -182,7 +198,7 @@ Follow [ordinary PR verification](downstream.md), not the controller pilot, for 
 | Issue delivery policy and approvals | Operator, private mode-0600 policy outside target | No policy or approval edits |
 | `~/.config/software-factory/github.toml` and checkout-scoped GitHub approvals | Operator, private settings and approvals | No authority from labels or agent responses alone |
 | Run history, receipts and SQLite state | Operator, external `FACTORY_HOME` | Preserve for inspection and recovery |
-| App key and environment restrictions | Repository owner, restricted GitHub environment | Never pass to PR verification or candidate code |
+| Legacy `--controller` App key and environment restrictions | Repository owner, restricted GitHub environment | Never pass to PR verification or candidate code |
 
 Keep independent state homes from controlling the same target writer.
 Do not delete receipts or loosen checks to clear a hold.
@@ -195,8 +211,7 @@ For rollback, stop workers and preserve evidence before you restore reviewed con
 
 Use the [eight automation levels](github-delivery.md#choose-an-automation-level)
 to choose the minimum authority for your goal.
-Start with local verification or read-only PR CI.
-The [GitHub qualification pilot](downstream-pilot.md) is a separate, unexecuted plan.
+Start with local verification or read-only PR CI. Keep automatic merging off.
 No example in this guide authorizes an external write or a paid model call.
 
 ## Finish or roll back the pilot

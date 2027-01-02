@@ -3,6 +3,7 @@
 # Working on FactoryLight
 
 - [Reader paths](docs/README.md) · [Quickstart and CLI](README.md#install) · [Task contract](docs/architecture.md#task-contract)
+- [Ordinary PR automation](docs/downstream.md) · [Issue worker](docs/github-delivery.md)
 - [Isolation, verification and recovery](docs/architecture.md) · [Offline examples](examples/events/README.md) · [Release procedure](.github/releases/README.md)
 
 Preserve the target and trusted checks. Never execute candidate code on the host, expose credentials, merge or deploy. Live model calls require explicit operator choice.
