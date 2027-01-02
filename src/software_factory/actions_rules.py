@@ -9,13 +9,12 @@ from .downstream_checks import (
     _bindings,
     _review_count,
     digest,
-    empty_bypass,
     exact_rule,
 )
 from .downstream_policy import ACCEPTANCE_JOB, Hold, Policy
 
-_QUERY = """query($owner:String!,$name:String!,$ref:String!){
-  repository(owner:$owner,name:$name){databaseId owner{__typename}
+_QUERY = """query($owner:String!,$name:String!,$ref:String!,$branch:String!){
+  repository(owner:$owner,name:$name){databaseId owner{__typename} mergeQueue(branch:$branch){id}
     ref(qualifiedName:$ref){name prefix target{oid} branchProtectionRule{
       id pattern isAdminEnforced allowsForcePushes allowsDeletions
       requiresConversationResolution requiresStatusChecks requiresStrictStatusChecks
@@ -27,11 +26,10 @@ _QUERY = """query($owner:String!,$name:String!,$ref:String!){
     }}}}"""
 
 
-_RULESET = """query($owner:String!,$name:String!,$ref:String!,$id:ID!){
-  repository(owner:$owner,name:$name){databaseId owner{__typename}
+_RULESET = """query($owner:String!,$name:String!,$ref:String!,$branch:String!,$id:ID!){
+  repository(owner:$owner,name:$name){databaseId owner{__typename} mergeQueue(branch:$branch){id}
     ref(qualifiedName:$ref){name prefix target{oid}}}
-  node(id:$id){... on RepositoryRuleset{id databaseId enforcement
-    bypassActors(first:1){totalCount nodes{__typename} pageInfo{hasNextPage}}}}}"""
+  node(id:$id){... on RepositoryRuleset{id databaseId enforcement}}}"""
 
 
 def _ruleset(api, active, base, variables):
@@ -40,7 +38,7 @@ def _ruleset(api, active, base, variables):
         isinstance(active, list)
         and len(active) == len(kinds)
         and {row["type"] for row in active} == kinds,
-        "Require one complete strict ruleset without bypass or queues",
+        "Require one complete strict ruleset without queues",
         code="queue",
     )
     rid = number(active[0]["ruleset_id"])
@@ -67,15 +65,10 @@ def _ruleset(api, active, base, variables):
         and detail["source"] == source
         and detail["conditions"]
         == {"ref_name": {"include": [variables["ref"]], "exclude": []}}
-        and ("bypass_actors" not in detail or detail["bypass_actors"] == [])
-        and (
-            "current_user_can_bypass" not in detail
-            or detail["current_user_can_bypass"] == "never"
-        )
         and isinstance(rules, list)
         and len(rules) == len(kinds)
         and {row["type"] for row in rules} == kinds,
-        "Require an exact active repository ruleset without bypass",
+        "Require an exact active repository ruleset",
     )
     expected = {row["type"]: row.get("parameters") for row in rules}
     require(
@@ -91,7 +84,6 @@ def _ruleset(api, active, base, variables):
         and node["enforcement"] == "ACTIVE",
         "Ruleset identity changed",
     )
-    empty_bypass(node["bypassActors"])
     pr = expected["pull_request"]
     fields = (
         "dismiss_stale_reviews_on_push",
@@ -122,7 +114,6 @@ def _ruleset(api, active, base, variables):
         dismiss_stale_reviews=pr[fields[0]],
         require_code_owner_reviews=pr[fields[1]],
         require_last_push_approval=pr[fields[2]],
-        bypass_pull_request_allowances=dict(users=[], teams=[], apps=[]),
     )
     _review_count(reviews)
     status = expected["required_status_checks"]
@@ -136,7 +127,8 @@ def _ruleset(api, active, base, variables):
     return RulesetProtection(
         branch_rule_id=node_id,
         active_rules_digest=digest(active),
-        enforce_admins=dict(enabled=True),
+        # This constrains the v3 submission. It says nothing about other actors.
+        required_operation=dict(merge_action="direct_merge", bypass_rules=False),
         allow_force_pushes=dict(enabled=False),
         allow_deletions=dict(enabled=False),
         required_conversation_resolution=dict(
@@ -164,6 +156,7 @@ def _read(api, query, variables, base):
         and repo["owner"]["__typename"] == "User",
         "Require the same personal repository for branch rule evidence",
     )
+    require(repo["mergeQueue"] is None, "Merge queues are unsupported", code="queue")
     ref = repo["ref"]
     require(
         ref["prefix"] == "refs/heads/" and ref["name"] == base["ref"],
@@ -183,12 +176,17 @@ def protection(api, branch: str, base_sha: str) -> dict:
         Policy.branch(branch)
         base = dict(ref=branch, sha=sha(base_sha))
         owner, name = api.context.repo.split("/")
-        variables = dict(owner=owner, name=name, ref="refs/heads/" + branch)
+        variables = dict(
+            owner=owner, name=name, ref="refs/heads/" + branch, branch=branch
+        )
         active = api.pages(f"rules/branches/{quote(branch, safe='')}")
         if active != []:
             result = _ruleset(api, active, base, variables)
             _bindings(
-                result, SimpleNamespace(check_name=ACCEPTANCE_JOB, actions_app_id=15368)
+                result,
+                SimpleNamespace(
+                    version=3, check_name=ACCEPTANCE_JOB, actions_app_id=15368
+                ),
             )
             return result
         ref = _read(api, _QUERY, variables, base)["repository"]["ref"]

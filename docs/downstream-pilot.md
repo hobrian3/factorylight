@@ -26,7 +26,7 @@ Record the original settings, branches, caller revisions, checks and recovery ow
 Use the actual job token. Match the personal repository, exact branch and current tip. Keep all existing protections.
 
 - **Ruleset:** Require one active repository ruleset targeting only the exact base branch. REST active rules must match its detail. Require exactly `deletion`, `non_fast_forward`, `pull_request` with resolved threads and strict `required_status_checks` enforced on creation.
-- Require GraphQL bypass evidence for that ruleset: `totalCount: 0`, empty `nodes` and `hasNextPage: false`, even when REST hides bypass actors. Never use classic protection to fill gaps.
+- Match the GraphQL ruleset identity and active enforcement with REST. Never use classic protection to fill gaps. The async design requires `merge_action: direct_merge` and `bypass_rules: false` on the request. It does not require a globally empty ruleset bypass list. Do not grant bypass privileges.
 - **Classic protection:** Optional with a qualifying ruleset. For the classic path, read the exact effective rule through GraphQL. Require enforced administrators, strict up-to-date checks, resolved conversations, no force pushes and no deletion. Both bypass lists must be complete and empty.
 
 For either path:
@@ -42,7 +42,10 @@ The current attempt must still pass the exact workflow, job and verification mar
 
 Check that the report job cannot write. Confirm that a token merge will not suppress required follow-up automation.
 Use only the [protected policy and repository switch](downstream.md#report-with-the-built-in-token) for an approved merge trial.
-Verify the actual landed head, parents, tree and base branch. Test cancellation and uncertain replies. Never retry a write on missing evidence.
+For the proposed direct `merge-async` path, verify that GitHub enforces the rules with `bypass_rules: false`. Do not infer enforcement from the payload.
+Test [recovery](downstream.md#recover-an-asynchronous-merge) from a pending UUID in the head commit statuses, including after PR closure. Verify the landed head, parents, tree and base branch.
+Test lost replies, missing UUIDs and interrupted polling. Require no blind resubmission. Require external attribution without merge credit for submission responses `200` and `409`.
+Test a hold before submission separately from a late hold. Neither a late hold nor job cancellation can recall a submitted request.
 Return the variable to `report`, cancel runs and inspect GitHub before restoring the protected report policy.
 After reconciling interrupted writes, have the personal repository owner dispatch a fresh manual report. Do not rerun the interrupted job.
 Retain private evidence for every result. No fixture proves unattended operation.

@@ -28,7 +28,8 @@ An independent case at `$49.99` catches the missing `$5` fee.
 
 ## Check pull requests
 
-**v0.25.0 is incomplete. Automatic merging is off by default.** Keep report mode. The [ruleset probe](docs/downstream-pilot.md#built-in-token-pilot) did not qualify live merging.
+**v0.25.0 is incomplete. Automatic merging is off by default.** Keep report mode. The [ruleset probe](docs/downstream-pilot.md#built-in-token-pilot) did not qualify live asynchronous merging or recovery.
+Version 3 targets [direct merge requests without bypass](docs/downstream.md#recover-an-asynchronous-merge). A hold cannot cancel a submitted request.
 With a matching release installation, start at the Git root:
 
 ```sh

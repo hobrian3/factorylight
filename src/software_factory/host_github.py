@@ -93,7 +93,7 @@ class Client(downstream.GitHub):
             pass
         raise Error("GitHub TLS: check the system CA bundle or hashed CA directory")
 
-    def _send(self, token, method, path, payload=None):
+    def _send(self, token, method, path, payload=None, *, with_status=False):
         if updates.offline():
             raise Error("GitHub access disabled in offline mode")
         remaining = self.deadline - time.monotonic()
@@ -122,12 +122,15 @@ class Client(downstream.GitHub):
                     if delay is None:
                         raise AccessDenied("GitHub access denied")
                     raise Error("GitHub rate limited", delay)
-                if response.status not in (200, 201):
+                accepted = (200, 202, 409) if with_status else (200, 201)
+                if response.status not in accepted:
                     raise Error("GitHub request failed")
                 raw = response.read(_LIMIT + 1)
                 _require(len(raw) <= _LIMIT and time.monotonic() < self.deadline)
                 result = json.loads(raw)
                 _require(isinstance(result, (list, dict)))
+                if with_status:
+                    return response.status, result
                 return result, response.getheader("ETag")
             finally:
                 conn.close()
@@ -148,7 +151,7 @@ class Client(downstream.GitHub):
         ):
             raise Error("GitHub transport or response failure") from None
 
-    def request(self, path, payload=None, *, method="POST"):
+    def _validate(self, method, path, payload):
         if payload is None:
             _require(method in ("GET", "POST") and isinstance(path, str))
             _require(path == self.prefix or path.startswith(self.prefix + "/"))
@@ -179,4 +182,14 @@ class Client(downstream.GitHub):
                 and isinstance(payload, dict)
             )
             self._authorize(method, path[len(self.prefix) + 1 :], payload)
+        return method
+
+    def request(self, path, payload=None, *, method="POST"):
+        method = self._validate(method, path, payload)
         return self._send(self._token, method, path, payload)[0]
+
+    def response(self, method, path, body=None):
+        """Return the HTTP status and JSON for one repository request."""
+        _require((method == "GET") == (body is None) and path != "graphql")
+        self._validate(method, path, body)
+        return self._send(self._token, method, path, body, with_status=True)

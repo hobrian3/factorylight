@@ -30,15 +30,17 @@ Keep the legacy App procedure separate. Do not substitute a personal token, gran
 
 ## Dependencies
 
-The installed release supplies the reviewed revision. `actions_policy` checks protected controls. `actions_rules` reads the effective classic rule.
+The installed release supplies the reviewed revision. `actions_policy` checks protected controls. `actions_rules` checks the effective ruleset or classic protection.
 `actions_controller` uses the job token. Verification uses the pinned reusable workflow.
 
 ## Invariants
 
 - Match the repository, branch tip, caller bytes and run evidence. Do not trust a check name or shared bot identity alone.
-- Reject active rulesets, queues, missing bypass lists and incomplete protection evidence. Require strict, app-bound checks and enforced administrators.
+- Require [one exact strict ruleset or exact classic protection](../downstream-pilot.md#built-in-token-compatibility) and app-bound checks. Reject queues, overlapping rulesets and incomplete evidence.
+- For rulesets, require request-level enforcement instead of proof that no actor has bypass privileges. Preserve classic administrator and bypass checks.
 - Protected merge mode asserts exclusive ownership and compatible post-merge behavior. The repository variable selects the job, not live consent.
-- Keep the expected head on the merge request. Reconcile an uncertain reply before another attempt.
+- Submit the expected head directly through `merge-async` with `bypass_rules: false`. Treat submission responses `200` and `409` as external, without merge credit.
+- Preserve the attempt and pending UUID in head commit statuses. Reconcile the original request even for closed PRs. Never resubmit on uncertain evidence.
 
 ## Verification
 
@@ -51,4 +53,4 @@ Preserve version 1 callers and policies. Disable and reconcile the previous owne
 ## Limitations
 
 The supported merge target is a personal GitHub.com repository. GitHub conditions the request on the head, not the base, labels or administrator settings.
-Final reads cannot eliminate that race. Token merges can suppress subsequent workflows. Live unattended delivery remains unproven.
+Final reads cannot eliminate that race. A hold after submission cannot cancel the request. Token merges can suppress subsequent workflows. Live unattended delivery remains unproven.

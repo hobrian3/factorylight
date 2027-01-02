@@ -3,8 +3,10 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import quote
+from uuid import UUID
 
 from . import actions_policy, host_github
 from . import downstream as d
@@ -35,6 +37,41 @@ class Client(host_github.Client):
             "No authority for this operation",
         )
         self.write = None
+
+    def review(self, n):
+        review = super().review(n, ordinary=True)
+        require(
+            review["stack"] is None, "Stacked PRs require manual review", "human_review"
+        )
+        return review
+
+    def journal(self):
+        # A protected, stable commit makes the head receipts discoverable even
+        # after a PR closes, changes heads or disappears from recent listings.
+        if not hasattr(self, "anchor"):
+            history = self.pages(
+                f"commits?sha={self.context.workflow_sha}&path={RECONCILE}"
+            )
+            self.anchor = d.sha(history[-1]["sha"])
+        return self.pages(f"commits/{self.anchor}/statuses")
+
+    def mark(self, record, state):
+        self.journal()
+        route = f"statuses/{self.anchor}"
+        data = dict(
+            context=f"factorylight/request-{record['controller_run']}",
+            state="success",
+            description=f"{state} {record['pr']} {record['head']} {record['receipt']}",
+            target_url=f"https://github.com/{self.context.repo}/actions/runs/{self.run_id}",
+        )
+        self.write = ("POST", route, data)
+        saved = self.request(f"{self.prefix}/{route}", data)
+        require(
+            all(saved[key] == value for key, value in data.items())
+            and saved["creator"]["id"] == 41898282,
+            "Unconfirmed recovery index",
+            "uncertain",
+        )
 
     def reserve(self, record):
         head, n = record["head"], record["pr"]
@@ -83,6 +120,176 @@ def assess(api, n, record):
 _INVALID = (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError)
 
 
+def _pending(details, head):
+    uid = details["uuid"]
+    require(
+        str(UUID(uid)) == uid
+        and details["expected_head_sha"] == head
+        and details["merge_method"] == "merge"
+        and details["merge_action"] == "direct_merge"
+        and details.get("bypass_rules", False) is False,
+        "Conflicting async request",
+        "uncertain",
+    )
+    return uid
+
+
+def _poll(api, record, tree):
+    n, uid = record["pr"], record["uuid"]
+    for delay in (0, 1, 2, 4):
+        if delay:
+            time.sleep(delay)
+        code, body = api.response("GET", f"{api.prefix}/pulls/{n}/merge-async/{uid}")
+        require(code == 200, "Unknown async result", "uncertain")
+        state, details = body["status"], body["details"]
+        if state == "merged":
+            reply = dict(merged=True, sha=d.sha(details["sha"]))
+            d.confirm(api, n, record, tree, reply, actor_id=41898282)
+            api.mark(record, "merged:" + record["landed"])
+            return result(
+                record, "merged", "Async operation and exact landing confirmed"
+            )
+        if state == "failed":
+            api.mark(record, "failed")
+            return result(
+                record,
+                "failed",
+                "GitHub rejected the async merge. Inspect before a new revision",
+            )
+        if state == "enqueued":
+            return result(
+                record, "uncertain", "Unexpected merge queue. Inspect the queue"
+            )
+        require(
+            state == "pending" and _pending(details, record["head"]) == uid,
+            "Unexpected async result",
+            "uncertain",
+        )
+    return result(record, "waiting", "Async merge pending. Resume by UUID only")
+
+
+def _submit(api, record, tree):
+    n, head = record["pr"], record["head"]
+    route = f"pulls/{n}/merge-async"
+    body = dict(
+        sha=head, merge_method="merge", merge_action="direct_merge", bypass_rules=False
+    )
+    api.write = ("PUT", route, body)
+    code, reply = api.response("PUT", f"{api.prefix}/{route}", body)
+    if code in (200, 409):
+        # The server reports an earlier operation, never our own submission.
+        if code == 409:
+            require(reply["status"] == "pending", "Unexpected conflict", "uncertain")
+            other = record["other_uuid"] = str(UUID(reply["details"]["uuid"]))
+            status, current = api.response("GET", f"{api.prefix}/{route}/{other}")
+            require(
+                status == 200
+                and current["status"] in ("pending", "enqueued", "failed", "merged"),
+                "Unknown conflicting operation",
+                "uncertain",
+            )
+            record["other_status"] = current["status"]
+        elif reply["status"] == "merged":
+            observed = api.get(f"pulls/{n}")
+            require(
+                observed["merged"] is True
+                and observed["merge_commit_sha"] == d.sha(reply["details"]["sha"]),
+                "Conflicting external merge",
+                "uncertain",
+            )
+            record["observed_landed"] = observed["merge_commit_sha"]
+        else:
+            require(
+                reply["status"] == "enqueued", "Unknown existing operation", "uncertain"
+            )
+        api.mark(record, "external")
+        return dict(
+            result(
+                record,
+                "uncertain",
+                "Existing merge or queue request. Inspect separately",
+            ),
+            outcome="external",
+        )
+    require(
+        code == 202 and reply["status"] == "pending", "Unknown submission", "uncertain"
+    )
+    uid = record["uuid"] = _pending(reply["details"], head)
+    route = f"statuses/{head}"
+    status = dict(
+        context=f"factorylight/async-{n}",
+        state="success",
+        description=f"{uid} {record['base']} {tree}",
+        target_url=f"https://github.com/{api.context.repo}/actions/runs/{api.run_id}",
+    )
+    api.write = ("POST", route, status)
+    saved = api.request(f"{api.prefix}/{route}", status)
+    require(
+        all(saved[k] == v for k, v in status.items()),
+        "Missing operation receipt",
+        "uncertain",
+    )
+    return _poll(api, record, tree)
+
+
+def resume(api, n, head, origin, receipt):
+    """Read-only recovery. A reservation alone never identifies an operation."""
+    rows = api.pages(f"commits/{head}/statuses")
+    pending = [r for r in rows if r["context"].casefold() == f"factorylight/async-{n}"]
+    record = dict(pr=n, head=head, controller_run=origin, receipt=receipt)
+    try:
+        (attempt,) = [
+            r for r in rows if r["context"].casefold() == f"factorylight/attempt-{n}"
+        ]
+        (operation,) = pending
+        url = attempt["target_url"]
+        require(
+            operation["target_url"] == url
+            and url == f"https://github.com/{api.context.repo}/actions/runs/{origin}"
+            and attempt["id"] == receipt
+            and re.fullmatch(
+                r"Attempt recorded, not acceptance: [0-9a-f]{64}",
+                attempt["description"],
+            )
+            and all(
+                r["creator"]["id"] == 41898282 and r["state"] == "success"
+                for r in (attempt, operation)
+            )
+            and d.number(attempt["id"]) < d.number(operation["id"]),
+            "Invalid operation receipts",
+        )
+        uid, base, tree = operation["description"].split()
+        record.update(
+            uuid=str(UUID(uid)),
+            base=d.sha(base),
+        )
+        run = api.get(f"actions/runs/{record['controller_run']}")
+        require(
+            run["id"] == record["controller_run"]
+            and run["path"] == RECONCILE
+            and run["repository"]["id"] == api.context.repository_id
+            and run["head_sha"] == record["base"]
+            and "refs/heads/" + run["head_branch"] == api.context.ref
+            and run["run_attempt"] == 1
+            and run["event"] in ("workflow_run", "workflow_dispatch", "schedule")
+            and d.content(api, RECONCILE, base)
+            == render_actions(api.context.pin, run["head_branch"])[RECONCILE]
+            and api.get(f"git/commits/{head}")["tree"]["sha"] == d.sha(tree),
+            "Unverified async origin",
+        )
+        if api.context.mode != "merge":
+            return result(
+                record,
+                "waiting",
+                "Read-only report. Only the merge job can poll this UUID",
+            )
+        return _poll(api, record, tree)
+    except (Hold, *_INVALID):
+        return result(
+            record, "uncertain", "Check async receipt and landing. Never resubmit"
+        )
+
+
 def reconcile(api, n):
     record = dict(pr=d.number(n), controller_run=api.run_id)
     phase = "read"
@@ -101,12 +308,20 @@ def reconcile(api, n):
             )
 
         revalidate()
+        require(
+            api.calls <= 320 and api.deadline - time.monotonic() > 120,
+            "Insufficient submission budget. Reassess on a fresh sweep",
+            "waiting",
+        )
         phase = "reserve"
         receipt = api.reserve(record)
         phase = "read"
         # A status receipt fences retries. It never freezes CI or review authority.
         revalidate()
         record["receipt"] = receipt
+        phase = "reserve"
+        api.mark(record, "reserved")
+        phase = "final"
         latest = d.open_pr(api, n, policy, record["base"], {})
         require(
             latest["head"]["sha"] == record["head"]
@@ -119,17 +334,19 @@ def reconcile(api, n):
             "PR, authorization or base changed",
             "stale",
         )
-        phase = "merge"
-        api.write = (
-            "PUT",
-            f"pulls/{n}/merge",
-            {"sha": record["head"], "merge_method": "merge"},
+        require(
+            api.calls <= 390 and api.deadline - time.monotonic() > 90,
+            "Insufficient budget for submission and receipt",
+            "uncertain",
         )
-        reply = api.merge(n, record["head"])
-        require(reply["merged"] is True, "Missing merge acknowledgement", "uncertain")
-        d.confirm(api, n, record, tree, reply, actor_id=41898282)
-        return result(record, "merged", "Acknowledged and confirmed the exact merge")
+        phase = "merge"
+        return _submit(api, record, tree)
     except Hold as exc:
+        if phase == "final":
+            try:
+                api.mark(record, "withdrawn")
+            except (Hold, *_INVALID):
+                return result(record, "uncertain", "Check aborted operation receipt")
         if phase != "merge":
             if exc.code == "reviewer":
                 return dict(
@@ -191,8 +408,41 @@ def sweep(api, priority=None):
     for n in order[:5]:
         row = reconcile(api, n)
         rows.append(row)
-        if row["outcome"] in ("merged", "external", "uncertain"):
+        if "receipt" in row or row["outcome"] in ("merged", "external", "uncertain"):
             break
+    return rows
+
+
+def recover_operations(api):
+    # Status history is newest first. Completed operations need no API lookup
+    # after GitHub expires their result. Retain the original PR/head fence.
+    seen = set()
+    rows = []
+    for item in api.journal():
+        match = re.fullmatch(r"factorylight/request-([0-9]+)", item["context"])
+        if not match or item["context"] in seen:
+            continue
+        require(
+            item["creator"]["id"] == 41898282 and item["state"] == "success",
+            "Untrusted async index",
+        )
+        seen.add(item["context"])
+        state, n, head, receipt = item["description"].split()
+        if state == "reserved":
+            rows.append(
+                resume(
+                    api,
+                    d.number(int(n)),
+                    d.sha(head),
+                    d.number(int(match[1])),
+                    d.number(int(receipt)),
+                )
+            )
+        else:
+            require(
+                re.fullmatch("merged:[0-9a-f]{40}|failed|external|withdrawn", state),
+                "Unknown async receipt",
+            )
     return rows
 
 
@@ -291,19 +541,30 @@ def main():
         )
         api = Client(context, token, int(env["GITHUB_RUN_ID"]))
         event = env["GITHUB_EVENT_NAME"]
-        recovery(api, event)
         resetting = context.mode == "report" and event == "workflow_dispatch"
-        recovered = not resetting
-        priority = trigger(
-            api, event, json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
-        )
-        rows = sweep(api, priority)
+        try:
+            recovery(api, event)
+        except Hold as exc:
+            trigger(api, event, json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes()))
+            rows = [
+                result({}, exc.outcome, exc.reason),
+                *recover_operations(api),
+            ]
+        else:
+            recovered = not resetting
+            priority = trigger(
+                api, event, json.loads(Path(env["GITHUB_EVENT_PATH"]).read_bytes())
+            )
+            rows = recover_operations(api)
+            if not rows:
+                rows = sweep(api, priority)
         if resetting:
             # PR-level stale decisions can precede any protected control reads.
             # Require independent current authority even for an empty sweep.
             actions_policy.authority(api, {})
             recovered = all(
                 row["outcome"] not in ("blocked", "uncertain")
+                and not row.get("uuid")
                 and not row.get("transient")
                 for row in rows
             )
@@ -332,6 +593,8 @@ def main():
                 "run_id",
                 "attempt",
                 "receipt",
+                "uuid",
+                "other_uuid",
                 "landed",
             ):
                 if key in row:

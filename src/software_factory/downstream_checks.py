@@ -28,9 +28,18 @@ def _bindings(protection, policy):
     required = protection["required_status_checks"]
     contexts = required["contexts"]
     checks = required["checks"]
+    if isinstance(protection, RulesetProtection):
+        operation = protection["required_operation"]
+        if (
+            policy.version != 3
+            or operation["merge_action"] != "direct_merge"
+            or operation["bypass_rules"] is not False
+        ):
+            raise Hold("blocked", "Require v3 direct merge without rule bypass")
+    elif protection["enforce_admins"]["enabled"] is not True:
+        raise Hold("blocked", "Require enforced admins")
     if (
-        protection["enforce_admins"]["enabled"] is not True
-        or protection["allow_force_pushes"]["enabled"] is not False
+        protection["allow_force_pushes"]["enabled"] is not False
         or protection["allow_deletions"]["enabled"] is not False
         or protection["required_conversation_resolution"]["enabled"] is not True
         or required["strict"] is not True
@@ -39,7 +48,7 @@ def _bindings(protection, policy):
     ):
         raise Hold(
             "blocked",
-            "Require strict checks, enforced admins, resolved conversations and no force pushes or deletion",
+            "Require strict checks, resolved conversations and no force pushes or deletion",
         )
     bindings = {}
     for check in checks:
@@ -134,7 +143,7 @@ def _review_count(settings):
     ):
         raise Hold(
             "blocked",
-            "Require explicit compatible review rules without bypass and dismiss stale approvals",
+            "Require explicit compatible review rules and dismiss stale approvals",
         )
     return count
 
@@ -362,6 +371,9 @@ def branch_controls(get, pages, policy, base, branch_rule):
     bindings = _bindings(protection, policy)
     settings = protection["required_pull_request_reviews"]
     count = _review_count(settings)
+    if isinstance(protection, RulesetProtection):
+        # The ruleset ID is already in protection. No classic allowances were read.
+        return protection, bindings, count, None
     rule_id = None
     if "bypass_pull_request_allowances" not in settings:
         if branch_rule is None:

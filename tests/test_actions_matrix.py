@@ -28,6 +28,7 @@ class ActionsRemote(Remote):
             "github-actions",
         )
         self.merger = dict(type="Bot", login="github-actions[bot]", id=41898282)
+        self.review.update(stack=None)
         self.routes["actions/workflows/factorylight-reconcile.yml"] = dict(
             path=RECONCILE, state="active", id=43
         )
@@ -69,13 +70,81 @@ class ActionsRemote(Remote):
         self.checks = self.routes[f"commits/{HEAD}/check-runs?filter=all"]
         self.statuses = self.routes[f"commits/{HEAD}/statuses"]
         self.reply = {}
+        self.routes["actions/runs/900"] = dict(
+            id=900,
+            path=RECONCILE,
+            repository=dict(id=self.context.repository_id),
+            head_sha=BASE,
+            head_branch="main",
+            run_attempt=1,
+            event="schedule",
+        )
+        self.uid = "abc12345-0000-4000-8000-123456789abc"
+        self.pending = dict(
+            status="pending",
+            details=dict(
+                uuid=self.uid,
+                merge_action="direct_merge",
+                merge_method="merge",
+                expected_head_sha=HEAD,
+                bypass_rules=False,
+            ),
+        )
+        self.code = 202
+        self.polls = []
+        self.responses = []
         self.competing_attempt = False
+        self.journal = []
 
-    def send(self, token, method, endpoint, payload=None, etag=None):
+    def send(
+        self, token, method, endpoint, payload=None, etag=None, *, with_status=False
+    ):
         assert token == "ghs_fixture"
+        if endpoint.startswith(f"{self.prefix}/compare/"):
+            return self.routes[endpoint[len(self.prefix) + 1 :]], None
+        if endpoint.startswith(f"{self.prefix}/commits?sha="):
+            return [dict(sha=BASE)], None
+        if endpoint.startswith(f"{self.prefix}/commits/{BASE}/statuses?"):
+            return deepcopy(self.journal), None
+        if endpoint == f"{self.prefix}/statuses/{BASE}":
+            status = dict(payload, id=50 + len(self.journal), creator=dict(id=41898282))
+            self.journal.insert(0, status)
+            return deepcopy(status), None
+        if with_status:
+            path = f"{self.prefix}/pulls/1/merge-async"
+            if method == "GET":
+                assert endpoint == f"{path}/{self.uid}"
+                self.polls.append(endpoint)
+                if self.responses:
+                    return 200, self.responses.pop(0)
+                return 200, dict(status="merged", details={"sha": LANDED}, **self.reply)
+            assert endpoint == path and method == "PUT"
+            assert payload == dict(
+                sha=HEAD,
+                merge_method="merge",
+                merge_action="direct_merge",
+                bypass_rules=False,
+            )
+            if self.code != 202:
+                self.writes.append(payload)
+                if self.reply.get("status") == "merged":
+                    self.pr.update(merged=True, state="closed", merge_commit_sha=LANDED)
+                return self.code, self.reply or self.pending
+            try:
+                self(
+                    path.removesuffix("-async"),
+                    dict(sha=HEAD, merge_method="merge"),
+                    method="PUT",
+                )
+            finally:
+                self.writes[-1] = payload
+            return 202, self.pending
         if endpoint == f"{self.prefix}/statuses/{HEAD}":
-            assert method == "POST" and payload["context"] == ATTEMPT
-            status = dict(payload, id=len(self.statuses) + 1)
+            assert method == "POST" and payload["context"] in (
+                ATTEMPT,
+                "factorylight/async-1",
+            )
+            status = dict(payload, id=len(self.statuses) + 1, creator=dict(id=41898282))
             self.statuses.insert(0, status)
             if self.competing_attempt:
                 self.statuses.append(dict(status, id=99))
@@ -85,9 +154,6 @@ class ActionsRemote(Remote):
             if self.reads == 2:
                 self.before()
         result = self(endpoint, payload, method=method)
-        if method == "PUT":
-            assert len(self.statuses) == 1
-            result.update(self.reply)
         return result, None
 
     def run(self, run_id=900):
@@ -110,9 +176,17 @@ def test_exact_landing(remote):
     assert result["outcome"] == "merged", result
     assert result["landed"] == LANDED
     assert result["head"] == HEAD and result["base"] == BASE
-    assert remote.writes == [dict(sha=HEAD, merge_method="merge")]
+    assert remote.writes == [
+        dict(
+            sha=HEAD,
+            merge_method="merge",
+            merge_action="direct_merge",
+            bypass_rules=False,
+        )
+    ]
+    assert result["uuid"] == remote.uid
     assert remote.merges == [1]
-    assert result["receipt"] == remote.statuses[0]["id"]
+    assert result["receipt"] == remote.statuses[-1]["id"]
     assert remote.statuses[0]["target_url"] == (
         f"https://github.com/{remote.context.repo}/actions/runs/900"
     )
@@ -231,16 +305,136 @@ def test_unknown_is_not_success(remote, case):
     if case in ("after", "before"):
         remote.loss = case
     elif case in ("sha", "merged"):
-        remote.reply[case] = HEAD if case == "sha" else False
+        remote.responses = [
+            dict(status="merged", details=dict(sha=HEAD))
+            if case == "sha"
+            else dict(status="unknown", details={})
+        ]
     else:
         remote.merger[case] = {"id": 77, "login": "other[bot]", "type": "User"}[case]
     result = remote.run()
     assert result["outcome"] == ("external" if case == "id" else "uncertain"), result
-    assert len(remote.writes) == len(remote.statuses) == 1
+    assert len(remote.writes) == 1
+    assert len(remote.statuses) == (1 if remote.loss else 2)
     if case == "before":
         assert not remote.merges
         assert remote.run(run_id=901)["outcome"] == "uncertain"
         assert len(remote.writes) == len(remote.statuses) == 1
+
+
+@pytest.mark.parametrize(
+    "code,state", [(200, "enqueued"), (200, "merged"), (409, "pending")]
+)
+def test_existing_request_is_not_ours(remote, code, state):
+    remote.code = code
+    if code == 200:
+        remote.reply = dict(status=state, details=dict(sha=LANDED))
+    row = remote.run()
+    assert row["outcome"] == "external" and "landed" not in row and "uuid" not in row
+    assert remote.run(901)["outcome"] != "merged"
+    assert len(remote.writes) == 1 and len(remote.polls) == int(code == 409)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "changed run",
+        "missing ancestry",
+        "valid ancestor",
+        "interrupted",
+        "pending mismatch",
+    ],
+)
+def test_async_recheck(remote, case):
+    if case == "pending mismatch":
+        remote.pending["details"]["bypass_rules"] = True
+        assert remote.run()["outcome"] == "uncertain"
+        assert not remote.polls
+        return
+    remote.responses = [dict(status="unknown", details={})]
+    assert remote.run()["outcome"] == "uncertain"
+    if case == "changed run":
+        remote.routes["actions/runs/900"]["path"] = ".github/workflows/other.yml"
+    if case in ("missing ancestry", "valid ancestor"):
+        tip = "f" * 40
+        remote.routes[remote.branch]["commit"]["sha"] = tip
+        remote.routes[f"compare/{LANDED}...{tip}?per_page=1"] = dict(
+            status="ahead",
+            merge_base_commit=dict(sha=LANDED if case == "valid ancestor" else BASE),
+        )
+    api = actions_controller.Client(remote.context, "ghs_fixture", 901)
+    (row,) = actions_controller.recover_operations(api)
+    assert row["outcome"] == (
+        "merged" if case in ("valid ancestor", "interrupted") else "uncertain"
+    )
+    assert len(remote.writes) == 1
+
+
+def test_lost_reply_follows_original_head(remote):
+    remote.loss = "after"
+    assert remote.run()["outcome"] == "uncertain"
+    remote.pr["head"]["sha"] = "d" * 40
+    api = actions_controller.Client(remote.context, "ghs_fixture", 901)
+    (row,) = actions_controller.recover_operations(api)
+    assert row["head"] == HEAD and row["outcome"] == "uncertain"
+    assert not remote.polls and len(remote.writes) == 1
+
+
+def test_stop_round_on_pending(remote, monkeypatch):
+    api = actions_controller.Client(remote.context, "ghs_fixture", 900)
+    remote.peers[2] = remote
+    remote.responses = [remote.pending] * 4
+    monkeypatch.setattr(actions_controller.time, "sleep", lambda n: None)
+    (row,) = actions_controller.sweep(api)
+    assert row["outcome"] == "waiting" and row["uuid"] == remote.uid
+    assert len(remote.writes) == 1
+
+
+def test_resume_closed(remote, monkeypatch):
+    delays = []
+    monkeypatch.setattr(actions_controller.time, "sleep", delays.append)
+    remote.responses = [remote.pending] * 4
+    assert remote.run()["outcome"] == "waiting"
+    assert delays == [1, 2, 4]
+    api = actions_controller.Client(remote.context, "ghs_fixture", 901)
+    report = actions_controller.Client(
+        replace(remote.context, mode="report"), "ghs_fixture", 902
+    )
+    assert actions_controller.recover_operations(report)[0]["outcome"] == "waiting"
+    assert len(remote.polls) == 4 and len(remote.journal) == 1
+    remote.statuses[0]["creator"]["id"] = 9
+    assert actions_controller.recover_operations(api)[0]["outcome"] == "uncertain"
+    remote.statuses[0]["creator"]["id"] = 41898282
+    (row,) = actions_controller.recover_operations(api)
+    assert row["outcome"] == "merged" and row["uuid"] == remote.uid
+    assert len(remote.writes) == 1 and len(remote.polls) == 5
+    assert actions_controller.recover_operations(api) == []
+    assert len(remote.polls) == 5
+
+
+@pytest.mark.parametrize(
+    "state,expected",
+    [("failed", "failed"), ("enqueued", "uncertain"), ("unexpected", "uncertain")],
+)
+def test_result_status(remote, state, expected):
+    remote.responses = [dict(status=state, details={})]
+    assert remote.run()["outcome"] == expected
+
+
+@pytest.mark.parametrize("case", ["absent", "stack"])
+def test_graphql_stack(remote, case):
+    if case == "absent":
+        del remote.review["stack"]
+    else:
+        remote.review["stack"] = dict(id="abc")
+    assert remote.run()["outcome"] in ("human_review", "blocked")
+    assert not remote.writes
+
+
+def test_stack(remote):
+    remote.pr["stack"] = {"size": 2}
+    assert remote.run()["outcome"] == "human_review"
+    assert not remote.writes
 
 
 def native_routes(remote):

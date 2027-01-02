@@ -56,15 +56,26 @@ If CI changes, review the new bytes and hashes before updating the policy. Never
 Duplicate checks need [proof across attempts](downstream-pilot.md#built-in-token-compatibility). A newer green check alone cannot resolve a duplicate.
 
 **Keep report mode. Automatic merging is NO GO.** On personal GitHub.com repositories, version 3 can verify [one exact branch ruleset or exact classic protection](downstream-pilot.md#built-in-token-compatibility).
-Keep existing protections. A ruleset must qualify independently. REST alone cannot prove that no actor can bypass it.
+Keep existing protections. A strict ruleset must qualify independently. Version 3 targets enforcement on the individual request, not proof that nobody can bypass the rules.
 Do not activate if a required follow-up depends on a token-generated push or PR event. GitHub can suppress that event.
 
 Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. A reviewed `mode = "merge"` asserts exclusive merge ownership and compatible post-merge behavior.
 Only then may the owner set the repository Actions variable `FACTORYLIGHT_MODE=merge` to select the write job.
 Set `FACTORYLIGHT_MODE=report` to disable future merge jobs. Cancel active runs and reconcile any submitted request before changing controls.
 
-If a hold arrives after the attempt status, FactoryLight stops before merging. It does not retry that head after you remove the hold.
-Inspect the PR, commit history and run summary. Never delete the receipt. If the PR did not merge, submit a new reviewed head.
+### Recover an asynchronous merge
+
+The version 3 design uses `merge-async` for a direct merge of the verified head with `bypass_rules: false`.
+It does not enable native auto-merge or use a merge queue. The head guard does not lock the base, labels or policy.
+A hold observed before submission stops the write. After submission, a hold, a mode change or job cancellation cannot recall the request.
+
+1. Keep report mode. Inspect the run summary and the PR head's commit statuses. An attempt receipt does not prove submission or success.
+2. Inspect the UUID in the head statuses. The controller indexes attempts and terminal results on the oldest commit in the protected caller’s file history. This also covers closed PRs. Preserve that history. If the history or status list exceeds the pagination limit, stop for operator review.
+   Only the trusted merge job can [read the result](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps#repository-permissions-for-contents). Reports inspect receipts without polling. The job polls immediately and after 1, 2 and 4 seconds. A later run resumes unresolved requests. GitHub [expires results](https://docs.github.com/en/rest/pulls/pulls#get-the-result-of-an-asynchronous-merge) 24 hours after the last update.
+3. Compare the result with the PR, ordered merge parents, tested tree and base history. Treat HTTP `200` or `409` on submission as external, not FactoryLight merge credit.
+4. If the UUID is missing or the evidence conflicts, stop and ask the owner to reconcile GitHub history. Never delete receipts or resubmit blindly.
+5. Only after confirming that no request remains pending and no merge occurred, consider a new reviewed head. Do not retry the reserved head.
+
 After an interrupted job, the repository owner must dispatch a successful manual report before restoring merge mode.
 
 ## Historical read-only installation and legacy App

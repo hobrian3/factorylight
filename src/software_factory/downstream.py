@@ -141,14 +141,17 @@ class GitHub:
         )
         return repo["ref"]
 
-    def review(self, n):
+    def review(self, n, *, ordinary=False):
         owner, name = self.context.repo.split("/")
+        extra = "stack{id} " if ordinary else ""
         data = self.request(
             "graphql",
             dict(
                 query="""query($owner:String!,$name:String!,$n:Int!){
           repository(owner:$owner,name:$name){databaseId pullRequest(number:$n){
-          headRefOid baseRefOid reviewDecision reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}}}}""",
+          """
+                + extra
+                + """headRefOid baseRefOid reviewDecision reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved}}}}}""",
                 variables=dict(owner=owner, name=name, n=n),
             ),
         )
@@ -323,6 +326,9 @@ def open_pr(api, n, policy, base, record):
     )
     if policy.version == 3:
         require(
+            pr.get("stack") is None, "Stacked PRs require manual review", "human_review"
+        )
+        require(
             not any(re.match(r"factory(?:light)?\b", label) for label in labels)
             and not pr["title"].casefold().startswith("verified factory change")
             and not re.search(r"<!--\s*factory", pr.get("body") or "", re.I),
@@ -436,10 +442,19 @@ def confirm(api, n, record, tree, reply, *, actor_id=None):
         and commit["sha"] == landed
         and commit["tree"]["sha"] == tree
         and [p["sha"] for p in commit["parents"]] == [record["base"], record["head"]]
-        and tip(api, pr["base"]["ref"]) == landed
         and (reply is None or (reply["merged"] is True and reply["sha"] == landed)),
         "Merge confirmation incomplete",
     )
+    current = tip(api, pr["base"]["ref"])
+    if actor_id == 41898282 and current != landed:
+        comparison = api.get(f"compare/{landed}...{current}?per_page=1")
+        require(
+            comparison["status"] == "ahead"
+            and comparison["merge_base_commit"]["sha"] == landed,
+            "Landed commit missing from target history",
+        )
+    else:
+        require(current == landed, "Merge confirmation incomplete")
     record.update(landed=landed)
 
 

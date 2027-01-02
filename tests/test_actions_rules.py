@@ -47,7 +47,7 @@ def case():
         target=dict(oid=SHA),
         branchProtectionRule=rule,
     )
-    repo = dict(databaseId=1, owner={"__typename": "User"}, ref=ref)
+    repo = dict(databaseId=1, owner={"__typename": "User"}, ref=ref, mergeQueue=None)
     response = dict(data=dict(repository=repo))
     api = Mock(context=SimpleNamespace(repo="user/repo", repository_id=1))
     api.request.return_value = response
@@ -69,7 +69,7 @@ def test_protection(case, count):
     route, payload = case.api.request.call_args.args
     assert route == "graphql"
     assert payload["variables"] == dict(
-        owner="user", name="repo", ref="refs/heads/" + BRANCH
+        owner="user", name="repo", ref="refs/heads/" + BRANCH, branch=BRANCH
     )
     assert all(field in payload["query"] for field in case.rule)
     assert "requiredStatusChecks{context app{databaseId}}" in payload["query"]
@@ -98,7 +98,6 @@ def ruleset(case):
         id="RS_12",
         databaseId=12,
         enforcement="ACTIVE",
-        bypassActors=dict(totalCount=0, nodes=[], pageInfo=dict(hasNextPage=False)),
     )
     case.response["data"]["node"] = case.node
     case.detail = dict(
@@ -179,8 +178,10 @@ def test_exact_repository_ruleset(ruleset):
     assert route == "graphql"
     assert "RS_12" in payload["variables"].values()
     assert "refs/heads/stable/1" in payload["variables"].values()
-    for field in ("bypassActors", "totalCount", "nodes", "hasNextPage", "enforcement"):
-        assert field in payload["query"]
+    assert "enforcement" in payload["query"]
+    assert "bypassActors" not in payload["query"]
+    assert "mergeQueue(branch:$branch)" in payload["query"]
+    assert payload["variables"]["branch"] == BRANCH
     checks = result["required_status_checks"]
     assert checks["strict"] is True
     assert {c["context"]: c["app_id"] for c in checks["checks"]} == {
@@ -192,8 +193,25 @@ def test_exact_repository_ruleset(ruleset):
     assert result["required_conversation_resolution"]["enabled"] is True
     reviews = result["required_pull_request_reviews"]
     assert reviews["required_approving_review_count"] == 0
-    assert reviews["bypass_pull_request_allowances"] == dict(
-        users=[], teams=[], apps=[]
+    assert "bypass_pull_request_allowances" not in reviews
+    assert "enforce_admins" not in result
+    assert result["required_operation"] == dict(
+        merge_action="direct_merge", bypass_rules=False
+    )
+
+
+def test_actor_privileges_do_not_authorize_bypass(ruleset):
+    ruleset.detail.update(
+        bypass_actors=[
+            dict(actor_id=1, actor_type="RepositoryRole", bypass_mode="always")
+        ],
+        current_user_can_bypass="always",
+    )
+    result = protection(ruleset.api, BRANCH, SHA)
+    assert result["required_operation"]["bypass_rules"] is False
+    assert "enforce_admins" not in result
+    assert (
+        "bypass_pull_request_allowances" not in result["required_pull_request_reviews"]
     )
 
 
@@ -212,10 +230,8 @@ def test_exact_repository_ruleset(ruleset):
         lambda c: c.detail.update(source_type="Organization"),
         lambda c: c.detail.update(target="tag"),
         lambda c: c.detail.update(enforcement="evaluate"),
-        lambda c: c.detail.update(bypass_actors=[None]),
-        lambda c: c.detail.update(current_user_can_bypass="always"),
-        lambda c: c.detail.update(current_user_can_bypass="pull_requests_only"),
-        lambda c: c.detail.update(current_user_can_bypass=None),
+        lambda c: c.repo.pop("mergeQueue"),
+        lambda c: c.repo.update(mergeQueue=dict(id="queue")),
         lambda c: c.detail["conditions"]["ref_name"].update(include=["refs/heads/*"]),
         lambda c: c.detail["conditions"]["ref_name"]["include"].append(
             "refs/heads/dev"
@@ -235,15 +251,6 @@ def test_exact_repository_ruleset(ruleset):
         lambda c: c.node.update(id="RS_13"),
         lambda c: c.node.update(databaseId=13),
         lambda c: c.node.update(enforcement="DISABLED"),
-        lambda c: c.node.pop("bypassActors"),
-        lambda c: c.node["bypassActors"].pop("totalCount"),
-        lambda c: c.node["bypassActors"].pop("nodes"),
-        lambda c: c.node["bypassActors"].update(totalCount=False),
-        lambda c: c.node["bypassActors"].update(totalCount=1),
-        lambda c: c.node["bypassActors"].update(totalCount=1, nodes=[None]),
-        lambda c: c.node["bypassActors"].update(nodes=[None]),
-        lambda c: c.node["bypassActors"].update(pageInfo={}),
-        lambda c: c.node["bypassActors"]["pageInfo"].update(hasNextPage=True),
     ],
 )
 def test_untrusted_ruleset_evidence(ruleset, change):
@@ -284,7 +291,7 @@ def test_matching_rules_still_require_safe_controls(ruleset, change):
 def test_ruleset_recheck_and_remote_marker_rejection(ruleset):
     result = protection(ruleset.api, BRANCH, SHA)
     policy = SimpleNamespace(
-        base=BRANCH, check_name=ACCEPTANCE_JOB, actions_app_id=15368
+        version=3, base=BRANCH, check_name=ACCEPTANCE_JOB, actions_app_id=15368
     )
 
     def check(value):
@@ -297,6 +304,19 @@ def test_ruleset_recheck_and_remote_marker_rejection(ruleset):
         )
 
     assert check(result)[2] == 0
+    policy.version = 1
+    with pytest.raises(Hold, match="v3"):
+        check(result)
+    policy.version = 3
+    changed = deepcopy(result)
+    changed["required_operation"]["merge_action"] = "default"
+    with pytest.raises(Hold, match="v3"):
+        check(changed)
+    for bypass in (True, 0, None):
+        changed = deepcopy(result)
+        changed["required_operation"]["bypass_rules"] = bypass
+        with pytest.raises(Hold, match="without rule bypass"):
+            check(changed)
     with pytest.raises(Hold, match="manual review"):
         check(dict(result))
     ruleset.active.clear()
@@ -310,7 +330,7 @@ def test_stale_ruleset_ref(ruleset):
     assert exc.value.outcome == "stale"
 
 
-def test_active_strict_checks_do_not_establish_bypass_visibility(case):
+def test_active_strict_checks_alone_are_incomplete(case):
     case.api.pages.return_value = [
         dict(
             type="required_status_checks",
@@ -323,7 +343,7 @@ def test_active_strict_checks_do_not_establish_bypass_visibility(case):
             ),
         )
     ]
-    with pytest.raises(Hold, match="bypass"):
+    with pytest.raises(Hold, match="complete strict ruleset"):
         protection(case.api, BRANCH, SHA)
     case.api.request.assert_not_called()
 
@@ -366,6 +386,8 @@ def test_incomplete_or_nonempty_bypass(case, field, change):
     [
         lambda c: setattr(c.api.pages, "return_value", [{"type": "merge_queue"}]),
         lambda c: c.response.update(errors=[{}]),
+        lambda c: c.repo.pop("mergeQueue"),
+        lambda c: c.repo.update(mergeQueue=dict(id="queue")),
         lambda c: c.repo.update(databaseId=True),
         lambda c: c.repo.update(databaseId=2),
         lambda c: c.repo.update(owner={"__typename": "Organization"}),
