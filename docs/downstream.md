@@ -1,7 +1,7 @@
 # Verify ordinary pull requests
 
 Keep existing CI. Test the proposed merge against protected base cases. Inspect a report before considering any write.
-**v0.25.0 is INCOMPLETE. Live unattended merging remains unproven.**
+**v0.25.0 qualification is incomplete.** One [dispatched pilot](downstream-pilot.md#built-in-token-pilot) merged automatically. It did not test unattended event triggers or interrupted polling.
 
 ## Start with read-only verification
 
@@ -55,13 +55,15 @@ After owner approval, observe a pass and an intentional failure. Compare actual 
 If CI changes, review the new bytes and hashes before updating the policy. Never remove controls to clear a hold.
 Duplicate checks need [proof across attempts](downstream-pilot.md#built-in-token-compatibility). A newer green check alone cannot resolve a duplicate.
 
-**Keep report mode. Automatic merging is NO GO.** On personal GitHub.com repositories, version 3 can verify [one exact branch ruleset or exact classic protection](downstream-pilot.md#built-in-token-compatibility).
+**Keep report mode outside approved trials.** On personal GitHub.com repositories, version 3 can verify [one exact branch ruleset or exact classic protection](downstream-pilot.md#built-in-token-compatibility).
 Keep existing protections. A strict ruleset must qualify independently. If REST omits the merge-commit setting, the job checks `mergeCommitAllowed` through GraphQL with the same token. Missing evidence, an identity mismatch or an explicit denial blocks delivery. Version 3 targets enforcement on the individual request, not proof that nobody can bypass the rules.
 Do not activate if a required follow-up depends on a token-generated push or PR event. GitHub can suppress that event.
 
 Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. A reviewed `mode = "merge"` asserts exclusive merge ownership and compatible post-merge behavior.
 Only then may the owner set the repository Actions variable `FACTORYLIGHT_MODE=merge` to select the write job.
 Set `FACTORYLIGHT_MODE=report` to disable future merge jobs. Cancel active runs and reconcile any submitted request before changing controls.
+
+When FactoryLight PR completes, `workflow_run` gives its identified PR first use of the request budget. The controller reads current evidence again. Scheduled sweeps cover late native checks, reviews and missed events. No manual dispatch is needed for each PR.
 
 ### Recover an asynchronous merge
 
@@ -76,7 +78,7 @@ A hold observed before submission stops the write. After submission, a hold, a m
 4. If the UUID is missing or the evidence conflicts, stop and ask the owner to reconcile GitHub history. Never delete receipts or resubmit blindly.
 5. Only after confirming that no request remains pending and no merge occurred, consider a new reviewed head. Do not retry the reserved head.
 
-After an interrupted job, the repository owner must dispatch a successful manual report before restoring merge mode.
+An unresolved reservation holds that PR, not the whole repository. The summary can show `uncertain` even when the sweep succeeds. Inspect each decision. The controller can pass an interrupted merge job only after it verifies the same caller, an earlier successful run and the recovery index. If that history is missing or the caller pin changes, inspect prior writes. Start a new chain with a successful owner dispatch in report mode.
 
 ## Historical read-only installation and legacy App
 

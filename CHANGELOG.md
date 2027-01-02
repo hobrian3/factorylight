@@ -5,7 +5,7 @@ Minor versions mark engineering capabilities. Patch versions cover compatible fi
 ## v0.25.0 — Ordinary pull requests (INCOMPLETE)
 
 - Preview GitHub Actions offline with `factory onboard --repo . --github-ci --automerge`. Review existing CI hashes and supply independent cases.
-- Start with reports using `GITHUB_TOKEN`. Live unattended merging remains unproven.
+- Start with reports using `GITHUB_TOKEN`. One dispatched pilot merged automatically. Unattended operation and live recovery remain unverified.
 - See the [draft release notes](.github/releases/v0.25.0.md) for replay restrictions and pending verification.
 
 ## v0.24.0 — Independent verification and simpler local adapters

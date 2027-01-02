@@ -411,6 +411,23 @@ def test_lost_reply_follows_original_head(remote):
     assert not remote.polls and len(remote.writes) == 1
 
 
+def test_interrupted_before_index_does_not_consume_next_slot(remote, monkeypatch):
+    remote.statuses.append(dict(context=ATTEMPT))
+    remote.peers[2] = remote
+    api = actions_controller.Client(remote.context, "ghs_fixture", 901)
+    original = actions_controller.reconcile
+
+    def decide(client, n):
+        if n == 1:
+            return original(client, n)
+        return dict(pr=n, outcome="waiting")
+
+    monkeypatch.setattr(actions_controller, "reconcile", decide)
+    first, second = actions_controller.sweep(api)
+    assert first["outcome"] == "uncertain" and second["pr"] == 2
+    assert not remote.writes and not remote.journal
+
+
 def test_stop_round_on_pending(remote, monkeypatch):
     api = actions_controller.Client(remote.context, "ghs_fixture", 900)
     remote.peers[2] = remote

@@ -111,11 +111,12 @@ class Client(host_github.Client):
                 if row["context"].casefold() == name
             ]
 
-        require(
-            not reservations(),
-            "Prior attempt on this head. Reconcile manually before a new revision",
-            "uncertain",
-        )
+        if reservations():
+            record["prior_attempt"] = True
+            raise Hold(
+                "uncertain",
+                "Prior attempt on this head. Reconcile manually before a new revision",
+            )
         route = f"statuses/{head}"
         # Success refers only to recording the attempt. This is never a required check.
         data = dict(
@@ -261,10 +262,12 @@ def _submit(api, record, tree):
 
 def resume(api, n, head, origin, receipt):
     """Read-only recovery. A reservation alone never identifies an operation."""
-    rows = api.pages(f"commits/{head}/statuses")
-    pending = [r for r in rows if r["context"].casefold() == f"factorylight/async-{n}"]
     record = dict(pr=n, head=head, controller_run=origin, receipt=receipt)
     try:
+        rows = api.pages(f"commits/{head}/statuses")
+        pending = [
+            r for r in rows if r["context"].casefold() == f"factorylight/async-{n}"
+        ]
         (attempt,) = [
             r for r in rows if r["context"].casefold() == f"factorylight/attempt-{n}"
         ]
@@ -416,7 +419,7 @@ def reconcile(api, n):
     )
 
 
-def sweep(api, priority=None):
+def sweep(api, priority=None, fenced=()):
     pulls = api.pages("pulls?state=open&sort=created&direction=asc")
     ids = [d.number(pr["number"]) for pr in pulls]
     require(len(ids) == len(set(ids)), "Unstable PR list")
@@ -424,17 +427,19 @@ def sweep(api, priority=None):
         record = {}
         actions_policy.authority(api, record)
         return [result(record, "waiting", "No open PRs")]
-    # Fixed-size rounds, independent of the growing queue length. Reserve the
-    # first slot for recovery even under a continuous stream of completions.
+    # Give the completed verification first use of the request budget.
+    # Rotate the remaining slots for late checks, approvals and missed events.
     start = ((api.context.sequence - 1) % 1100) % len(ids)
     order = ids[start:] + ids[:start]
     if priority in order[1:]:
         order.remove(priority)
-        order.insert(1, priority)
+        order.insert(0, priority)
     rows = []
-    for n in order[:5]:
+    for n in [n for n in order if n not in fenced][:5]:
         row = reconcile(api, n)
         rows.append(row)
+        if row.get("prior_attempt"):
+            continue
         if "receipt" in row or row["outcome"] in ("merged", "external", "uncertain"):
             break
     return rows
@@ -492,13 +497,23 @@ def recovery(api, event):
             continue
         branch = c.ref.removeprefix("refs/heads/")
         require(
-            run["conclusion"] == "success"
-            and run["head_branch"] == branch
+            run["head_branch"] == branch
             and run["event"] in ("workflow_run", "workflow_dispatch", "schedule")
-            and [j["name"] for j in jobs if j["conclusion"] == "success"]
-            in (["merge"], ["report"])
             and d.content(api, RECONCILE, d.sha(run["head_sha"]))
             == render_actions(c.pin, branch)[RECONCILE],
+            reason,
+        )
+        # A PUT requires both durable fences. Walk past an interrupted merge
+        # to a successful predecessor, then read the journal before any sweep.
+        interrupted = ("cancelled", "failure", "timed_out")
+        if run["conclusion"] in interrupted and any(
+            j["name"] == "merge" and j["conclusion"] in interrupted for j in jobs
+        ):
+            continue
+        require(
+            run["conclusion"] == "success"
+            and [j["name"] for j in jobs if j["conclusion"] == "success"]
+            in (["merge"], ["report"]),
             reason,
         )
         return
@@ -586,17 +601,17 @@ def main():
             )
             stage = "attempt history"
             rows = recover_operations(api)
-            if not rows:
+            if not any(row["outcome"] == "merged" for row in rows):
                 stage = "open pull request evidence"
-                rows = sweep(api, priority)
+                rows.extend(sweep(api, priority, {row["pr"] for row in rows}))
         if resetting:
             # PR-level stale decisions can precede any protected control reads.
             # Require independent current authority even for an empty sweep.
             stage = "protected repository and policy evidence"
             actions_policy.authority(api, {})
             recovered = all(
-                row["outcome"] not in ("blocked", "uncertain")
-                and not row.get("uuid")
+                row["outcome"] != "blocked"
+                and (row["outcome"] != "uncertain" or "pr" in row)
                 and not row.get("transient")
                 for row in rows
             )
@@ -634,8 +649,7 @@ def main():
     return int(
         not recovered
         or any(
-            row["outcome"] == "uncertain"
-            or ("pr" not in row and row["outcome"] == "blocked")
+            "pr" not in row and row["outcome"] in ("blocked", "uncertain")
             for row in rows
         )
     )

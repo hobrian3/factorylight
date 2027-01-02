@@ -63,7 +63,8 @@ def test_growth_and_peer_invalidation(monkeypatch):
         if len(queue) < 1099:
             queue.append(dict(number=len(queue) + 1))
         controller.sweep(api, queue[-1]["number"])
-    assert seen[::5].count(1) >= 2 and 1099 in seen[::5]
+    assert seen[0] == 10 and seen[5] == 11
+    assert seen[1::5].count(1) >= 2 and 1098 in seen[1::5] and 1099 in seen[::5]
     monkeypatch.setattr(controller, "reconcile", lambda api, n: dict(outcome="merged"))
     assert len(controller.sweep(api)) == 1
 
@@ -73,6 +74,8 @@ def test_growth_and_peer_invalidation(monkeypatch):
     [
         "schedule",
         "workflow_run",
+        "lost_reply",
+        "interrupted",
         "workflow_dispatch",
         "other_dispatcher",
         "dispatch_quota",
@@ -118,6 +121,45 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
         path=VERIFY,
         repository={"id": 12 if case == "spoof" else 73, "full_name": c.repo},
     )
+    delivery = case in ("lost_reply", "interrupted")
+    if delivery:
+        # A different PR lost the response after recording its reservation.
+        server.peers = {2: server, 1: server}
+        old_head = "d" * 40
+        server.routes[f"commits/{old_head}/statuses"] = []
+        server.journal.append(
+            dict(
+                context="factorylight/request-898",
+                creator=dict(id=41898282),
+                state="success",
+                description=f"reserved 2 {old_head} 77",
+            )
+        )
+        # The interrupted poll owns no reservation. Only the original PUT does.
+        runs = []
+        for index, conclusion in enumerate(
+            ("success", "cancelled" if case == "interrupted" else "success"), 1
+        ):
+            origin = 897 + index
+            runs.append(
+                dict(
+                    id=origin,
+                    run_number=index,
+                    status="completed",
+                    run_attempt=1,
+                    head_sha=BASE,
+                    head_branch="main",
+                    event="schedule",
+                    conclusion=conclusion,
+                )
+            )
+            server.routes[f"actions/runs/{origin}/attempts/1/jobs"] = dict(
+                total_count=1, jobs=[dict(name="merge", conclusion=conclusion)]
+            )
+        server.routes["actions/runs/900"]["run_number"] = 3
+        server.routes["actions/workflows/factorylight-reconcile.yml/runs"] = dict(
+            workflow_runs=runs
+        )
     env = dict(
         GITHUB_REPOSITORY=c.repo,
         GITHUB_REF=c.ref,
@@ -141,17 +183,19 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
         FACTORYLIGHT_JOB_TOKEN="" if case == "missing_token" else "ghs_fixture",
         GH_TOKEN="ghs_no_fallback",
     )
+    if delivery:
+        env.update(GITHUB_JOB="merge", FACTORYLIGHT_MODE="merge", GITHUB_RUN_NUMBER="3")
     for k, v in env.items():
         monkeypatch.setenv(k, v)
 
-    def send(*args):
+    def send(*args, **kwargs):
         if case == "denied":
             raise host_github.AccessDenied("private diagnostic")
         if case == "quota" or (
             case == "dispatch_quota" and args[2].endswith("/actions/runs/900")
         ):
             raise host_github.Error("private diagnostic", 30)
-        return server.send(*args)
+        return server.send(*args, **kwargs)
 
     monkeypatch.setattr(controller.Client, "_send", staticmethod(send))
     monkeypatch.setattr(actions_rules, "protection", lambda *args: server.rule)
@@ -162,6 +206,14 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
     code = downstream.main()
     raw = capsys.readouterr().out
     report = summary.read_text()
+    if delivery:
+        rows = json.loads(raw)
+        assert [(r.get("pr"), r["outcome"]) for r in rows] == [
+            (2, "uncertain"),
+            (1, "merged"),
+        ], raw
+        assert code == 0 and len(server.writes) == 1
+        return
     assert not server.statuses and not server.writes
     assert "ghs_" not in raw + report and "private diagnostic" not in raw + report
     row = json.loads(raw)[0]

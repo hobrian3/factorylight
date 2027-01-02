@@ -1,6 +1,6 @@
 # Qualify downstream verification and merging on GitHub
 
-**Qualification blocked. No live cases or approvals recorded in this plan.**
+**Partial qualification.** The recorded trial grants no authority for another operation.
 For ordinary read-only PR CI, use [the downstream guide](downstream.md).
 This separate pilot qualifies remote enforcement, controller permissions and recovery.
 Publication of v0.21.2 does not establish those results.
@@ -14,9 +14,19 @@ not just the local decision logic.
 
 ## Built-in token pilot
 
-**v0.25.0 is incomplete. NO GO for merging. Keep report mode.** The [first probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection.
+**Keep report mode outside approved trials.** The [first probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection.
 [Pilot A on protected `main`](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53262705773) tested isolated controls. REST hid bypass actors. GraphQL returned `totalCount`/`nodeCount` of `0/0` without bypass and `1/1` with bypass. Both had `hasNextPage: false`.
 The probe failed because the actor entry did not match the expected shape. These controls do not prove live merging on `main`.
+
+### Live evidence at `ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3`
+
+- [Pilot A report](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53276618426) found [#16](https://github.com/hobrian3/factorylight-pilot-a/pull/16) eligible. The operator authorized a temporary window and dispatched [run 10](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53277270259). No PR enrollment or manual merge occurred.
+- The protected job used `GITHUB_TOKEN`. Its log and head status recorded UUID `fadd1a39-d337-4956-aca6-f5f05bcca97d`. GitHub attributed [the landing](https://github.com/hobrian3/factorylight-pilot-a/commit/b1515eadb97c1f415ab14aaa56ec1a813e306767) to `github-actions[bot]`.
+- The ordered parents matched base `b4a6a15f227312bbedb32ca7929521931184dced` and head `ffc9712c1a3d7433a87d16d150e9827a84ce91b1`. The tree matched `a3d44221bc5418632c87303d3842afe9319198f8`. The operator switch returned to `report`.
+- [#14](https://github.com/hobrian3/factorylight-pilot-a/pull/14) passed native CI but [failed acceptance](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53273863477). [Run 9](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53277118184) rejected stale controls including #13. The controller did not submit a stale request to GitHub.
+- [Pilot B #3](https://github.com/hobrian3/factorylight-pilot-b/pull/3) had two green checks and `REVIEW_REQUIRED`. This blocked setup, not a live controller attempt.
+
+No required post-merge workflow existed on A. No run appeared for the landing. This does not qualify repositories that depend on push events. Server rejection of a stale submission, event-triggered delivery and live interruption recovery remain unverified.
 
 Obtain separate approval for every remote action in a disposable personal GitHub.com repository.
 Record the original settings, branches, caller revisions, checks and recovery owner. Begin with [version 3 reports](downstream.md#report-with-the-built-in-token).
@@ -42,7 +52,7 @@ The current attempt must still pass the exact workflow, job and verification mar
 
 Check that the report job cannot write. Confirm that a token merge will not suppress required follow-up automation.
 Use only the [protected policy and repository switch](downstream.md#report-with-the-built-in-token) for an approved merge trial.
-For the proposed direct `merge-async` path, verify that GitHub enforces the rules with `bypass_rules: false`. Do not infer enforcement from the payload.
+For the direct `merge-async` path, verify that GitHub enforces the rules with `bypass_rules: false`. Do not infer enforcement from the payload.
 Test [recovery](downstream.md#recover-an-asynchronous-merge) from a pending UUID in the head commit statuses, including after PR closure. Verify the landed head, parents, tree and base branch.
 Test lost replies, missing UUIDs and interrupted polling. Require no blind resubmission. Require external attribution without merge credit for submission responses `200` and `409`.
 Test a hold before submission separately from a late hold. Neither a late hold nor job cancellation can recall a submitted request.
