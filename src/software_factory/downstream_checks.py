@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from .downstream_policy import Hold, Policy
 from .downstream_proof import (
+    _check_url,
     _job_id,
     _listed_run,
     _number,
@@ -177,7 +178,7 @@ def _reviews(pr, result, rows, count, get):
             raise Hold("blocked", "Unknown pull request review state")
     decision = result["reviewDecision"]
     if requested or decision == "CHANGES_REQUESTED":
-        raise Hold("human_review", "Resolve requested changes before merge", "author")
+        raise Hold("human_review", "Resolve requested changes before merge")
     if decision is None and count == 0:
         return
     users = approved_users(rows, {"head": head}, pr)
@@ -287,19 +288,19 @@ def _native_run(get, pages, pr, check, path, workflow_id, history):
     suite = _number(check["check_suite"]["id"], "native check suite")
     listed = _listed_run(pages, suite, history)
     if _number(listed["check_suite_id"], "native suite") != suite:
-        raise Hold("blocked", "Require one native run per check suite", "native_ci")
+        raise Hold("blocked", "Require one native run per check suite")
     _success(listed, "native workflow run")
     run_id = _number(listed["id"], "native run ID")
     attempt = _number(listed["run_attempt"], "native run attempt")
     route = f"actions/runs/{run_id}"
     jobs = pages(f"{route}/attempts/{attempt}/jobs", "jobs")
     repo = pr["base"]["repo"]["full_name"]
-    url = f"https://api.github.com/repos/{repo}/check-runs/{check['id']}"
+    url = _check_url(repo, check["id"])
     matches = [
         j for j in jobs if j["name"] == check["name"] or j["check_run_url"] == url
     ]
     if len(matches) != 1:
-        raise Hold("blocked", "Require one matching native job", "native_ci")
+        raise Hold("blocked", "Require one matching native job")
     job = matches[0]
     if (
         job["name"] != check["name"]
@@ -308,7 +309,7 @@ def _native_run(get, pages, pr, check, path, workflow_id, history):
         or _number(job["run_attempt"], "native job attempt") != attempt
         or job["head_sha"] != pr["head"]["sha"]
     ):
-        raise Hold("blocked", "Check native job identity", "native_ci")
+        raise Hold("blocked", "Check native job identity")
     _success(job, "native job")
     # Read the current run last so a rerun cannot reuse an older successful job.
     run = get(route)
@@ -320,7 +321,7 @@ def _native_run(get, pages, pr, check, path, workflow_id, history):
         or run["path"] != path
         or run["event"] != "pull_request"
     ):
-        raise Hold("blocked", "Check current native workflow and attempt", "native_ci")
+        raise Hold("blocked", "Check current native workflow and attempt")
     _success(run, "native workflow run")
     _verify_pull_request(run, pr)
     _verify_listing(listed, run, pr)
@@ -365,9 +366,7 @@ def branch_controls(get, pages, policy, base, branch_rule):
         if digest(active) != protection["active_rules_digest"]:
             raise Hold("stale", "Effective rules changed during assessment")
     elif active != []:
-        raise Hold(
-            "blocked", "Rulesets and merge queues require manual review", "queue"
-        )
+        raise Hold("blocked", "Rulesets and merge queues require manual review")
     bindings = _bindings(protection, policy)
     settings = protection["required_pull_request_reviews"]
     count = _review_count(settings)
@@ -411,22 +410,12 @@ def protected_checks(
             )
         except (KeyError, TypeError, AttributeError, IndexError) as exc:
             if evidence is not None:
-                raise Hold(
-                    "blocked", "Missing protection evidence", "protection_drift"
-                ) from exc
-            raise
-        except Hold as exc:
-            if evidence is not None:
-                raise Hold(exc.outcome, exc.reason, "protection_drift") from exc
+                raise Hold("blocked", "Missing protection evidence") from exc
             raise
         if evidence is not None and evidence["protection"] != digest(
             [protection, rule_id]
         ):
-            raise Hold(
-                "stale",
-                "Branch protection changed during assessment",
-                "protection_drift",
-            )
+            raise Hold("stale", "Branch protection changed during assessment")
         settings = protection["required_pull_request_reviews"]
         decision = review(number)
         rows = pages(f"pulls/{number}/reviews")
@@ -449,9 +438,7 @@ def protected_checks(
                 raise Hold("blocked", "Missing required check identity")
         if policy.version == 3:
             if evidence is None:
-                raise Hold(
-                    "blocked", "Missing Actions workflow identities", "native_ci"
-                )
+                raise Hold("blocked", "Missing Actions workflow identities")
             evidence["native_runs"] = {}
             for name, app in bindings.items():
                 if name == policy.check_name or app != policy.actions_app_id:

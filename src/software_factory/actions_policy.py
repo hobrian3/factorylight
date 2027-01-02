@@ -13,7 +13,7 @@ from .downstream_onboard import (
     POLICY,
     RECONCILE,
     VERIFY,
-    _reviewed_workflow,
+    competing_actions,
     profile_error,
     render_actions,
 )
@@ -79,7 +79,6 @@ def scope(policy, paths, lines):
         and len(paths) <= lines <= policy.max_changed_lines,
         "Review file and changed line limits",
         "human_review",
-        "scope",
     )
     for path in paths:
         downstream_policy._ordinary(policy, path)
@@ -108,7 +107,6 @@ def scope(policy, paths, lines):
             ),
             "Require explicitly approved low-risk source or documentation",
             "human_review",
-            "scope",
         )
 
 
@@ -117,7 +115,6 @@ def _controls(api, base, policy, raw, reconcile):
     require(
         downstream.content(api, VERIFY, base) == expected,
         "Restore the pinned verifier caller",
-        code="controls",
     )
     files = {POLICY: raw, VERIFY: expected, RECONCILE: reconcile}
     tree = downstream_policy._tree(api.get, base)
@@ -130,14 +127,13 @@ def _controls(api, base, policy, raw, reconcile):
     require(
         workflows == {VERIFY, RECONCILE, *policy.native_workflows},
         "Remove competing or unreviewed workflows",
-        code="ownership",
     )
-    for path in policy.native_workflows:
+    for path, expected_digest in policy.native_workflows.items():
         data = downstream.content(api, path, base)
         require(
-            _reviewed_workflow(path, data, policy.native_workflows),
-            "Review native CI bytes and competing merge authority",
-            code="ownership",
+            hashlib.sha256(data).hexdigest() == expected_digest
+            and not competing_actions(data),
+            "Review native CI bytes and competing merge or check authority",
         )
         files[path] = data
 
@@ -148,7 +144,6 @@ def _controls(api, base, policy, raw, reconcile):
     require(
         profile_error(acceptance) is None,
         "Check independent data profile and cases",
-        code="acceptance",
     )
     check_controls(tree, files)
     for path in policy.auto_paths:
@@ -156,7 +151,6 @@ def _controls(api, base, policy, raw, reconcile):
         require(
             tree.get(path, ())[:2] == ("blob", "100644"),
             "Approve existing regular files only",
-            code="scope",
         )
     trusted = {
         path: value for path, value in tree.items() if path.startswith(".factory/")
@@ -179,7 +173,6 @@ def _native_ids(api, policy, bindings):
         and contexts == policy.native_checks.keys()
         and paths <= policy.native_workflows.keys(),
         "Map every required native Actions context to a reviewed workflow",
-        code="native_ci",
     )
     ids = {}
     for path in sorted(paths):
@@ -191,7 +184,6 @@ def _native_ids(api, policy, bindings):
             and identity != policy.workflow_id
             and identity not in ids.values(),
             "Check active native workflow identities",
-            code="native_ci",
         )
         ids[path] = identity
     return ids

@@ -226,46 +226,44 @@ def test_access_denial_does_not_signal_quota(client, api, status):
     with pytest.raises(host.AccessDenied) as exc:
         client.get("")
     assert TOKEN not in str(exc.value)
-    assert exc.value.retry_after is None
 
 
 @pytest.mark.parametrize(
-    "response,delay",
+    "response",
     [
-        (Response({}, 429), 60),
-        (Response({}, 403, **{"Retry-After": "17"}), 17),
-        (Response({}, 403, **{"X-RateLimit-Remaining": "0"}), 60),
-        (Response({"message": "You have exceeded a secondary rate limit."}, 403), 60),
-        (Response({"message": "API rate limit exceeded"}, 403), 60),
-        (Response({"message": "Triggered an abuse detection mechanism."}, 403), 60),
+        Response({}, 429),
+        Response({}, 403, **{"Retry-After": "17"}),
+        Response({}, 403, **{"X-RateLimit-Remaining": "0"}),
+        Response({"message": "You have exceeded a secondary rate limit."}, 403),
+        Response({"message": "API rate limit exceeded"}, 403),
+        Response({"message": "Triggered an abuse detection mechanism."}, 403),
     ],
 )
-def test_quota_and_secondary_limit_backoff(client, api, response, delay):
+def test_quota_and_secondary_limit_detection(client, api, response):
     api.responses.append(response)
-    with pytest.raises(host.Error) as exc:
+    with pytest.raises(host.Error, match="rate limited") as exc:
         client.get("")
-    assert exc.value.retry_after == delay
+    assert not isinstance(exc.value, host.AccessDenied)
 
 
-def test_budget_and_no_retry_or_redirect(client, api, monkeypatch):
-    monkeypatch.setattr(host.time, "time", lambda: 1000)
-    for response, delay in [
-        (Response(TOKEN, 307, Location="https://elsewhere.invalid"), None),
-        (Response(TOKEN, 429, **{"Retry-After": "14"}), 14),
+def test_budget_and_no_retry_or_redirect(client, api):
+    for response, message in [
+        (Response(TOKEN, 307, Location="https://elsewhere.invalid"), "request failed"),
+        (Response(TOKEN, 429, **{"Retry-After": "14"}), "rate limited"),
         (
             Response(
                 TOKEN,
                 403,
                 **{"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1020"},
             ),
-            20,
+            "rate limited",
         ),
-        (Response(TimeoutError(TOKEN)), None),
+        (Response(TimeoutError(TOKEN)), "transport or response failure"),
     ]:
         api.responses.append(response)
-        with pytest.raises(host.Error) as exc:
+        with pytest.raises(host.Error, match=message) as exc:
             client.get("")
-        assert TOKEN not in str(exc.value) and exc.value.retry_after == delay
+        assert TOKEN not in str(exc.value)
     client.calls = 400
     with pytest.raises(host.Error):
         client.get("")

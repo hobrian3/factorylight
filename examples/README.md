@@ -7,6 +7,7 @@ Use the scripted paths below without model credentials.
 
 | To learn how to… | Try | Look for |
 | --- | --- | --- |
+| Prepare cases for [ordinary PR automation](../docs/downstream.md) | [Integer processor](downstream/docs/guides/double.md) | A local failure against frozen JSON cases, not a hosted result |
 | Catch a wrong implementation | [Events](events/README.md) | Two failed cases, then a repair and matching replay |
 | Prove a fix preserves another rule | [Span export](spans/README.md) | A passing control regresses on the first attempt |
 | Check browser behavior and appearance | [Annotations](../docs/reference.md#browser-checks) | Selection and saved notes survive a refresh |

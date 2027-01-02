@@ -14,11 +14,11 @@ ACCEPTANCE_JOB = "verify / FactoryLight acceptance"
 
 
 class Hold(Exception):
-    def __init__(self, outcome, reason, code=None):
+    def __init__(self, outcome, reason, owner=None):
         super().__init__(reason)
         self.outcome = outcome
         self.reason = reason
-        self.code = code or ("pending" if outcome == "waiting" else outcome)
+        self.owner = owner
 
 
 def _number(value, field: str) -> int:
@@ -126,6 +126,10 @@ def current_checks(pages, pr, checks, history):
     ]
 
 
+def _check_url(repo, check_id):
+    return f"https://api.github.com/repos/{repo}/check-runs/{check_id}"
+
+
 def current_check(pages, pr, checks, history=None):
     """Only discard checks proven to belong to earlier attempts of this same run."""
     suite = _number(checks[0]["check_suite"]["id"], "check suite ID")
@@ -134,7 +138,7 @@ def current_check(pages, pr, checks, history=None):
     by_url = {}
     for check in checks:
         check_id = _number(check["id"], "check ID")
-        url = f"https://api.github.com/repos/{repo}/check-runs/{check_id}"
+        url = _check_url(repo, check_id)
         if url in by_url or _number(check["check_suite"]["id"], "suite ID") != suite:
             raise Hold("blocked", "Resolve duplicate or competing required checks")
         by_url[url] = check
@@ -228,8 +232,7 @@ def verify_proof(
             job["name"] != ACCEPTANCE_JOB
             or check["name"] != ACCEPTANCE_JOB
             or _number(job["run_id"], "job run ID") != run_id
-            or job["check_run_url"]
-            != f"https://api.github.com/repos/{repo}/check-runs/{check_id}"
+            or job["check_run_url"] != _check_url(repo, check_id)
         ):
             raise Hold("blocked", "Acceptance job does not identify the required check")
         if (

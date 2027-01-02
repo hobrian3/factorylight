@@ -166,9 +166,7 @@ Resolve referenced fixture paths relative to the profile directory.
 Provision every referenced image and application dependency before verification.
 Commands-only external profiles provide development feedback, not independent functional acceptance.
 A reviewer must approve the specification, cases, boundaries and regression cases separately.
-For ordinary PR CI, commit a separate approved data-only `.factory/ci.toml` and JSON fixture.
-That restricted CI format is not a substitute for the full local profile.
-Follow [ordinary PR verification](downstream.md), not the controller pilot, for that next step.
+Ordinary PR verification uses a separate data-only `.factory/ci.toml` and approved JSON cases, not the full local profile.
 
 ## Match the repository to supported checks
 
@@ -200,7 +198,7 @@ Follow [ordinary PR verification](downstream.md), not the controller pilot, for 
 | Issue delivery policy and approvals | Operator, private mode-0600 policy outside target | No policy or approval edits |
 | `~/.config/software-factory/github.toml` and checkout-scoped GitHub approvals | Operator, private settings and approvals | No authority from labels or agent responses alone |
 | Run history, receipts and SQLite state | Operator, external `FACTORY_HOME` | Preserve for inspection and recovery |
-| App key and environment restrictions | Repository owner, restricted GitHub environment | Never pass to PR verification or candidate code |
+| Legacy `--controller` App key and environment restrictions | Repository owner, restricted GitHub environment | Never pass to PR verification or candidate code |
 
 Keep independent state homes from controlling the same target writer.
 Do not delete receipts or loosen checks to clear a hold.
@@ -213,8 +211,7 @@ For rollback, stop workers and preserve evidence before you restore reviewed con
 
 Use the [eight automation levels](github-delivery.md#choose-an-automation-level)
 to choose the minimum authority for your goal.
-Start with local verification or read-only PR CI.
-The [GitHub qualification pilot](downstream-pilot.md) remains blocked on protection evidence. Keep automatic merging off.
+Start with local verification or read-only PR CI. Keep automatic merging off.
 No example in this guide authorizes an external write or a paid model call.
 
 ## Finish or roll back the pilot

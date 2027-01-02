@@ -1,6 +1,6 @@
 # Ordinary downstream pull requests
 
-Proposed for v0.21.0. The v0.21.1 self-adoption plan adds no merge authority.
+This v0.21.0 proposal describes the legacy App (`--controller`), not [built-in token reconciliation](008-actions-delivery.md). The v0.21.1 self-adoption plan adds no merge authority.
 Adoption needs separate owner approval and live qualification.
 
 ## Problem and justification

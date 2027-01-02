@@ -164,8 +164,30 @@ def test_actions_native_size_matches_controller(repo, onboard):
     onboard(*ARGS, "--write")
 
 
+def test_actions_rejects_oversized_acceptance_with_actual_limit(repo, onboard):
+    profile = repo / ".factory/ci.toml"
+    profile.parent.mkdir()
+    profile.write_bytes(b" ".ljust(4_000_001))
+    assert "65536" in onboard(*ARGS, "--check", code=2)
+
+
+def test_actions_invalid_starter_inventory(repo, onboard):
+    native = repo / ".github/workflows/not supported.yml"
+    native.parent.mkdir(parents=True)
+    native.write_text("name: CI\n")
+    assert "starter policy" in onboard(*ARGS, "--write", code=2)
+    assert not (repo / POLICY).exists() and not (repo / VERIFY).exists()
+
+
+@pytest.mark.parametrize("base", ["release/.hidden", "release.lock/v1", "a//b", "a."])
+def test_actions_invalid_base(repo, onboard, base):
+    onboard(*ARGS, "--base", base, "--write", code=2)
+    assert not (repo / POLICY).exists() and not (repo / VERIFY).exists()
+
+
 def test_actions_preview_and_install(repo, onboard):
     preview = json.loads(onboard(*ARGS))
+    assert "environment_protection" not in preview["remote"]
     assert set(preview["remote"].values()) == {"unknown (offline)"}
     assert ".factory/ci.toml" in preview["next_step"]
     for path in (VERIFY, RECONCILE, POLICY):

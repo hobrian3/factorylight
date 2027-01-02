@@ -30,8 +30,8 @@ Keep the legacy App procedure separate. Do not substitute a personal token, gran
 
 ## Dependencies
 
-The installed release supplies the reviewed revision. `actions_policy` checks protected controls. `actions_rules` checks the effective ruleset or classic protection.
-`actions_controller` uses the job token. Verification uses the pinned reusable workflow.
+`--automerge` uses the packaged release pin or an explicit reviewed upstream commit. `actions_policy` checks protected controls. `actions_rules` checks the effective ruleset or classic protection.
+`actions_controller` uses `GITHUB_TOKEN`. Verification uses the pinned reusable workflow.
 
 ## Invariants
 
@@ -44,7 +44,7 @@ The installed release supplies the reviewed revision. `actions_policy` checks pr
 
 ## Verification
 
-The [pilot](../downstream-pilot.md#built-in-token-pilot) must test the actual job token, stale evidence, denial and recovery. Local fixtures cannot prove GitHub enforcement.
+The [pilot](../downstream-pilot.md#built-in-token-pilot) recorded one operator-dispatched merge and a hold on stale evidence. Event-triggered delivery, server rejection of stale requests and interrupted polling still need live verification.
 
 ## Compatibility and rollback
 

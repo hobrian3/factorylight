@@ -132,6 +132,7 @@ def held(case, outcome="blocked"):
         case.run()
     assert error.value.outcome == outcome
     assert error.value.reason
+    return error.value
 
 
 @pytest.mark.parametrize(
@@ -316,7 +317,7 @@ def test_explicit_review_setting_required(case):
 
 def test_even_zero_reviews_respects_requested_changes(case):
     case.review["reviewDecision"] = "CHANGES_REQUESTED"
-    held(case, "human_review")
+    assert held(case, "human_review").owner is None
     case.review["reviewDecision"] = None
     case.rows.append({**_APPROVAL, "state": "CHANGES_REQUESTED"})
     held(case, "human_review")
@@ -326,7 +327,7 @@ def test_even_zero_reviews_respects_requested_changes(case):
 
 def test_review_revision_and_threads(case):
     case.review["reviewThreads"]["nodes"].append({"isResolved": False})
-    held(case, "human_review")
+    assert held(case, "human_review").owner == "reviewer"
     case.review["reviewThreads"]["pageInfo"]["hasNextPage"] = True
     held(case)
     case.review["baseRefOid"] = "f" * 40
@@ -341,7 +342,7 @@ def test_distinct_current_humans_and_aggregate_decision(case):
     case.rows.append({**_APPROVAL, "user": {"id": 15, "type": "User", "login": "bob"}})
     assert case.run()["run_id"] == 501
     case.review["reviewDecision"] = "REVIEW_REQUIRED"
-    held(case, "waiting")
+    assert held(case, "waiting").owner == "reviewer"
     case.review["reviewDecision"] = "APPROVED"
     case.rows.append({**_APPROVAL, "state": "DISMISSED"})
     held(case, "waiting")

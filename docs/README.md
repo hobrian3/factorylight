@@ -8,7 +8,7 @@ Choose one path. None requires a model account, issue policy, worker or GitHub A
 
 | Your starting point | Read this guide | First result |
 | --- | --- | --- |
-| Ordinary pull requests (v0.25.0 incomplete) | [Preview GitHub Actions](downstream.md#start-with-read-only-verification) | Review the proposed callers and local CI hashes before [report qualification](downstream-pilot.md#built-in-token-pilot) |
+| Ordinary pull requests (v0.25.0 candidate) | [Preview GitHub Actions](downstream.md#start-with-read-only-verification) | Review both callers and local CI hashes. Keep `GITHUB_TOKEN` automation in report mode. |
 | Disposable shipping example | [Create a sample](getting-started.md) | Catch a missing fee at `$49.99`, correct it and replay the failure offline |
 | Existing repository | [Check one local rule](onboarding.md) | Compare project tests and [independent acceptance](onboarding.md#keep-independent-acceptance-separate) for the same edits |
 
@@ -42,7 +42,7 @@ For other environments:
 
 These advanced guides are optional. Review [credentials and permissions](github-delivery.md#choose-an-automation-level) before enabling automation.
 Issue delivery uses a private policy. Choose at most one merge owner per repository.
-[Built-in Actions](downstream-pilot.md#built-in-token-pilot) starts in report mode. The [legacy App controller](downstream-pilot.md#add-the-controller-in-report-mode) has a separate procedure.
+The [legacy App controller](downstream-pilot.md#add-the-controller-in-report-mode) uses `--controller`, not `--automerge`.
 
 | I want to… | Authoritative guide | What to inspect |
 | --- | --- | --- |

@@ -3,10 +3,7 @@
 **Partial qualification.** The recorded trial grants no authority for another operation.
 For ordinary read-only PR CI, use [the downstream guide](downstream.md).
 This separate pilot qualifies remote enforcement, controller permissions and recovery.
-Publication of v0.21.2 does not establish those results.
-A previously recorded lookup for `hobrian3/software-factory-pilot` returned HTTP 404.
-That historical response does not distinguish a missing repository from restricted access.
-Ask the owner to confirm its identity, access and disposable status. Do not create it or assume permission.
+Ask the owner to confirm the repository identity, access and disposable status.
 Obtain separate approval before substituting any repository. Do not
 use FactoryLight itself, a production repository or a repository with deployments.
 Use synthetic changes and no live models. The pilot tests GitHub enforcement,
@@ -14,9 +11,7 @@ not just the local decision logic.
 
 ## Built-in token pilot
 
-**Keep report mode outside approved trials.** The [first probe](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection.
-[Pilot A on protected `main`](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53262705773) tested isolated controls. REST hid bypass actors. GraphQL returned `totalCount`/`nodeCount` of `0/0` without bypass and `1/1` with bypass. Both had `hasNextPage: false`.
-The probe failed because the actor entry did not match the expected shape. These controls do not prove live merging on `main`.
+**Keep report mode outside approved trials.** Pilot A's [job token](https://github.com/hobrian3/factorylight-pilot-a/actions/runs/53196071083) could not read classic protection. The trial retained it and added an exact branch ruleset.
 
 ### Live evidence at `ed6d53290c2056a6e6fdadaf172d3b7ac3ffefc3`
 

@@ -25,7 +25,6 @@ export FACTORY_HOME="$lab/state"
 
 The new target contains the reviewed `.factory/ci.toml`, JSON cases and processor.
 Review their contents before continuing. Never use these expected results for a different application.
-The [ordinary PR guide](../../../../docs/downstream.md) uses this same target for offline workflow generation.
 A local commit is not a hosted approval or protected-base qualification.
 
 | Case in `.factory/cases.json` | Name | Input | Expected |
@@ -34,7 +33,7 @@ A local commit is not a hosted approval or protected-base qualification.
 | 2 | `zero` | `0` | `0` |
 | 3 | `negative` | `-2` | `-4` |
 
-FactoryLight 0.20.0 `verify` accepts only `input` and `expected` in each case.
+Use only `input` and `expected` in each JSON case.
 The names identify the rows here, not fields in the JSON report.
 
 Start at the trusted base commit with FactoryLight installed and Docker available on Linux amd64.
@@ -55,7 +54,7 @@ Restore `value * 2` and repeat the check. Expect exit zero and three passing cas
 Never replace the saved checks with files from the proposed change.
 If Docker or the image is unavailable, restore the approved prerequisites and repeat the original check.
 Do not change the expected cases to clear a failure.
-For local caller preview and generation, continue with the [ordinary PR guide](../../../../docs/downstream.md#start-with-read-only-verification).
+For offline workflow generation, follow the [ordinary PR tutorial](../../../../docs/downstream.md#start-with-read-only-verification). Keep this target's integer cases instead of the shipping example.
 No hosted pass, failure or correction is established by these local checks.
 
 ## Keep evidence or clean up

@@ -28,20 +28,11 @@ An independent case at `$49.99` catches the missing `$5` fee.
 
 ## Check pull requests
 
-**v0.25.0 is incomplete. Automatic merging is off by default.** Keep report mode. A [dispatched pilot](docs/downstream-pilot.md#built-in-token-pilot) confirmed one asynchronous merge, not unattended operation or live recovery.
-Version 3 targets [direct merge requests without bypass](docs/downstream.md#recover-an-asynchronous-merge). A hold cannot cancel a submitted request.
-With a matching release installation, start at the Git root:
+[Preview ordinary PR automation](docs/downstream.md#start-with-read-only-verification) offline. Keep existing CI and review the proposed workflows before you add them.
+GitHub Actions uses its built-in `GITHUB_TOKEN` for reports. You need no separate App, worker or model account. Actions usage can incur costs.
 
-```sh
-factory onboard --repo . --github-ci --automerge
-# Review the pin, both callers, CI hashes and inferred check names.
-factory onboard --repo . --github-ci --automerge --write
-# Supply the independent acceptance profile and JSON cases.
-factory onboard --repo . --github-ci --automerge --check
-```
-
-[Onboarding](docs/downstream.md#start-with-read-only-verification) works offline without a GitHub login or remote. It preserves existing CI. A local pass leaves GitHub settings unknown.
-GitHub Actions uses the built-in token for reports. Actions usage can incur costs.
+**Automatic merging is off by default**, even with `--automerge`. Keep the unpublished v0.25.0 candidate in report mode outside approved trials.
+One [operator-dispatched pilot](docs/downstream-pilot.md#built-in-token-pilot) merged a PR. Unattended operation and live recovery remain unverified.
 
 <a id="run-the-demo"></a>
 

@@ -66,9 +66,9 @@ def test_controller_idempotent_and_custom_policy(repo, ci):
     profile(repo)
     args = (*CONFIRM, "--controller", "--base", "release/v1")
     expected = render(PIN, "release/v1")
-    assert json.loads(ci(*args))["preview"] == {
-        p: data.decode() for p, data in expected.items()
-    }
+    report = json.loads(ci(*args))
+    assert report["remote"]["environment_protection"] == "unknown (offline)"
+    assert report["preview"] == {p: data.decode() for p, data in expected.items()}
     ci(*args, "--write")
     for path, data in expected.items():
         assert (repo / path).read_bytes() == data

@@ -194,7 +194,7 @@ def test_installed_job_boundary(tmp_path, monkeypatch, capsys, case):
         if case == "quota" or (
             case == "dispatch_quota" and args[2].endswith("/actions/runs/900")
         ):
-            raise host_github.Error("private diagnostic", 30)
+            raise host_github.Error("private diagnostic")
         return server.send(*args, **kwargs)
 
     monkeypatch.setattr(controller.Client, "_send", staticmethod(send))

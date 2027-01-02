@@ -11,6 +11,7 @@ import tomllib
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from .downstream_policy import Policy
 from .release_pin import default_pin
 from .workspace import git, revision
 
@@ -133,32 +134,16 @@ def _actions_job(mode: str) -> str:
 """
 
 
-def _validate_pin(pin: str):
-    if not re.fullmatch(r"[0-9a-f]{40}", pin) or pin == "0" * 40:
-        raise ValueError("Expected a full lowercase --factorylight-sha commit pin")
-
-
 def render(pin: str, base: str) -> dict[str, bytes]:
-    _validate_pin(pin)
-    return _templates(pin, base)
+    return _templates(Policy.pin(pin), base)
 
 
 def render_actions(pin: str, base: str) -> dict[str, bytes]:
-    _validate_pin(pin)
-    return _templates(pin, base, native={})
+    return _templates(Policy.pin(pin), base, native={})
 
 
 def _templates(pin: str, base: str, *, native=None, checks=None) -> dict[str, bytes]:
-    if (
-        not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,254}", base)
-        or ".." in base
-        or base.endswith(".")
-        or any(
-            not part or part.startswith(".") or part.endswith(".lock")
-            for part in base.split("/")
-        )
-    ):
-        raise ValueError("Expected a safe --base branch name")
+    Policy.branch(base)
     policy = f'''version = {3 if native is not None else 1}
 mode = "report"
 base = {json.dumps(base)}
@@ -224,23 +209,23 @@ def _read(repo, path, *, acceptance=False, automerge=False):
             entry = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
             if not stat.S_ISREG(entry.st_mode):
                 raise ValueError(f"Expected a regular file without symlinks: {path}")
-            if acceptance and (entry.st_mode & 0o111 or entry.st_size > 4_000_000):
+            limit = 65_536 if automerge else 4_000_000 if acceptance else 1_048_576
+            if (automerge or acceptance) and (
+                entry.st_mode & 0o111 or entry.st_size > limit
+            ):
                 raise ValueError(
-                    f"Expected a non-executable acceptance file up to 4 MB: {path}"
+                    f"Expected a non-executable file up to {limit} bytes: {path}"
                 )
             fd = os.open(
                 path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
             )
             with os.fdopen(fd, "rb") as stream:
-                if automerge:
-                    # Match downstream.content and downstream_policy.check_controls.
-                    data = stream.read(65_537)
-                    if os.fstat(fd).st_mode & 0o111 or len(data) > 65_536:
-                        raise ValueError(
-                            f"Expected a non-executable file up to 65536 bytes: {path}"
-                        )
-                    return data
-                return stream.read(4_000_001 if acceptance else 1_048_577)
+                data = stream.read(limit + 1)
+                if automerge and (os.fstat(fd).st_mode & 0o111 or len(data) > limit):
+                    raise ValueError(
+                        f"Expected a non-executable file up to {limit} bytes: {path}"
+                    )
+                return data
     except FileNotFoundError:
         return None
 
@@ -311,16 +296,7 @@ def _install(repo, files, templates):
         rollback.pop_all()
 
 
-def _reviewed_workflow(path, data, native):
-    if data is None or len(data) > 1_048_576:
-        return False
-    digest = hashlib.sha256(data).hexdigest()
-    if native is None:
-        return digest in _READ_ONLY or not _COMPETING.search(data)
-    return native.get(path) == digest and not _competing_actions(data)
-
-
-def _competing_actions(data):
+def competing_actions(data):
     return _COMPETING.search(data) or re.search(
         rb"(?:statuses|checks)[\"']?\s*:\s*[\"']?write\b", data, re.I
     )
@@ -435,9 +411,9 @@ def _other_workflows(repo, automerge):
             continue
         workflows[str(path)] = hashlib.sha256(data).hexdigest()
         if (
-            _competing_actions(data)
+            competing_actions(data)
             if automerge
-            else not _reviewed_workflow(str(path), data, None)
+            else workflows[str(path)] not in _READ_ONLY and _COMPETING.search(data)
         ):
             possible.append(str(path))
         elif automerge:
@@ -446,13 +422,6 @@ def _other_workflows(repo, automerge):
                 checks[key] = None if key in checks else (context, str(path))
     unique = dict(filter(None, checks.values()))
     return workflows, possible, unique if len(unique) <= 64 else {}
-
-
-def _profile(repo, automerge):
-    error = profile_error(
-        lambda path: _read(repo, Path(path), acceptance=True, automerge=automerge)
-    )
-    return error or "parsed locally, acceptance not executed"
 
 
 def profile_error(read):
@@ -530,7 +499,12 @@ def onboard_ci(
         )
     head = revision(repo, offline=True)
     if pin is not None:
-        _validate_pin(pin)
+        try:
+            Policy.pin(pin)
+        except ValueError:
+            raise ValueError(
+                "Supply a nonzero 40-character lowercase hexadecimal --factorylight-sha"
+            ) from None
     workflows, ambiguous, checks = _other_workflows(repo, automerge)
     other_workflows = sorted(set(workflows) | set(ambiguous))
     templates = _templates(
@@ -541,7 +515,9 @@ def onboard_ci(
     )
     if not (controller or automerge):
         templates = {VERIFY: templates[VERIFY]}
-    profile = _profile(repo, automerge)
+    error = profile_error(
+        lambda path: _read(repo, Path(path), acceptance=True, automerge=automerge)
+    )
     origin_head = (
         git(
             repo,
@@ -627,7 +603,13 @@ def onboard_ci(
         if automerge and files[POLICY] == "missing":
             from .actions_policy import parse_policy
 
-            parse_policy(templates[POLICY])
+            try:
+                parse_policy(templates[POLICY])
+            except ValueError:
+                raise ValueError(
+                    "Cannot generate a valid starter policy. Check native workflow "
+                    "filenames, the 16-workflow limit and the 65536-byte policy limit."
+                ) from None
         _install(repo, files, templates)
     if files.get(POLICY) == "created":
         rollout = {"mode": "report"}
@@ -635,7 +617,7 @@ def onboard_ci(
             rollout.update(workflow_id=0, ownership_confirmed=False)
     local_ok = (
         not ambiguous
-        and profile.startswith("parsed")
+        and error is None
         and all(state in ("matches", "created") for state in files.values())
     )
     return {
@@ -649,7 +631,7 @@ def onboard_ci(
         "controller": controller,
         **({"automerge": True} if automerge else {}),
         "files": files,
-        "profile": profile,
+        "profile": error or "parsed locally, acceptance not executed",
         "possible_ambiguous_workflows": ambiguous,
         "local_ok": local_ok,
         "rollout": rollout,
@@ -679,7 +661,7 @@ def onboard_ci(
                 "workflow_identity",
                 "required_checks",
                 "branch_protection",
-                "environment_protection",
+                *(() if automerge else ("environment_protection",)),
                 "ambiguous_evidence",
                 "rollout_readiness",
             ),

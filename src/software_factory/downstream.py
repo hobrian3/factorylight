@@ -16,9 +16,9 @@ from .downstream_onboard import POLICY, RECONCILE, VERIFY, render
 from .downstream_policy import Hold, changes, parse_policy
 
 
-def require(ok, reason, outcome="blocked", code=None):
+def require(ok, reason, outcome="blocked"):
     if not ok:
-        raise Hold(outcome, reason, code)
+        raise Hold(outcome, reason)
 
 
 def sha(value):
@@ -309,7 +309,6 @@ def open_pr(api, n, policy, base, record):
         and pr["auto_merge"] is None,
         "Reserved watcher delivery or other merge owner",
         "human_review",
-        "ownership",
     )
     labels = {v["name"].casefold() for v in pr["labels"]}
     holds = {
@@ -322,7 +321,6 @@ def open_pr(api, n, policy, base, record):
         not labels.intersection(holds),
         "Maintainer hold or watcher label",
         "human_review",
-        "hold",
     )
     if policy.version == 3:
         require(
@@ -334,7 +332,6 @@ def open_pr(api, n, policy, base, record):
             and not re.search(r"<!--\s*factory", pr.get("body") or "", re.I),
             "Reserved Factory delivery marker",
             "human_review",
-            "ownership",
         )
         author = pr["user"]
         trusted = set(policy.trusted_authors)
@@ -348,17 +345,9 @@ def open_pr(api, n, policy, base, record):
             "human_review",
         )
     require(
-        pr["mergeable_state"] != "behind",
-        "Update branch and rerun acceptance",
-        "stale",
-        "author",
+        pr["mergeable_state"] != "behind", "Update branch and rerun acceptance", "stale"
     )
-    require(
-        pr["mergeable"] is not False,
-        "Resolve merge conflicts",
-        "human_review",
-        "author",
-    )
+    require(pr["mergeable"] is not False, "Resolve merge conflicts", "human_review")
     require(
         pr["mergeable"] is True and pr["merge_commit_sha"] is not None,
         "Wait for the GitHub test merge",
@@ -377,12 +366,7 @@ def assess_pr(api, n, record, base, policy, setting, controls, *, scope=None):
     head = record["head"]
     merge = record["test_merge"] = sha(pr["merge_commit_sha"])
     count = number(pr["changed_files"])
-    require(
-        count <= policy.max_files,
-        "Review change size and scope",
-        "human_review",
-        "scope",
-    )
+    require(count <= policy.max_files, "Review change size and scope", "human_review")
     files = api.pages(f"pulls/{n}/files")
     require(len(files) == count, "Incomplete PR file list")
     changes(policy, files, base, head, api.get, controls=controls)

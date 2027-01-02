@@ -39,7 +39,6 @@ def _ruleset(api, active, base, variables):
         and len(active) == len(kinds)
         and {row["type"] for row in active} == kinds,
         "Require one complete strict ruleset without queues",
-        code="queue",
     )
     rid = number(active[0]["ruleset_id"])
     source = api.context.repo
@@ -156,7 +155,7 @@ def _read(api, query, variables, base):
         and repo["owner"]["__typename"] == "User",
         "Require the same personal repository for branch rule evidence",
     )
-    require(repo["mergeQueue"] is None, "Merge queues are unsupported", code="queue")
+    require(repo["mergeQueue"] is None, "Merge queues are unsupported")
     ref = repo["ref"]
     require(
         ref["prefix"] == "refs/heads/" and ref["name"] == base["ref"],

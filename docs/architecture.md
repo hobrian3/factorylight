@@ -388,9 +388,10 @@ The [v0.18 simplification proposal](decisions/002-harness-boundaries.md) compare
 
 The [v0.20 prerequisite proposal](decisions/004-delivery-prerequisites.md) separates protected reports from live grants. It illustrates the refresh, verification and production evidence paths.
 
-The [ordinary PR decision and before/after diagrams](decisions/005-downstream.md) separate read-only verification from protected GitHub reconciliation. Watcher deliveries remain reserved. See [downstream adoption](downstream.md) for the supported subset and [self-adoption](downstream.md#factorylight-self-adoption) for the disabled controller setup.
+[Ordinary PR automation](downstream.md) separates read-only acceptance from a default-branch job that reads current GitHub evidence. It needs no local issue worker.
+The [built-in `GITHUB_TOKEN` proposal](decisions/008-actions-delivery.md) starts in report mode. A merge requires both a protected version 3 policy and the repository write switch.
 
-The [built-in token proposal](decisions/008-actions-delivery.md) keeps verification independent. It separates version 3 report policy from the repository write switch. The legacy App uses version 1.
+The [legacy App design](decisions/005-downstream.md) uses version 1. See [FactoryLight self-adoption](downstream.md#factorylight-self-adoption) for its disabled controller. Never assign competing merge owners.
 
 ### Local alternatives
 

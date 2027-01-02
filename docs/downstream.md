@@ -1,69 +1,197 @@
 # Verify ordinary pull requests
 
-Keep existing CI. Test the proposed merge against protected base cases. Inspect a report before considering any write.
-**v0.25.0 qualification is incomplete.** One [dispatched pilot](downstream-pilot.md#built-in-token-pilot) merged automatically. It did not test unattended event triggers or interrupted polling.
+Keep your existing GitHub Actions CI. Add an independent check for a shipping rule, then see which PRs qualify for merging.
+**Start in report mode.** The v0.25.0 source is unreleased. [Hosted qualification](downstream-pilot.md#built-in-token-pilot) is incomplete.
+The results below are expectations, not evidence of unattended operation.
 
 ## Start with read-only verification
 
-Use a matching release installation at the root of a clean Git repository with a commit.
-These commands work offline without authentication, a Git remote or Docker. They do not run acceptance or change GitHub.
+Use a clean clone of an existing personal GitHub.com repository with default branch `main` and owner approval.
+For local generation only, the [integer target](../examples/downstream/docs/guides/double.md) already has a profile. Use its own paths and cases instead.
+This example assumes `.github/workflows/ci.yml` runs the unique `Application CI` job on PRs.
+Keep all native workflows and protections. Use a disposable copy for the trial. Never overwrite existing files with the sample.
+
+### 1. Install the reviewed source outside the target
+
+The latest [published CLI](onboarding.md#installation) is v0.23.0. It is not the CLI for this tutorial.
+Use Git, uv and Python 3.12. Start at the target root in a POSIX shell.
+Fetch [PR #40](https://github.com/hobrian3/factorylight/pull/40) without running it. Compare the printed SHA with the reviewed revision.
+
+```sh
+TOOLS=$(mktemp -d)
+git init -q "$TOOLS/factorylight"
+git -C "$TOOLS/factorylight" fetch https://github.com/hobrian3/factorylight.git refs/pull/40/head
+PIN=$(git -C "$TOOLS/factorylight" rev-parse --verify 'FETCH_HEAD^{commit}')
+echo "$PIN"
+```
+
+Stop if the fetch fails or the full SHA differs. Never use the target's `HEAD` as the pin.
+Review the CLI, reusable workflow and reconciliation action. Install outside the target and keep this shell open:
+
+```sh
+(cd "$TOOLS/factorylight" && git checkout --detach "$PIN" && uv sync --locked --no-dev --python 3.12)
+export PATH="$TOOLS/factorylight/.venv/bin:$PATH"
+factory onboard --help
+```
+
+Confirm `--github-ci` and `--automerge`. Source installs need `--factorylight-sha` on **every** command below.
+A matching tagged distribution supplies the pin automatically. Its commands omit only the pin:
 
 ```sh
 factory onboard --repo . --github-ci --automerge
-```
-
-1. Inspect `preview`, `diff` and `native_workflows`. Confirm the default branch. Add `--base BRANCH` throughout if it differs from `main`.
-2. Review the full upstream commit from installed release metadata. Development builds without valid metadata need a reviewed `--factorylight-sha PIN` on every command. Never substitute the target's `HEAD`.
-3. Review both pinned callers under `.github/workflows/`: `factorylight-pr.yml` and `factorylight-reconcile.yml`. Keep their bytes unchanged. Review `.factory/merge.toml` separately.
-
-```sh
 factory onboard --repo . --github-ci --automerge --write
-```
-
-`--write` creates missing files only. Preserve custom CI. Investigate conflicting callers or possible competing writers instead of overwriting them.
-Supply the missing [data-only `.factory/ci.toml` and JSON cases](../examples/downstream/docs/guides/double.md) separately. The generator cannot choose your expected results.
-
-```sh
 factory onboard --repo . --github-ci --automerge --check
 ```
 
-Expect `local_ok` and exit 0 only for a local match. Missing cases or changed callers fail the check. `remote` remains unknown.
-Review [exit codes and recovery](reference.md#github-ci-onboarding). Repeat the check after policy changes.
+Do not run these shortcuts with the current published CLI. Follow the source example below.
+
+### 2. Protect the shipping rule first
+
+The shop charges 500 cents below 5,000 cents and ships free at or above that threshold.
+The existing `shipping.py` reads a JSON subtotal in cents and prints a JSON fee. For a disposable example, use this baseline:
+
+```sh
+test -e shipping.py || cat > shipping.py <<'PY'
+import json
+import sys
+
+subtotal = json.load(sys.stdin)
+print(0 if subtotal >= 5000 else 500)
+PY
+```
+
+On a feature branch, add the independent profile and cases. Confirm the Linux amd64 Docker Official Image digest before adoption.
+These public examples contain no secrets. The expected fees come from the shop rule, not the implementation.
+
+```sh
+mkdir -p .factory
+(
+set -eC
+cat > .factory/ci.toml <<'TOML'
+version = 1
+
+[harness]
+capabilities = ["data"]
+
+[harness.data]
+image = "docker.io/library/python@sha256:c0f2c86bffc717a7b42cb53ff6022ff5f51f25f355ef496fca4b06b316e78fcd"
+command = ["python", "-I", "-B", "shipping.py"]
+cases = "cases.json"
+TOML
+cat > .factory/cases.json <<'JSON'
+[
+  {"input": 4999, "expected": 500},
+  {"input": 5000, "expected": 0},
+  {"input": 5001, "expected": 0}
+]
+JSON
+)
+```
+
+Land these files through your normal PR, independent review and native CI before installing the callers.
+The verifier reads the profile and cases from **base**, then tests the proposed merge in Docker.
+Changing the PR's expected results cannot change that run. Three cases do not prove the rest of the application correct.
+
+### 3. Preview, write and check the setup PR
+
+Start a fresh setup branch from updated `main`. For another default branch, add `--base BRANCH` throughout.
+The [onboarding commands](reference.md#github-ci-onboarding) work offline. They do not run acceptance or change GitHub.
+
+```sh
+factory onboard --repo . --github-ci --automerge --factorylight-sha "$PIN"
+```
+
+Inspect `preview`, `diff`, `native_workflows` and `possible_ambiguous_workflows`. Confirm the base, pin and every existing CI workflow.
+Stop for conflicting callers or competing writers. A discovered SHA-256 hash identifies bytes, not trusted behavior.
+
+```sh
+factory onboard --repo . --github-ci --automerge --write --factorylight-sha "$PIN"
+```
+
+`--write` creates missing files only. Keep `.github/workflows/factorylight-pr.yml` and `.github/workflows/factorylight-reconcile.yml` byte-for-byte as generated.
+
+#### Review the protected policy
+
+In `.factory/merge.toml`, **replace** the corresponding fields with these values. Retain version 3, `base`, `factorylight_sha` and the generated `native_workflows` hashes.
+
+```toml
+mode = "report"
+auto_paths = ["shipping.py"]
+trusted_authors = ["@owner"]
+native_checks = { "Application CI" = ".github/workflows/ci.yml" }
+hold_labels = ["hold", "factory-hold"]
+max_files = 1
+max_changed_lines = 12
+```
+
+Adapt `native_checks` to every actual required native context and its workflow path. Exclude FactoryLight acceptance.
+Review dependencies as well as workflow bytes. Do not enter repository or workflow IDs.
+The generated path and author lists start empty. Use exact existing paths and positive numeric GitHub user IDs or `"@owner"`.
+The author is the PR opener, not everyone who can write to the branch.
+
+```sh
+factory onboard --repo . --github-ci --automerge --check --factorylight-sha "$PIN"
+```
+
+Expect exit 0 and `"local_ok": true`. Missing cases or modified callers cause exit 2. `remote` remains unknown.
+Review the three new files in a normal setup PR. Keep `FACTORYLIGHT_MODE` unset or `report`.
+Require independent review and existing CI. Confirm the actual `verify / FactoryLight acceptance` check and native job names before adding required checks.
 
 ## Report with the built-in token
 
-Keep `FACTORYLIGHT_MODE` unset or set it to `report`. GitHub runs the verifier with `contents: read` and uses `GITHUB_TOKEN` for reconciliation.
-The report job reads Actions, checks, contents, pull requests and statuses. Only the merge job requests contents and statuses write access.
-No separate App or token fallback applies. Hosted Linux jobs need Docker and can incur charges.
+### 4. Configure GitHub after the setup PR lands
 
-### Review the protected policy
+With owner approval, allow pinned external workflows and actions, GitHub-hosted Linux runners with Docker, and merge commits.
+Hosted jobs can incur charges. Use only `GITHUB_TOKEN`. No PAT, App key, environment secret or repository-wide write default is necessary.
+The verifier requests `contents: read`. Reports read Actions, checks, contents, pull requests and statuses.
+Only the merge job requests write access to contents and statuses.
 
-| Version 3 field | Review before adoption |
-| --- | --- |
-| `mode`, `base`, `factorylight_sha` | Start with `report`. Match the protected default branch and the immutable upstream commit in both callers. |
-| `auto_paths` | List exact existing regular files, not patterns. Start empty. Only low-risk supported source or documentation qualifies. |
-| `max_files`, `max_changed_lines` | Limit the entire change. The generated limits are 4 files and 120 changed lines. |
-| `hold_labels` | Keep explicit stop labels. Defaults: `hold`, `factory-hold`. |
-| `trusted_authors` | Start empty. Approve positive numeric GitHub user IDs or `"@owner"` for a personal repository. |
-| `native_workflows` | The CLI hashes existing workflow bytes locally with SHA-256. Review each file and its dependencies. Discovery does not establish trust. |
-| `native_checks` | New policies suggest unique static PR job names or job IDs. Confirm them against required checks. Correct missing or ambiguous mappings. For example, `native_checks = { "unit" = ".github/workflows/ci.yml" }`. Exclude FactoryLight acceptance. |
+In **Settings → Rules → Rulesets**, use one active repository branch ruleset targeting only `main`. Require exactly these four rules:
 
-Do not enter repository or workflow IDs. GitHub supplies identity evidence at runtime.
-`trusted_authors` checks the PR opener, not every contributor to its branch. Use zero required reviews only if you trust every branch writer.
-Otherwise require independent approval of the current head and dismiss stale reviews.
-After owner approval, observe a pass and an intentional failure. Compare actual contexts with the policy. Keep every mandatory check.
-If CI changes, review the new bytes and hashes before updating the policy. Never remove controls to clear a hold.
-Duplicate checks need [proof across attempts](downstream-pilot.md#built-in-token-compatibility). A newer green check alone cannot resolve a duplicate.
+- Restrict deletions.
+- Block force pushes.
+- Require a PR, resolved conversations and an explicit approval count. Allow merge commits. Dismiss stale approvals for positive counts.
+- Require status checks from GitHub Actions: `Application CI` and `verify / FactoryLight acceptance` for this example. Require an up-to-date branch. Enforce checks on creation, too.
 
-**Keep report mode outside approved trials.** On personal GitHub.com repositories, version 3 can verify [one exact branch ruleset or exact classic protection](downstream-pilot.md#built-in-token-compatibility).
-Keep existing protections. A strict ruleset must qualify independently. If REST omits the merge-commit setting, the job checks `mergeCommitAllowed` through GraphQL with the same token. Missing evidence, an identity mismatch or an explicit denial blocks delivery. Version 3 targets enforcement on the individual request, not proof that nobody can bypass the rules.
-Do not activate if a required follow-up depends on a token-generated push or PR event. GitHub can suppress that event.
+Do not require reconciliation itself. Grant no bypass. Use zero approvals only if you trust all branch writers and require neither code-owner nor last-push approval.
+Never weaken existing protections. For incompatible rules, organizations, merge queues or missing evidence, stay in report mode.
+See [compatibility and classic protection](downstream-pilot.md#built-in-token-compatibility).
 
-Use the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation. A reviewed `mode = "merge"` asserts exclusive merge ownership and compatible post-merge behavior.
-Only then may the owner set the repository Actions variable `FACTORYLIGHT_MODE=merge` to select the write job.
-Set `FACTORYLIGHT_MODE=report` to disable future merge jobs. Cancel active runs and reconcile any submitted request before changing controls.
+### 5. Compare a passing PR with a blocked change
 
-When FactoryLight PR completes, `workflow_run` gives its identified PR first use of the request budget. The controller reads current evidence again. Scheduled sweeps cover late native checks, reviews and missed events. No manual dispatch is needed for each PR.
+Have the personal repository owner dispatch a fresh **FactoryLight reconciliation** report on `main` after setup.
+From current `main`, have the owner open a ready, same-repository PR on `simplify-shipping`. Change only `shipping.py`:
+
+```diff
+-print(0 if subtotal >= 5000 else 500)
++print(500 if subtotal < 5000 else 0)
+```
+
+Wait for native CI, acceptance and all required approvals. Inspect the reconciliation run summary for this PR and current head.
+Expect `eligible` with no write. Add `hold` and expect `human_review` on reassessment, even with green checks.
+Close the trial PR without merging. In a separate PR from `main`, replace `>=` with `>` instead.
+The 5,000-cent case must fail because the fee becomes 500. Inspect acceptance, then close the failing PR. Never edit the cases to clear it.
+
+Completion of **FactoryLight PR** triggers reconciliation. Scheduled sweeps revisit late checks and reviews. GitHub can delay runs.
+A green sweep does not mean every PR qualifies. Inspect each decision. Refresh stale branches and obtain fresh checks and approvals.
+Review changed CI hashes and [duplicate check evidence](downstream-pilot.md#built-in-token-compatibility) before proceeding.
+
+### 6. Opt in only for an approved trial
+
+**Otherwise stop in report mode.** Complete the [built-in token pilot](downstream-pilot.md#built-in-token-pilot) before activation.
+GitHub can suppress workflows triggered by a token-generated push or PR event. Do not activate if required post-merge work depends on those events.
+Exclude competing mergers, native auto-merge and watcher deliveries. Review all open PRs because the switch applies repository-wide.
+
+1. In a separate reviewed policy PR, change only `mode = "report"` to `mode = "merge"`. This asserts exclusive ownership and compatible post-merge behavior. Repeat `--check`. Land the policy through normal review with the variable still set to `report`.
+2. Only with owner approval, set **Settings → Secrets and variables → Actions → Variables** → `FACTORYLIGHT_MODE` to `merge`.
+3. Open a fresh owner PR from updated `main` with the passing one-line change above. Use no hold label. Obtain required checks and approvals. No per-PR enrollment or native auto-merge button is needed.
+4. Inspect the summary, PR and landed commit. Verify the tested tree and ordered base and head parents. Do not count a submitted request as a merge.
+
+### Disable writes
+
+Set `FACTORYLIGHT_MODE=report` first. Cancel active runs. Resolve any outstanding request below before restoring `mode = "report"` through review.
+Keep native CI, acceptance and protection intact. Coordinate replacement checks before removing any required workflow.
+For a local rehearsal, leave the shell and remove only the temporary tools directory you created.
 
 ### Recover an asynchronous merge
 
@@ -79,6 +207,10 @@ A hold observed before submission stops the write. After submission, a hold, a m
 5. Only after confirming that no request remains pending and no merge occurred, consider a new reviewed head. Do not retry the reserved head.
 
 An unresolved reservation holds that PR, not the whole repository. The summary can show `uncertain` even when the sweep succeeds. Inspect each decision. The controller can pass an interrupted merge job only after it verifies the same caller, an earlier successful run and the recovery index. If that history is missing or the caller pin changes, inspect prior writes. Start a new chain with a successful owner dispatch in report mode.
+
+---
+
+**Appendix — historical procedures only.** Stop here for the built-in token path.
 
 ## Historical read-only installation and legacy App
 

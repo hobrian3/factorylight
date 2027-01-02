@@ -160,7 +160,7 @@ def _review(reason, path=""):
     label = (
         re.sub(r"[^a-zA-Z0-9._/+-]", "_", path[:200]) if isinstance(path, str) else ""
     )
-    raise Hold("human_review", f"{reason}: {label}" if label else reason, "scope")
+    raise Hold("human_review", f"{reason}: {label}" if label else reason)
 
 
 def _ordinary(policy, path):
@@ -298,11 +298,7 @@ def check_controls(before, controls):
             f"blob {len(data)}\0".encode() + data, usedforsecurity=False
         ).hexdigest()
         if before.get(name) != ("blob", "100644", oid):
-            raise Hold(
-                "blocked",
-                "Require regular protected policy and workflow blobs",
-                "controls",
-            )
+            raise Hold("blocked", "Require regular protected policy and workflow blobs")
 
 
 def changes(policy, files, base, head, get, *, controls=None):

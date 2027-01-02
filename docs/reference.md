@@ -73,30 +73,18 @@ factory onboard --repo PATH --github-ci [--automerge | --controller] [--base BRA
 | Option | Behavior |
 | --- | --- |
 | `--github-ci` | Preview the read-only **FactoryLight PR** caller at `.github/workflows/factorylight-pr.yml` as JSON. Do not combine this mode with a subproject, `--github`, `--github-remote` or approval changes. |
-| `--automerge` | v0.25.0 candidate. Add `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml` version 3. Start with built-in token reports. Generate local workflow hashes, not check approvals. |
+| `--automerge` | v0.25.0 candidate. Add `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml` version 3. The new policy starts in `report` mode with `GITHUB_TOKEN`. Generate local workflow hashes, not check approvals. |
 | `--controller` | Legacy App only. Also include `.github/workflows/factorylight-reconcile.yml` and `.factory/merge.toml`. A new policy starts in `report` mode with unresolved workflow ID `0` and unconfirmed ownership. |
 | `--base BRANCH` | Set the controller policy's base branch. The default is `main`. This option does not switch branches or discover the remote default. |
 | `--factorylight-sha PIN` | Confirm the reviewed upstream commit. Supply 40 lowercase hexadecimal characters, not all zeros. With `--automerge`, omission selects the installed release pin. Missing or invalid release metadata requires an explicit reviewed override. Other modes show a placeholder preview without a pin. |
 | `--write` | Create missing files only. Requires a confirmed pin. Preserves matching callers and valid custom policies with the same base and pin. Does not create acceptance checks. |
 | `--check` | Compare local callers with the pinned templates and validate the selected policy and local acceptance inputs without writing. A passing check requires the pin. |
 
-For [ordinary PRs](downstream.md#start-with-read-only-verification), preview `factory onboard --repo . --github-ci --automerge` first.
+See the [ordinary PR tutorial](downstream.md#start-with-read-only-verification) for a complete example. Without a valid packaged pin, `--automerge` requires `--factorylight-sha` even for preview.
 Review `preview`, `diff` and `native_workflows`. Caller bytes must match. Any missing, changed or extra native workflow requires review.
 For new policies, the CLI suggests `native_checks` for simple PR workflows with unique static job names or IDs. Compare them with observed required contexts. Resolve matrices, expressions, duplicates and unsupported syntax manually. A local match does not prove that a workflow produced a GitHub check.
 
-**Historical verifier example:** the following explicit pin is not for `--automerge`.
-
-Resolve a published, approved `hobrian3/factorylight` revision to its full commit ID.
-Review `.github/workflows/verify-downstream.yml` at that commit.
-For the controller, also review `.github/actions/reconcile` and its dependencies there.
-Do not substitute the downstream `HEAD`, a tag, a branch or an anticipated release SHA.
-If the revision is unavailable, stop after preview. For the [published v0.21.0 read-only pin](downstream-pilot.md#verify-the-published-pin), confirm the commit before use:
-
-```sh
-PIN=1f3f2636f5f88925c73e2a7e299c860ba6990323
-factory onboard --repo . --github-ci --factorylight-sha "$PIN" --write
-factory onboard --repo . --github-ci --factorylight-sha "$PIN" --check
-```
+The [historical verifier and App procedure](downstream.md#historical-read-only-installation-and-legacy-app) uses [older published pins](downstream-pilot.md#verify-the-published-pin). Do not use them with `--automerge`.
 
 Supply the approved `.factory/ci.toml` and its JSON cases separately. The check expects a version 1 data-only harness,
 a digest-pinned Docker Official Image, a command array and 1–32 cases with `input` and `expected` fields.
@@ -104,8 +92,13 @@ The caller generator never substitutes `.factory/config.toml` or supplies passin
 
 Preview and successful file creation exit 0 even if `local_ok` is false. `--check` exits 0 for a local match or 2 for discrepancies.
 Invalid options, unsafe paths and write conflicts exit 2. Inspect `files`, `profile`, `possible_ambiguous_workflows` and `rollout`.
-In the published v0.21.1 CLI, only the exact audited reusable verifier and advisory self-check bytes bypass the ambiguity scan.
-The content matters, not the filename. Other workflows that mention `FactoryLight` (any case), match common merge commands, request detected contents writes or exceed 1 MiB block `--write` and `--check`.
+
+- With `--automerge`, each caller, native workflow, policy, acceptance profile and JSON fixture must be a regular, non-executable file of at most 65,536 bytes. Version 3 allows at most 16 native workflows, excluding the two FactoryLight callers, and 64 native check mappings.
+- Without `--automerge`, the local scan flags other workflows over 1 MiB. The local acceptance file limit is 4,000,000 bytes per file. These limits do not establish hosted compatibility.
+
+The scan flags FactoryLight references, merge commands and contents writes in other workflows. Flagged workflows block `--write` and `--check`.
+`--automerge` also flags write access to checks or statuses and changes to the policy's workflow inventory.
+Only the verifier-only and legacy App modes exempt exact audited read-only workflow bytes.
 This scan cannot prove exclusive ownership. Inspect unknown actions and external integrations manually.
 Review differences manually. Do not overwrite custom files to silence a warning.
 Use `--write` only in a clean checkout with exclusive access on a filesystem that supports hard links.
@@ -1384,7 +1377,7 @@ Use `solo_rule` with the numeric `repository_id`, exact `base` branch name and `
 
 Add these fields to the grants file before the first action. Pin every required check in both policies. Both REST and GraphQL must confirm the same organization repository, current base and compatible review settings. The rule must match the branch literally, disallow deletion and have no PR or force-push bypasses. Missing REST bypass lists alone require complete empty GraphQL evidence. A populated or malformed REST list always blocks. Required code-owner or last-push approval, a nonempty review decision, unresolved threads, conflicting reviews, stale evidence or an existing native auto-merge request blocks this path.
 
-The manager rechecks eligibility before submission. It consumes the exact merge consent once. A changed head, protection snapshot or policy invalidates consent. Keep ordinary PRs and other controllers outside this path. This option does not apply to the stable downstream controller.
+The manager rechecks eligibility before submission. It consumes the exact merge consent once. A changed head, protection snapshot or policy invalidates consent. Keep ordinary PRs and other controllers outside this path. Neither ordinary PR controller uses the manager's `solo_rule`.
 
 ### Pause and recovery
 

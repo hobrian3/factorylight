@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+from functools import cached_property
 from pathlib import Path
 from urllib.parse import quote
 from uuid import UUID
@@ -72,18 +73,15 @@ class Client(host_github.Client):
         )
         return review
 
-    def journal(self):
-        # A protected, stable commit makes the head receipts discoverable even
-        # after a PR closes, changes heads or disappears from recent listings.
-        if not hasattr(self, "anchor"):
-            history = self.pages(
-                f"commits?sha={self.context.workflow_sha}&path={RECONCILE}"
-            )
-            self.anchor = d.sha(history[-1]["sha"])
-        return self.pages(f"commits/{self.anchor}/statuses")
+    @cached_property
+    def anchor(self):
+        # Keep receipts discoverable after a PR closes or changes heads.
+        history = self.pages(
+            f"commits?sha={self.context.workflow_sha}&path={RECONCILE}"
+        )
+        return d.sha(history[-1]["sha"])
 
     def mark(self, record, state):
-        self.journal()
         route = f"statuses/{self.anchor}"
         data = dict(
             context=f"factorylight/request-{record['controller_run']}",
@@ -378,7 +376,7 @@ def reconcile(api, n):
             except (Hold, *_INVALID):
                 return result(record, "uncertain", "Check aborted operation receipt")
         if phase != "merge":
-            if exc.code == "reviewer":
+            if exc.owner == "reviewer":
                 return dict(
                     result(record, "human_review", exc.reason), owner="reviewer"
                 )
@@ -450,7 +448,7 @@ def recover_operations(api):
     # after GitHub expires their result. Retain the original PR/head fence.
     seen = set()
     rows = []
-    for item in api.journal():
+    for item in api.pages(f"commits/{api.anchor}/statuses"):
         match = re.fullmatch(r"factorylight/request-([0-9]+)", item["context"])
         if not match or item["context"] in seen:
             continue

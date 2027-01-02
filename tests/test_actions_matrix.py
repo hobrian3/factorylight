@@ -95,28 +95,28 @@ class ActionsRemote(Remote):
         self.responses = []
         self.competing_attempt = False
         self.journal = []
+        self.journal_reads = 0
         self.merge_setting = dict(
             databaseId=self.context.repository_id,
             nameWithOwner=self.context.repo,
             mergeCommitAllowed=True,
         )
 
-    def send(
-        self, token, method, endpoint, payload=None, etag=None, *, with_status=False
-    ):
+    def send(self, token, method, endpoint, payload=None, *, with_status=False):
         assert token == "ghs_fixture"
         if endpoint == "graphql" and "mergeCommitAllowed" in payload["query"]:
-            return dict(data=dict(repository=self.merge_setting)), None
+            return dict(data=dict(repository=self.merge_setting))
         if endpoint.startswith(f"{self.prefix}/compare/"):
-            return self.routes[endpoint[len(self.prefix) + 1 :]], None
+            return self.routes[endpoint[len(self.prefix) + 1 :]]
         if endpoint.startswith(f"{self.prefix}/commits?sha="):
-            return [dict(sha=BASE)], None
+            return [dict(sha=BASE)]
         if endpoint.startswith(f"{self.prefix}/commits/{BASE}/statuses?"):
-            return deepcopy(self.journal), None
+            self.journal_reads += 1
+            return deepcopy(self.journal)
         if endpoint == f"{self.prefix}/statuses/{BASE}":
             status = dict(payload, id=50 + len(self.journal), creator=dict(id=41898282))
             self.journal.insert(0, status)
-            return deepcopy(status), None
+            return deepcopy(status)
         if with_status:
             path = f"{self.prefix}/pulls/1/merge-async"
             if method == "GET":
@@ -155,13 +155,12 @@ class ActionsRemote(Remote):
             self.statuses.insert(0, status)
             if self.competing_attempt:
                 self.statuses.append(dict(status, id=99))
-            return deepcopy(status), None
+            return deepcopy(status)
         if endpoint == self.prefix:
             self.reads += 1
             if self.reads == 2:
                 self.before()
-        result = self(endpoint, payload, method=method)
-        return result, None
+        return self(endpoint, payload, method=method)
 
     def run(self, run_id=900):
         api = actions_controller.Client(self.context, "ghs_fixture", run_id)
@@ -206,6 +205,7 @@ def test_exact_landing(remote):
     result = remote.run()
     assert result["outcome"] == "merged", result
     assert result["landed"] == LANDED
+    assert remote.journal_reads == 0  # Only recovery reads the status history.
     assert result["head"] == HEAD and result["base"] == BASE
     assert remote.writes == [
         dict(

@@ -16,9 +16,7 @@ _LIMIT = 16 * 1024 * 1024
 
 
 class Error(ValueError):
-    def __init__(self, message, retry_after=None):
-        super().__init__(message)
-        self.retry_after = retry_after
+    """GitHub request or response failure."""
 
 
 class AccessDenied(Error):
@@ -45,29 +43,23 @@ def _has_hashed_ca(directory):
     return False
 
 
-def _rate_limit(response):
-    delay = response.getheader("Retry-After", "")
-    reset = response.getheader("X-RateLimit-Reset", "")
-    if re.fullmatch(r"[0-9]{1,10}", delay):
-        return max(1, int(delay))
-    if response.getheader("X-RateLimit-Remaining") == "0":
-        if re.fullmatch(r"[0-9]{1,12}", reset):
-            return max(1, int(reset) - int(time.time()))
-        return 60
-    if response.status == 429:
-        return 60
+def _rate_limited(response):
+    if (
+        response.status == 429
+        or response.getheader("X-RateLimit-Remaining") == "0"
+        or re.fullmatch(r"[0-9]{1,10}", response.getheader("Retry-After", ""))
+    ):
+        return True
     # A secondary limit can lack retry headers. Ordinary 403s must still alert.
     try:
         body = json.loads(response.read(8192))
     except (ValueError, RecursionError):
-        return None
+        return False
     message = body.get("message") if isinstance(body, dict) else None
-    if isinstance(message, str) and any(
+    return isinstance(message, str) and any(
         marker in message.lower()
         for marker in ("secondary rate limit", "rate limit exceeded", "abuse detection")
-    ):
-        return 60
-    return None
+    )
 
 
 class Client(downstream.GitHub):
@@ -118,10 +110,9 @@ class Client(downstream.GitHub):
                 conn.request(method, "/" + path, body, headers)
                 response = conn.getresponse()
                 if response.status in (401, 403, 429):
-                    delay = None if response.status == 401 else _rate_limit(response)
-                    if delay is None:
+                    if response.status == 401 or not _rate_limited(response):
                         raise AccessDenied("GitHub access denied")
-                    raise Error("GitHub rate limited", delay)
+                    raise Error("GitHub rate limited")
                 accepted = (200, 202, 409) if with_status else (200, 201)
                 if response.status not in accepted:
                     raise Error("GitHub request failed")
@@ -131,7 +122,7 @@ class Client(downstream.GitHub):
                 _require(isinstance(result, (list, dict)))
                 if with_status:
                     return response.status, result
-                return result, response.getheader("ETag")
+                return result
             finally:
                 conn.close()
         except Error:
@@ -186,7 +177,7 @@ class Client(downstream.GitHub):
 
     def request(self, path, payload=None, *, method="POST"):
         method = self._validate(method, path, payload)
-        return self._send(self._token, method, path, payload)[0]
+        return self._send(self._token, method, path, payload)
 
     def response(self, method, path, body=None):
         """Return the HTTP status and JSON for one repository request."""
